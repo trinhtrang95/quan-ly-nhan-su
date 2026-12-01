@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -11,10 +11,12 @@ import {
   Circle,
   Copy,
   Database,
+  Download,
   Eye,
   FilePlus2,
   FileSpreadsheet,
   FileText,
+  Image as ImageIcon,
   Loader2,
   Lock,
   Pencil,
@@ -91,6 +93,13 @@ import {
   ZaloScheduleScanModal,
 } from './ZaloScheduleScanModal';
 import { parseOvertimeScheduleImage } from '../../../services/overtimeImageService';
+import {
+  buildOvertimeImageFilename,
+  copyPngBlobToClipboard,
+  downloadPngBlob,
+  OVERTIME_ZALO_COPY_SUCCESS_MESSAGE,
+  renderOvertimeFormToPngBlob,
+} from '../../../utils/overtimeImageExportService';
 
 export interface OvertimeLogProps {
   forms: OvertimeFormWithItems[];
@@ -204,6 +213,26 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   const [unlockKeywordInput, setUnlockKeywordInput] = useState<string>('');
   const [isUnlocking, setIsUnlocking] = useState<boolean>(false);
   const [exportingFormId, setExportingFormId] = useState<string | null>(null);
+  const [imageExportTargetForm, setImageExportTargetForm] =
+    useState<OvertimeFormWithItems | null>(null);
+  const [capturedImageState, setCapturedImageState] = useState<{
+    formId: string;
+    blob: Blob;
+    objectUrl: string;
+    width: number;
+    height: number;
+    filename: string;
+  } | null>(null);
+  const latestCapturedUrlRef = useRef<string | null>(null);
+  const [isCapturingImage, setIsCapturingImage] = useState<boolean>(false);
+  const [imageCaptureError, setImageCaptureError] = useState<string | null>(
+    null
+  );
+  const [imageActionFeedback, setImageActionFeedback] = useState<{
+    type: 'success' | 'warning';
+    message: string;
+  } | null>(null);
+  const [isCopyingImage, setIsCopyingImage] = useState<boolean>(false);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState<boolean>(false);
   const [sqlErrorContext, setSqlErrorContext] = useState<string | null>(null);
   const [sqlCopied, setSqlCopied] = useState<boolean>(false);
@@ -728,6 +757,135 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
     } finally {
       setExportingFormId(null);
     }
+  };
+
+  useEffect(() => {
+    latestCapturedUrlRef.current = capturedImageState?.objectUrl || null;
+  }, [capturedImageState]);
+
+  useEffect(() => {
+    return () => {
+      if (latestCapturedUrlRef.current) {
+        URL.revokeObjectURL(latestCapturedUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!imageExportTargetForm) return;
+    if (capturedImageState?.formId === imageExportTargetForm.id) return;
+
+    let cancelled = false;
+    setIsCapturingImage(true);
+    setImageCaptureError(null);
+
+    void renderOvertimeFormToPngBlob({
+      form: imageExportTargetForm,
+      employees,
+      knownSubGroups,
+      preserveBlockOrder: manualOrderFormIds.has(imageExportTargetForm.id),
+    })
+      .then((result) => {
+        if (cancelled) return;
+        const objectUrl = URL.createObjectURL(result.blob);
+        const filename = buildOvertimeImageFilename(
+          imageExportTargetForm.form_code,
+          imageExportTargetForm.overtime_date
+        );
+        setCapturedImageState((prev) => {
+          if (prev?.objectUrl) {
+            URL.revokeObjectURL(prev.objectUrl);
+          }
+          return {
+            formId: imageExportTargetForm.id,
+            blob: result.blob,
+            objectUrl,
+            width: result.width,
+            height: result.height,
+            filename,
+          };
+        });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setImageCaptureError(
+          getFriendlyErrorMessage(error) ||
+            'Không thể tạo ảnh phiếu tăng ca. Vui lòng thử lại.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsCapturingImage(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    imageExportTargetForm,
+    capturedImageState?.formId,
+    employees,
+    knownSubGroups,
+    manualOrderFormIds,
+  ]);
+
+  const handleOpenExportImageModal = (form: OvertimeFormWithItems) => {
+    setSelectedPreviewFormId(form.id);
+    if (
+      selectedDateFilter &&
+      form.overtime_date &&
+      form.overtime_date !== selectedDateFilter
+    ) {
+      setSelectedDateFilter(form.overtime_date);
+    }
+    setImageCaptureError(null);
+    setImageActionFeedback(null);
+    setCapturedImageState((prev) => {
+      if (prev?.objectUrl) {
+        URL.revokeObjectURL(prev.objectUrl);
+      }
+      return null;
+    });
+    setImageExportTargetForm(form);
+  };
+
+  const handleCloseExportImageModal = () => {
+    setImageExportTargetForm(null);
+    setImageCaptureError(null);
+    setImageActionFeedback(null);
+    setIsCapturingImage(false);
+    setCapturedImageState((prev) => {
+      if (prev?.objectUrl) {
+        URL.revokeObjectURL(prev.objectUrl);
+      }
+      return null;
+    });
+  };
+
+  const handleCopyOvertimeImageToZalo = async () => {
+    if (!capturedImageState?.blob || isCopyingImage) return;
+    setIsCopyingImage(true);
+    setImageActionFeedback(null);
+    try {
+      const outcome = await copyPngBlobToClipboard(capturedImageState.blob);
+      if (outcome.ok) {
+        const msg = outcome.message || OVERTIME_ZALO_COPY_SUCCESS_MESSAGE;
+        setImageActionFeedback({ type: 'success', message: msg });
+        onShowToast?.(msg);
+      } else {
+        setImageActionFeedback({ type: 'warning', message: outcome.message });
+        onShowToast?.(outcome.message);
+      }
+    } finally {
+      setIsCopyingImage(false);
+    }
+  };
+
+  const handleDownloadOvertimeImage = () => {
+    if (!capturedImageState?.blob) return;
+    downloadPngBlob(capturedImageState.blob, capturedImageState.filename);
+    onShowToast?.(`Đã tải ảnh ${capturedImageState.filename}.`);
   };
 
   const handleOpenDeleteModal = (targets: OvertimeFormWithItems[]) => {
@@ -1508,7 +1666,19 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
                                 )}
                               </button>
 
-                              {/* 4) In phiếu */}
+                              {/* 4) Xuất ảnh PNG / Copy gửi Zalo */}
+                              <button
+                                type="button"
+                                onClick={() => handleOpenExportImageModal(form)}
+                                data-testid={`export-image-btn-${form.id}`}
+                                className="h-7 w-7 rounded-lg border border-sky-200 bg-sky-50/70 text-[#14539E] hover:bg-[#14539E] hover:text-white hover:border-[#14539E] inline-flex items-center justify-center transition-colors cursor-pointer"
+                                title="Xuất ảnh PNG / Copy gửi Zalo"
+                                aria-label={`Xuất ảnh PNG / Copy gửi Zalo phiếu ${displayCode}`}
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                              </button>
+
+                              {/* 5) In phiếu */}
                               <button
                                 type="button"
                                 onClick={() => handlePrintForm(form)}
@@ -2156,6 +2326,151 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
               >
                 Đóng
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Xem trước Xuất ảnh PNG & Copy gửi Zalo */}
+      {imageExportTargetForm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="export-image-modal-title"
+          data-testid="export-image-modal"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5 no-print"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-[880px] max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-blue-50 border border-[#14539E]/20 text-[#14539E] flex items-center justify-center shrink-0">
+                  <ImageIcon className="w-4.5 h-4.5" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="export-image-modal-title"
+                    className="text-sm font-bold text-slate-900 flex items-center gap-2"
+                  >
+                    <span>Xuất ảnh phiếu tăng ca gửi Zalo</span>
+                    <span className="font-mono text-[#14539E]">
+                      {formatOvertimeFormCodeDisplay(
+                        imageExportTargetForm.form_code
+                      )}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                    Biểu mẫu TV-PSGC2022 •{' '}
+                    {capturedImageState?.filename ||
+                      buildOvertimeImageFilename(
+                        imageExportTargetForm.form_code,
+                        imageExportTargetForm.overtime_date
+                      )}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleCloseExportImageModal}
+                aria-label="Đóng cửa sổ xuất ảnh phiếu tăng ca"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-100/90 p-4 flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-start gap-3">
+              {isCapturingImage && !capturedImageState ? (
+                <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-600">
+                  <Loader2 className="w-7 h-7 animate-spin text-[#14539E]" />
+                  <span className="text-xs font-medium">
+                    Đang tạo ảnh PNG phiếu TV-PSGC2022 độ nét cao...
+                  </span>
+                </div>
+              ) : imageCaptureError ? (
+                <div className="w-full max-w-md my-10 rounded-xl border border-red-200 bg-red-50 p-4 text-center space-y-3">
+                  <p className="text-xs font-medium text-red-700">
+                    {imageCaptureError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageCaptureError(null);
+                      setCapturedImageState(null);
+                    }}
+                    className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Thử tạo lại ảnh
+                  </button>
+                </div>
+              ) : capturedImageState ? (
+                <div className="bg-white border border-slate-200 shadow-sm rounded-lg overflow-hidden max-w-full">
+                  <img
+                    src={capturedImageState.objectUrl}
+                    alt={`Ảnh phiếu tăng ca ${formatOvertimeFormCodeDisplay(
+                      imageExportTargetForm.form_code
+                    )}`}
+                    data-testid="export-image-preview-img"
+                    className="block w-full max-w-[794px] h-auto bg-white"
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            {imageActionFeedback && (
+              <div
+                data-testid="export-image-feedback"
+                className={`px-5 py-2.5 text-xs font-medium border-t flex items-center gap-2 shrink-0 ${
+                  imageActionFeedback.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                }`}
+              >
+                {imageActionFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                )}
+                <span>{imageActionFeedback.message}</span>
+              </div>
+            )}
+
+            <div className="px-5 py-3.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={handleCloseExportImageModal}
+                className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                Đóng
+              </button>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={!capturedImageState || isCapturingImage}
+                  onClick={handleDownloadOvertimeImage}
+                  data-testid="download-overtime-image-btn"
+                  className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Tải ảnh (.png)</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={
+                    !capturedImageState || isCapturingImage || isCopyingImage
+                  }
+                  onClick={() => void handleCopyOvertimeImageToZalo()}
+                  data-testid="copy-overtime-image-btn"
+                  className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  {isCopyingImage ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>Copy ảnh gửi Zalo</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Employee } from '../../../types/hr';
 import {
+  buildMergedEmployeesForExport,
   buildPrintableDateGroupsFromItems,
   computeOvertimeA4Density,
   DEFAULT_OVERTIME_DEPARTMENT,
@@ -50,25 +51,51 @@ function formatDateToFormStyle(isoDate?: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
-export const OvertimeA4PreviewSheet: React.FC<OvertimeA4PreviewSheetProps> = ({
-  form,
-  employees = [],
-  printableGroups: explicitPrintableGroups,
-  departmentHeaderLabel: explicitDepartmentHeaderLabel,
-  fallbackFormattedDate: explicitFallbackDate,
-  knownSubGroups = [],
-  preserveBlockOrder = false,
-  variant = 'inline',
-  isPrintableTarget = true,
-}) => {
+export const OvertimeA4PreviewSheet = React.forwardRef<
+  HTMLDivElement,
+  OvertimeA4PreviewSheetProps
+>(
+  (
+    {
+      form,
+      employees = [],
+      printableGroups: explicitPrintableGroups,
+      departmentHeaderLabel: explicitDepartmentHeaderLabel,
+      fallbackFormattedDate: explicitFallbackDate,
+      knownSubGroups = [],
+      preserveBlockOrder = false,
+      variant = 'inline',
+      isPrintableTarget = true,
+    },
+    ref
+  ) => {
+  const resolvedMainDepartment = useMemo(
+    () =>
+      resolveOvertimeMainDepartment(
+        form?.department || DEFAULT_OVERTIME_DEPARTMENT,
+        knownSubGroups
+      ),
+    [form?.department, knownSubGroups]
+  );
+
+  const mergedEmployees = useMemo(
+    () =>
+      buildMergedEmployeesForExport(
+        form?.items || [],
+        employees,
+        resolvedMainDepartment
+      ),
+    [form?.items, employees, resolvedMainDepartment]
+  );
+
   const resolvedGroups = useMemo<PrintableA4DateGroup[]>(() => {
     if (explicitPrintableGroups) return explicitPrintableGroups;
     return buildPrintableDateGroupsFromItems(form?.items || [], {
-      employees,
+      employees: mergedEmployees,
       shellOvertimeDate: form?.overtime_date,
       autoSortStandardOrder: !preserveBlockOrder,
     });
-  }, [explicitPrintableGroups, form?.items, form?.overtime_date, employees, preserveBlockOrder]);
+  }, [explicitPrintableGroups, form?.items, form?.overtime_date, mergedEmployees, preserveBlockOrder]);
 
   const totalRows = useMemo(
     () =>
@@ -87,12 +114,11 @@ export const OvertimeA4PreviewSheet: React.FC<OvertimeA4PreviewSheetProps> = ({
 
   const resolvedDepartmentLabel = useMemo(() => {
     if (explicitDepartmentHeaderLabel) return explicitDepartmentHeaderLabel;
-    const mainDepartment = resolveOvertimeMainDepartment(
-      form?.department || DEFAULT_OVERTIME_DEPARTMENT,
+    return formatOvertimeDepartmentHeaderLabel(
+      resolvedMainDepartment,
       knownSubGroups
     );
-    return formatOvertimeDepartmentHeaderLabel(mainDepartment, knownSubGroups);
-  }, [explicitDepartmentHeaderLabel, form?.department, knownSubGroups]);
+  }, [explicitDepartmentHeaderLabel, resolvedMainDepartment, knownSubGroups]);
 
   const fallbackFormattedDate =
     explicitFallbackDate || formatDateToFormStyle(form?.overtime_date);
@@ -160,9 +186,11 @@ export const OvertimeA4PreviewSheet: React.FC<OvertimeA4PreviewSheetProps> = ({
 
   return (
     <div
+      ref={ref}
       id={isPrintableTarget ? 'printable-overtime-sheet' : undefined}
       style={{
-        fontFamily: "'Times New Roman', 'Malgun Gothic', Arial, sans-serif",
+        fontFamily:
+          "'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', Arial, Helvetica, sans-serif",
       }}
       data-testid={
         variant === 'inline'
@@ -226,23 +254,23 @@ export const OvertimeA4PreviewSheet: React.FC<OvertimeA4PreviewSheetProps> = ({
                   승인
                 </th>
               </tr>
-              <tr>
-                <th className="border border-black px-1 py-0.5 font-normal">
+              <tr className="text-[10px]">
+                <th className="border border-black px-0.5 py-0.5 font-normal">
                   xác
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal whitespace-nowrap">
+                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Người lập
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal whitespace-nowrap">
+                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Kiểm tra
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal whitespace-nowrap">
+                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Kiểm tra
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal whitespace-nowrap">
+                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Kiểm tra
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal whitespace-nowrap">
+                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Phê duyệt
                 </th>
               </tr>
@@ -389,6 +417,8 @@ export const OvertimeA4PreviewSheet: React.FC<OvertimeA4PreviewSheetProps> = ({
       </div>
     </div>
   );
-};
+});
+
+OvertimeA4PreviewSheet.displayName = 'OvertimeA4PreviewSheet';
 
 export default OvertimeA4PreviewSheet;
