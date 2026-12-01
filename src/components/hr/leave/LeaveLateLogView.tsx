@@ -420,73 +420,140 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
         aria-label="Tải ảnh giấy phép nhanh"
       />
 
-      {/* 1. KHỐI TIÊU ĐỀ & THANH BỘ LỌC CỐ ĐỊNH PHÍA TRÊN (shrink-0) */}
-      <div className="shrink-0 bg-white rounded-xl border border-slate-200/80 shadow-xs p-3.5">
-        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 pb-2.5 border-b border-slate-100">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <h2 className="text-base md:text-lg font-extrabold text-slate-900 whitespace-nowrap">
-              Ghi chép Nghỉ phép &amp; Đi muộn
-            </h2>
-
-            {/* 4. Việt hóa các Badge tổng hợp ở Header */}
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-              <span className="px-2 py-0.5 rounded bg-teal-50 text-[#0F766E] border border-teal-200 font-mono whitespace-nowrap">
-                {filteredRecords.length} bản ghi
-              </span>
-              <span className="px-2 py-0.5 rounded bg-teal-50/70 text-[#0D9488] border border-teal-200/60 font-mono whitespace-nowrap">
-                Phép năm: {sumAnnual} ngày
-              </span>
-              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-mono whitespace-nowrap">
-                Không lương: {sumUnpaid} ngày
-              </span>
-              <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 font-mono whitespace-nowrap">
-                Chế độ: {sumRegime} ngày
-              </span>
-              <span className="px-2 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 font-mono whitespace-nowrap">
-                Đi muộn: {lateCount} lượt ({sumLateHours} giờ)
-              </span>
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>↺ Xóa lọc</span>
-                </button>
-              )}
+      {/* 1. THANH CÔNG CỤ 1 HÀNG NGANG (Trái: Tìm kiếm & Bộ lọc | Phải: 3 nút thao tác) */}
+      <div className="shrink-0 bg-white rounded-xl border border-slate-200/80 shadow-xs px-3 py-2 space-y-1.5">
+        <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+          {/* Left: Search + Filters */}
+          <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 flex-1 min-w-0">
+            <div className="relative flex-1 min-w-[115px] max-w-[170px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id="search-leave-input"
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Họ tên, Mã NV, Lý do..."
+                aria-label="Tìm kiếm nhật ký nghỉ phép"
+                className="w-full h-9 pl-7 pr-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488]"
+              />
             </div>
+
+            <input
+              id="start-date-filter"
+              type="date"
+              value={startDateFilter}
+              onChange={(e) => setStartDateFilter(e.target.value)}
+              aria-label="Từ ngày"
+              title="Từ ngày"
+              className="h-9 w-[114px] px-1.5 text-[11px] font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] shrink-0"
+            />
+
+            <input
+              id="end-date-filter"
+              type="date"
+              value={endDateFilter}
+              onChange={(e) => setEndDateFilter(e.target.value)}
+              aria-label="Đến ngày"
+              title="Đến ngày"
+              className="h-9 w-[114px] px-1.5 text-[11px] font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] shrink-0"
+            />
+
+            <select
+              id="type-filter-select"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              aria-label="Lọc theo Loại hình"
+              className="h-9 px-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer shrink-0 w-[116px]"
+            >
+              <option value="ALL">Tất cả loại hình</option>
+              <option value="annual_leave">Nghỉ phép năm</option>
+              <option value="unpaid_leave">Nghỉ không lương</option>
+              <option value="regime_leave">Nghỉ chế độ (BHXH)</option>
+              <option value="late_early">Đi muộn</option>
+              {leaveSymbols
+                .filter(
+                  (sym) =>
+                    sym.code !== 'PN' && sym.code !== 'KL' && sym.code !== 'CĐ'
+                )
+                .map((sym) => (
+                  <option key={sym.id} value={`sym:${sym.code}`}>
+                    [{sym.code}] {sym.name}
+                  </option>
+                ))}
+            </select>
+
+            <select
+              id="dept-filter-select"
+              value={departmentFilter}
+              onChange={(e) => setDepartmentFilter(e.target.value)}
+              aria-label="Lọc nhật ký theo Nhóm"
+              className="h-9 px-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer shrink-0 w-[108px]"
+            >
+              <option value="ALL">Tất cả nhóm</option>
+              {groups.map((g) => (
+                <option key={g.id} value={g.name}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              id="paper-filter-select"
+              value={paperFilter}
+              onChange={(e) => setPaperFilter(e.target.value)}
+              aria-label="Lọc theo hiện trạng giấy phép"
+              className={`h-9 px-2 text-xs rounded-lg border focus:outline-none focus:border-[#0D9488] font-semibold cursor-pointer shrink-0 w-[114px] ${
+                paperFilter === 'Chưa có'
+                  ? 'border-red-300 bg-red-50/60 text-red-700'
+                  : paperFilter === 'Đã có'
+                    ? 'border-emerald-300 bg-emerald-50/60 text-emerald-700'
+                    : 'border-slate-200 bg-slate-50/60 text-slate-700'
+              }`}
+            >
+              <option value="ALL">Giấy phép: Tất cả</option>
+              <option value="Chưa có">Chưa có giấy phép</option>
+              <option value="Đã có">Đã có giấy phép</option>
+            </select>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                title="Xóa bộ lọc"
+                aria-label="Xóa bộ lọc"
+                className="h-9 w-8 inline-flex items-center justify-center rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 transition-colors shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
-          {/* 3 NÚT TRÊN HEADER TRÊN CÙNG 1 DÒNG NGANG DUY NHẤT */}
-          <div className="flex items-center gap-2.5 flex-nowrap shrink-0">
-            {/* 1. + Tạo đơn nghỉ (Mở Modal ghi nhận trực tiếp) */}
+          {/* Right: 3 Action Buttons */}
+          <div className="flex items-center gap-1.5 flex-nowrap shrink-0">
             <button
               type="button"
               onClick={onOpenAddRecord}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-bold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-bold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>+ Tạo đơn nghỉ</span>
             </button>
 
-            {/* 2. 👥 + Ghi nhận hàng loạt (Mở Modal nhập nhiều người) */}
             <button
               type="button"
               onClick={onOpenBulkRecord}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-bold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+              className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-bold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span>👥 + Ghi nhận hàng loạt</span>
+              <span>+ Ghi nhận hàng loạt</span>
             </button>
 
-            {/* 3. 📄 Xuất Excel / PDF ⌄ */}
             <div className="relative shrink-0" ref={exportDropdownRef}>
               <button
                 type="button"
                 onClick={() => setIsExportDropdownOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
-                <span>📄 Xuất Excel / PDF</span>
+                <span>Xuất Excel / PDF</span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>
 
@@ -521,149 +588,23 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
           </div>
         </div>
 
-        {/* 5. Thanh bộ lọc 6 cột gọn gàng (grid-cols-2 md:grid-cols-6 gap-2.5) */}
-        <div className="mt-2.5 grid grid-cols-2 md:grid-cols-6 gap-2.5 items-end">
-          {/* Cột 1: Tìm kiếm */}
-          <div className="relative">
-            <label
-              htmlFor="search-leave-input"
-              className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
-            >
-              Tìm kiếm nhân sự / lý do:
-            </label>
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="search-leave-input"
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Họ tên, Mã NV, Lý do..."
-                aria-label="Tìm kiếm nhật ký nghỉ phép"
-                className="w-full pl-8 pr-2.5 py-1.5 text-[16px] sm:text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488]"
-              />
-            </div>
-          </div>
-
-          {/* Cột 2: Từ ngày */}
-          <div>
-            <label
-              htmlFor="start-date-filter"
-              className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
-            >
-              Từ ngày:
-            </label>
-            <input
-              id="start-date-filter"
-              type="date"
-              value={startDateFilter}
-              onChange={(e) => setStartDateFilter(e.target.value)}
-              aria-label="Từ ngày"
-              className="w-full px-2.5 py-1.5 text-[16px] sm:text-xs font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488]"
-            />
-          </div>
-
-          {/* Cột 3: Đến ngày */}
-          <div>
-            <label
-              htmlFor="end-date-filter"
-              className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
-            >
-              Đến ngày:
-            </label>
-            <input
-              id="end-date-filter"
-              type="date"
-              value={endDateFilter}
-              onChange={(e) => setEndDateFilter(e.target.value)}
-              aria-label="Đến ngày"
-              className="w-full px-2.5 py-1.5 text-[16px] sm:text-xs font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488]"
-            />
-          </div>
-
-          {/* Cột 4: Loại hình */}
-          <div>
-            <label
-              htmlFor="type-filter-select"
-              className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
-            >
-              Loại hình:
-            </label>
-            <select
-              id="type-filter-select"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              aria-label="Lọc theo Loại hình"
-              className="w-full px-2.5 py-1.5 text-[16px] sm:text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer"
-            >
-              <option value="ALL">Tất cả loại hình</option>
-              <option value="annual_leave">Nghỉ phép năm</option>
-              <option value="unpaid_leave">Nghỉ không lương</option>
-              <option value="regime_leave">Nghỉ chế độ (BHXH)</option>
-              <option value="late_early">Đi muộn</option>
-              {leaveSymbols
-                .filter(
-                  (sym) =>
-                    sym.code !== 'PN' && sym.code !== 'KL' && sym.code !== 'CĐ'
-                )
-                .map((sym) => (
-                  <option key={sym.id} value={`sym:${sym.code}`}>
-                    [{sym.code}] {sym.name}
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          {/* Cột 5: Nhóm */}
-          <div>
-            <label
-              htmlFor="dept-filter-select"
-              className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
-            >
-              Nhóm:
-            </label>
-            <select
-              id="dept-filter-select"
-              value={departmentFilter}
-              onChange={(e) => setDepartmentFilter(e.target.value)}
-              aria-label="Lọc nhật ký theo Nhóm"
-              className="w-full px-2.5 py-1.5 text-[16px] sm:text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer"
-            >
-              <option value="ALL">Tất cả nhóm</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.name}>
-                  {g.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Cột 6: Hiện trạng Giấy phép */}
-          <div>
-            <label
-              htmlFor="paper-filter-select"
-              className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
-            >
-              Giấy phép:
-            </label>
-            <select
-              id="paper-filter-select"
-              value={paperFilter}
-              onChange={(e) => setPaperFilter(e.target.value)}
-              aria-label="Lọc theo hiện trạng giấy phép"
-              className={`w-full px-2.5 py-1.5 text-[16px] sm:text-xs rounded-lg border focus:outline-none focus:border-[#0D9488] font-semibold cursor-pointer ${
-                paperFilter === 'Chưa có'
-                  ? 'border-red-300 bg-red-50/60 text-red-700'
-                  : paperFilter === 'Đã có'
-                    ? 'border-emerald-300 bg-emerald-50/60 text-emerald-700'
-                    : 'border-slate-200 bg-slate-50/60 text-slate-700'
-              }`}
-            >
-              <option value="ALL">Tất cả</option>
-              <option value="Chưa có">Chưa có giấy phép</option>
-              <option value="Đã có">Đã có giấy phép</option>
-            </select>
-          </div>
+        {/* Slim Summary Strip */}
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold pt-1 border-t border-slate-100">
+          <span className="px-2 py-0.5 rounded bg-teal-50 text-[#0F766E] border border-teal-200 font-mono whitespace-nowrap">
+            {filteredRecords.length} bản ghi
+          </span>
+          <span className="px-2 py-0.5 rounded bg-teal-50/70 text-[#0D9488] border border-teal-200/60 font-mono whitespace-nowrap">
+            Phép năm: {sumAnnual} ngày
+          </span>
+          <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-mono whitespace-nowrap">
+            Không lương: {sumUnpaid} ngày
+          </span>
+          <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 font-mono whitespace-nowrap">
+            Chế độ: {sumRegime} ngày
+          </span>
+          <span className="px-2 py-0.5 rounded bg-red-50 text-red-600 border border-red-200 font-mono whitespace-nowrap">
+            Đi muộn: {lateCount} lượt ({sumLateHours} giờ)
+          </span>
         </div>
       </div>
 
@@ -729,7 +670,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
                   {renderSortIcon('amount')}
                 </div>
               </th>
-              <th className="py-2.5 px-2.5 w-full min-w-[140px] bg-slate-50 whitespace-nowrap">
+              <th className="py-2.5 px-2 min-w-[110px] max-w-[170px] bg-slate-50 whitespace-nowrap">
                 LÝ DO / GHI CHÚ
               </th>
               <th
@@ -826,7 +767,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
                       </span>
                     </td>
                     <td
-                      className="py-2 px-2.5 text-slate-600 w-full max-w-0 min-w-[140px]"
+                      className="py-2 px-2 text-slate-600 max-w-[170px] min-w-[110px]"
                       title={rec.reason}
                     >
                       <div className="truncate">{rec.reason}</div>

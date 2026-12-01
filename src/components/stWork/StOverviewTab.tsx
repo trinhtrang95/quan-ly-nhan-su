@@ -94,20 +94,17 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
   }, [initialYM.year]);
 
   return (
-    <div className="space-y-4">
-      {/* Header & Period Selector */}
-      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-bold text-slate-900">
-            Tổng quan công việc ST
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-            Kỳ xem: <span className="font-semibold text-slate-700">{periodRange.currentLabel}</span>
-            {' · '}
-            {formatStDateVN(periodRange.currentStart)} – {formatStDateVN(periodRange.currentEnd)}
-            {' · '}
-            So sánh với {periodRange.prevLabel}
-          </p>
+    <div className="space-y-3">
+      {/* Compact 1-Row Period Selector Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs text-slate-600 font-mono tabular-nums">
+          Kỳ xem: <strong className="text-[#14539E]">{periodRange.currentLabel}</strong>{' '}
+          <span className="text-slate-400">
+            ({formatStDateVN(periodRange.currentStart)} – {formatStDateVN(periodRange.currentEnd)})
+          </span>{' '}
+          <span className="hidden sm:inline text-slate-500">
+            · So sánh với {periodRange.prevLabel}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">

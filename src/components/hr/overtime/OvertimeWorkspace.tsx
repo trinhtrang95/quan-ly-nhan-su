@@ -81,6 +81,7 @@ export interface OvertimeWorkspaceProps {
   groups: DepartmentGroup[];
   leaveRecords?: LeaveRecord[];
   initialTab?: OvertimeTabId;
+  quickActionSeq?: number;
   onShowToast?: (message: string) => void;
 }
 
@@ -89,6 +90,7 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
   groups,
   leaveRecords: propLeaveRecords = [],
   initialTab = 'log',
+  quickActionSeq = 0,
   onShowToast,
 }) => {
   const [activeTab, setActiveTab] = useState<OvertimeTabId>(initialTab);
@@ -153,12 +155,22 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
     [loadGlossary]
   );
 
-  const handleSelectTab = (nextTab: OvertimeTabId) => {
-    setActiveTab(nextTab);
-    if (nextTab === 'create' || nextTab === 'glossary') {
-      void loadGlossary({ silent: glossaryEntries.length > 0 });
+  const handleSelectTab = useCallback(
+    (nextTab: OvertimeTabId) => {
+      setActiveTab(nextTab);
+      if (nextTab === 'create' || nextTab === 'glossary') {
+        void loadGlossary({ silent: glossaryEntries.length > 0 });
+      }
+    },
+    [loadGlossary, glossaryEntries.length]
+  );
+
+  useEffect(() => {
+    if (quickActionSeq > 0) {
+      setEditingForm(null);
+      handleSelectTab('create');
     }
-  };
+  }, [quickActionSeq, handleSelectTab]);
 
   const knownSubGroups = useMemo(() => {
     const names = new Set<string>();
@@ -616,19 +628,19 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
 
   const activeFormsCount = forms.filter((f) => !f.deleted_at).length;
   const tabBaseClass =
-    'h-9 px-4 rounded-xl text-xs font-bold inline-flex items-center gap-2 border transition-all cursor-pointer whitespace-nowrap shrink-0';
+    'h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-all cursor-pointer whitespace-nowrap shrink-0';
   const tabActiveClass = 'bg-[#14539E] text-white border-[#14539E] shadow-xs';
   const tabInactiveClass =
     'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]';
 
   return (
     <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
-      {/* 3-Tab Navigation Header */}
-      <div className="bg-white border-b border-slate-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 shrink-0 no-print">
+      {/* Slim h-10 3-Tab Navigation Header */}
+      <div className="bg-white border-b border-slate-200 px-3 h-10 flex items-center justify-between gap-2 shrink-0 no-print overflow-x-auto">
         <div
           role="tablist"
           aria-label="Phân hệ Tăng ca"
-          className="inline-flex flex-wrap items-center gap-2 min-w-0"
+          className="inline-flex items-center gap-1.5 min-w-0"
         >
           <button
             type="button"

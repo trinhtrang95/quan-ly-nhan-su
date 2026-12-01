@@ -49,6 +49,7 @@ export interface StChangeRequestsTabProps {
   companyDepartments?: CompanyDepartment[];
   groups?: DepartmentGroup[];
   isLoading: boolean;
+  quickActionSeq?: number;
   onRefresh: () => Promise<void>;
   onShowToast?: (message: string) => void;
 }
@@ -61,6 +62,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
   companyDepartments = DEFAULT_COMPANY_DEPARTMENTS,
   groups = [],
   isLoading,
+  quickActionSeq = 0,
   onRefresh,
   onShowToast,
 }) => {
@@ -113,6 +115,12 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isSortMenuOpen]);
+
+  useEffect(() => {
+    if (quickActionSeq > 0) {
+      setIsCreateModalOpen(true);
+    }
+  }, [quickActionSeq]);
 
   const currentYearNum = new Date().getFullYear();
 

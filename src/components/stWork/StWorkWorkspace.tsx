@@ -1,13 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  BarChart3,
-  ClipboardList,
-  FileSpreadsheet,
-  LayoutGrid,
-  Package,
-  PackageCheck,
-} from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { CompanyDepartment, DepartmentGroup } from '../../types/hr';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
@@ -41,60 +33,24 @@ import { StOverviewTab } from './StOverviewTab';
 import { StProductCatalogTab } from './StProductCatalogTab';
 import { StReportTab } from './StReportTab';
 
+export interface StWorkQuickActionRequest {
+  type: 'new_product' | 'change_request';
+  seq: number;
+}
+
 export interface StWorkWorkspaceProps {
   groups: DepartmentGroup[];
   activeSubTab?: StWorkSubTab;
   onSubTabChange?: (tab: StWorkSubTab) => void;
+  quickAction?: StWorkQuickActionRequest | null;
   onShowToast?: (message: string) => void;
 }
-
-const SUB_TAB_META: Record<
-  StWorkSubTab,
-  {
-    title: string;
-    subtitle: string;
-    icon: React.FC<{ className?: string }>;
-  }
-> = {
-  overview: {
-    title: 'Tổng quan ST',
-    subtitle:
-      'Tổng hợp tiến độ mã hàng mới SX đại trà, phiếu yêu cầu thay đổi và báo giá khách hàng',
-    icon: LayoutGrid,
-  },
-  products_catalog: {
-    title: 'Danh mục sản phẩm',
-    subtitle:
-      'Quản lý thông tin chuẩn mã hàng, quy cách, Line, Khách hàng và hình ảnh sản phẩm',
-    icon: Package,
-  },
-  new_products: {
-    title: 'Đơn giá mới',
-    subtitle: '',
-    icon: PackageCheck,
-  },
-  change_requests: {
-    title: 'Phiếu yêu cầu',
-    subtitle: '',
-    icon: ClipboardList,
-  },
-  customer_quotes: {
-    title: 'Báo giá khách hàng',
-    subtitle: 'Theo dõi hồ sơ báo giá khách hàng thuộc bộ phận ST',
-    icon: FileSpreadsheet,
-  },
-  reports: {
-    title: 'Báo cáo ST',
-    subtitle:
-      'Thống kê so sánh chỉ tiêu theo ngày / tháng / năm và xuất Excel 4 sheet chuyên nghiệp',
-    icon: BarChart3,
-  },
-};
 
 export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   groups,
   activeSubTab,
   onSubTabChange,
+  quickAction = null,
   onShowToast,
 }) => {
   const [internalTab, setInternalTab] = useState<StWorkSubTab>('overview');
@@ -261,52 +217,10 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     [handleStatusUpdated]
   );
 
-  const currentMeta = SUB_TAB_META[activeTab];
-  const HeaderIcon = currentMeta.icon;
-
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col bg-slate-50 overflow-hidden">
-      {/* Compact Header (No Horizontal Sub-Tab Bar — Sidebar Accordion handles navigation) */}
-      <div className="bg-white border-b border-slate-200 px-4 sm:px-5 py-2.5 shrink-0">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span
-              className={`rounded-lg bg-blue-50 border border-blue-200/80 text-[#14539E] flex items-center justify-center shrink-0 ${
-                activeTab === 'new_products' || activeTab === 'change_requests'
-                  ? 'w-10 h-10'
-                  : 'w-8 h-8'
-              }`}
-            >
-              <HeaderIcon
-                className={
-                  activeTab === 'new_products' || activeTab === 'change_requests'
-                    ? 'w-5 h-5'
-                    : 'w-4 h-4'
-                }
-              />
-            </span>
-            <div className="min-w-0">
-              <h1
-                className={`tracking-tight truncate ${
-                  activeTab === 'new_products' || activeTab === 'change_requests'
-                    ? 'text-3xl font-extrabold text-slate-900 leading-tight'
-                    : 'text-sm sm:text-base font-bold text-slate-900'
-                }`}
-              >
-                {currentMeta.title}
-              </h1>
-              {currentMeta.subtitle && (
-                <p className="text-[11px] sm:text-xs text-slate-500 truncate">
-                  {currentMeta.subtitle}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
       {/* Main Sub-Tab Body */}
-      <div className="flex-1 min-h-0 flex flex-col p-3 sm:p-4 overflow-hidden gap-3">
+      <div className="flex-1 min-h-0 flex flex-col p-3 overflow-hidden gap-3">
         {loadError && (
           <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2">
@@ -354,6 +268,9 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             customers={customers}
             productsWithStatus={productsWithStatus}
             isLoading={isLoading}
+            quickActionSeq={
+              quickAction?.type === 'new_product' ? quickAction.seq : 0
+            }
             onStatusUpdated={handleStatusUpdated}
             onProductAndStatusCreated={handleProductAndStatusCreated}
             onRefresh={() => loadSnapshot(true)}
@@ -369,6 +286,9 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             companyDepartments={companyDepartments}
             groups={groups}
             isLoading={isLoading}
+            quickActionSeq={
+              quickAction?.type === 'change_request' ? quickAction.seq : 0
+            }
             onRefresh={() => loadSnapshot(true)}
             onShowToast={onShowToast}
           />

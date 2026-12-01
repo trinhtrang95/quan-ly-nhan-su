@@ -1,18 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Users,
   Calendar,
+  CalendarPlus,
   Clock,
   ArrowUpRight,
   FileImage,
-  CalendarPlus,
-  UserPlus,
-  BarChart3,
   AlertTriangle,
-  Search,
-  Settings,
-  ClipboardList,
-  ChevronRight,
   Gift,
 } from 'lucide-react';
 import {
@@ -43,32 +37,25 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
-  currentUser,
   kpis,
-  departmentDist,
-  leaveTypeDist,
   employees,
   records,
   recentRecords,
+  departmentDist,
+  leaveTypeDist,
   onNavigate,
   onFilterMissingPaper,
   onOpenAddLeave,
-  onOpenAddEmployee,
   onInspectAttachment,
 }) => {
   const empMap = new Map<string, Employee>(employees.map((e) => [e.id, e]));
 
-  // Real-time clock and date header
+  // Real-time reference date for KPI and birthday calculations
   const [currentTime, setCurrentTime] = useState(new Date());
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
+    const timer = setInterval(() => setCurrentTime(new Date()), 60000);
     return () => clearInterval(timer);
   }, []);
-
-  // Smart menu search state
-  const [menuQuery, setMenuQuery] = useState('');
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const searchContainerRef = useRef<HTMLDivElement>(null);
 
   // Column 1 Bottom: Upcoming Birthdays filter state
   const [birthdayFilter, setBirthdayFilter] = useState<'next_30_days' | 'this_month'>('next_30_days');
@@ -76,44 +63,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Column 2 Bottom: Top Leave & Late state (default to ALL_YEAR = Cả năm 2026)
   const [topMonthFilter, setTopMonthFilter] = useState<string>('ALL_YEAR');
   const [topTab, setTopTab] = useState<'leave' | 'late'>('leave');
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(e.target as Node)
-      ) {
-        setIsMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const formatTime = (d: Date) => {
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    return `${hh}:${mm}`;
-  };
-
-  const formatDateHeader = (d: Date) => {
-    const days = ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
-    const dayName = days[d.getDay()];
-    const dd = String(d.getDate()).padStart(2, '0');
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const yyyy = d.getFullYear();
-    const startOfYear = new Date(yyyy, 0, 1);
-    const weekNum = Math.ceil(
-      ((d.getTime() - startOfYear.getTime()) / 86400000 + startOfYear.getDay() + 1) / 7
-    );
-    return `${dayName}, ${dd}/${mm}/${yyyy} · Tuần ${weekNum}`;
-  };
-
-  const hour = currentTime.getHours();
-  const greeting =
-    hour < 12 ? 'Chào buổi sáng' : hour < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
-  const displayUserName =
-    currentUser?.fullName?.trim() || currentUser?.username?.trim() || 'Quản trị viên';
 
   // Real-time today's YYYY-MM-DD
   const todayStr = `${currentTime.getFullYear()}-${String(
@@ -172,94 +121,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       onNavigate('leave_logs');
     }
   };
-
-  const normalizeText = (str: string) =>
-    str
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd');
-
-  const menuActions = [
-    {
-      id: 'dashboard',
-      title: 'Trang chủ',
-      subtitle: 'Bảng điều khiển trung tâm, KPI chấm công & thống kê nhanh',
-      icon: BarChart3,
-      iconColor: 'text-sky-600 bg-sky-50',
-      action: () => onNavigate('dashboard'),
-    },
-    {
-      id: 'employees',
-      title: 'Nhân sự',
-      subtitle: 'Danh sách hồ sơ, nhóm & xuất nhập Excel',
-      icon: Users,
-      iconColor: 'text-emerald-600 bg-emerald-50',
-      action: () => onNavigate('employees'),
-    },
-    {
-      id: 'add_employee',
-      title: 'Thêm nhân sự mới',
-      subtitle: 'Mở biểu mẫu thêm hồ sơ nhân viên mới',
-      icon: UserPlus,
-      iconColor: 'text-teal-600 bg-teal-50',
-      action: () => onOpenAddEmployee(),
-    },
-    {
-      id: 'leave_logs',
-      title: 'Nghỉ phép & Đi muộn',
-      subtitle: 'Nhật ký chấm phép, đi muộn & chứng từ đính kèm',
-      icon: ClipboardList,
-      iconColor: 'text-blue-600 bg-blue-50',
-      action: () => onNavigate('leave_logs'),
-    },
-    {
-      id: 'add_leave',
-      title: 'Ghi nhận Nghỉ / Đi muộn mới',
-      subtitle: 'Tạo mới bản ghi phép năm, không lương, đi muộn',
-      icon: CalendarPlus,
-      iconColor: 'text-amber-600 bg-amber-50',
-      action: () => onOpenAddLeave(),
-    },
-    {
-      id: 'missing_paper',
-      title: `Cần bổ sung giấy phép (${missingPaperCount})`,
-      subtitle: 'Lọc các bản ghi có trạng thái giấy phép "Chưa có"',
-      icon: AlertTriangle,
-      iconColor: 'text-rose-600 bg-rose-50',
-      action: () => handleOpenMissingPaper(),
-    },
-    {
-      id: 'annual_report',
-      title: 'Báo cáo tổng hợp',
-      subtitle: 'Ma trận phép năm 12 tháng & theo dõi tồn phép',
-      icon: BarChart3,
-      iconColor: 'text-indigo-600 bg-indigo-50',
-      action: () => onNavigate('annual_report'),
-    },
-    ...(currentUser?.role !== 'user'
-      ? [
-          {
-            id: 'settings',
-            title: 'Hệ thống / Cài đặt',
-            subtitle: 'Quản lý đơn vị, bộ phận, tài khoản & sao lưu dữ liệu',
-            icon: Settings,
-            iconColor: 'text-slate-700 bg-slate-100',
-            action: () => onNavigate('settings'),
-          },
-        ]
-      : []),
-  ];
-
-  const filteredMenuActions = menuQuery.trim()
-    ? menuActions.filter((item) => {
-        const q = normalizeText(menuQuery.trim());
-        return (
-          normalizeText(item.title).includes(q) ||
-          normalizeText(item.subtitle).includes(q)
-        );
-      })
-    : menuActions;
 
   // Prepare SVG Donut slices for Department Distribution
   let cumulativePercent = 0;
@@ -438,107 +299,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [records, topMonthFilter, topTab, currentYear, empMap]);
 
   return (
-    <div className="lg:h-screen lg:max-h-screen lg:overflow-hidden flex flex-col justify-between p-3 gap-3">
-      {/* 1. KHỐI HERO BANNER CHÀO MỪNG (shrink-0 - Nền trắng tinh bg-white border-slate-200 shadow-sm) */}
-      <section aria-label="Hero Banner Chào mừng" className="shrink-0 relative z-30">
-        <div className="rounded-2xl px-6 py-4 bg-white border border-slate-200 shadow-sm text-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shrink-0">
-          {/* Cụm Bên Trái: Thời gian & Lời chào + Ô tìm tính năng bên dưới */}
-          <div className="min-w-0 w-full md:w-auto flex-1">
-            <div className="text-xs text-[#14539E] font-semibold">
-              {formatDateHeader(currentTime)}
-            </div>
-            <h1 className="text-xl md:text-2xl font-bold text-slate-800 mt-0.5 truncate">
-              {greeting}, {displayUserName}! 👋
-            </h1>
-
-            {/* Ô tìm kiếm "Tìm tính năng trong menu" nằm ngay dưới Thời gian & Lời chào */}
-            <div
-              ref={searchContainerRef}
-              className="relative w-full md:w-80 lg:w-96 mt-2.5"
-            >
-              <div className="flex items-center gap-2.5 bg-slate-50 hover:bg-slate-100/80 focus-within:bg-white border border-slate-200 focus-within:border-[#14539E] rounded-xl px-3.5 py-2 transition-colors">
-                <Search className="w-4 h-4 text-slate-400 shrink-0" />
-                <input
-                  type="text"
-                  value={menuQuery}
-                  onFocus={() => setIsMenuOpen(true)}
-                  onClick={() => setIsMenuOpen(true)}
-                  onChange={(e) => {
-                    setMenuQuery(e.target.value);
-                    setIsMenuOpen(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
-                      setIsMenuOpen(false);
-                    } else if (e.key === 'Enter' && filteredMenuActions.length > 0) {
-                      filteredMenuActions[0].action();
-                      setIsMenuOpen(false);
-                      setMenuQuery('');
-                    }
-                  }}
-                  placeholder="Tìm tính năng trong menu..."
-                  className="w-full bg-transparent text-[16px] md:text-sm text-slate-800 placeholder-slate-400 outline-none"
-                />
-              </div>
-
-              {/* Dropdown danh sách gợi ý tính năng */}
-              {isMenuOpen && (
-                <div className="absolute left-0 right-0 top-full mt-2 bg-white text-slate-800 rounded-xl shadow-xl border border-slate-200/90 py-1.5 z-50 max-h-72 overflow-y-auto">
-                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Truy cập nhanh tính năng
-                  </div>
-                  {filteredMenuActions.length === 0 ? (
-                    <div className="px-3.5 py-3 text-xs text-slate-500 text-center">
-                      Không tìm thấy tính năng phù hợp với &ldquo;{menuQuery}&rdquo;
-                    </div>
-                  ) : (
-                    filteredMenuActions.map((item) => {
-                      const IconComp = item.icon;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() => {
-                            item.action();
-                            setIsMenuOpen(false);
-                            setMenuQuery('');
-                          }}
-                          className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center gap-3 transition-colors cursor-pointer group"
-                        >
-                          <div
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${item.iconColor}`}
-                          >
-                            <IconComp className="w-4 h-4" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-xs font-bold text-slate-900 group-hover:text-[#0D9488] transition-colors truncate">
-                              {item.title}
-                            </div>
-                            <div className="text-[11px] text-slate-500 truncate">
-                              {item.subtitle}
-                            </div>
-                          </div>
-                          <ChevronRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#0D9488] shrink-0" />
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Cụm Bên Phải: Đồng hồ số thời gian thực */}
-          <div className="bg-slate-50 border border-slate-200 px-4 py-2 rounded-xl text-center shrink-0">
-            <div className="text-xl md:text-2xl font-bold text-[#14539E] tracking-wider font-mono leading-tight">
-              {formatTime(currentTime)}
-            </div>
-            <div className="text-[10px] uppercase tracking-widest text-slate-500">
-              GIỜ VIỆT NAM
-            </div>
-          </div>
-        </div>
-      </section>
+    <div className="h-full min-h-0 lg:overflow-hidden overflow-y-auto flex flex-col justify-between p-3 gap-3">
 
       {/* 2. DẢI 4 THẺ CHỈ SỐ KPI NHỎ GỌN (shrink-0) */}
       <section aria-label="Chỉ số KPI nhân sự tổng quan" className="shrink-0">
@@ -1029,10 +790,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <table className="w-full text-left border-collapse">
                 <thead className="sticky top-0 bg-slate-50 text-slate-500 text-[10px] font-medium tracking-wider uppercase border-b border-slate-200 z-10">
                   <tr>
-                    <th className="py-2 px-2.5 bg-slate-50 font-medium">Thời gian</th>
-                    <th className="py-2 px-2.5 bg-slate-50 font-medium">Nhân sự</th>
-                    <th className="py-2 px-2 bg-slate-50 font-medium">Loại hình</th>
-                    <th className="py-2 px-2.5 text-center bg-slate-50 font-medium">Trạng thái</th>
+                    <th className="py-2 px-1.5 bg-slate-50 font-medium whitespace-nowrap">Thời gian</th>
+                    <th className="py-2 px-1.5 bg-slate-50 font-medium whitespace-nowrap">Nhân sự</th>
+                    <th className="py-2 px-1.5 bg-slate-50 font-medium whitespace-nowrap">Loại hình</th>
+                    <th className="py-2 px-1.5 text-center bg-slate-50 font-medium whitespace-nowrap">Trạng thái</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -1053,14 +814,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         className="hover:bg-slate-50/90 transition-colors"
                       >
                         {/* 1. THỜI GIAN */}
-                        <td className="py-2 px-2.5 whitespace-nowrap align-middle">
+                        <td className="py-2 px-1.5 whitespace-nowrap align-middle">
                           <div className="font-mono font-bold text-slate-800 text-[11px]">
                             {dateDisplay}
                           </div>
                         </td>
 
                         {/* 2. NHÂN SỰ (Chỉ hiển thị Họ và tên) */}
-                        <td className="py-2 px-2.5 align-middle max-w-[140px]">
+                        <td className="py-2 px-1.5 align-middle max-w-[105px]">
                           <div
                             className="font-semibold text-slate-900 truncate text-[11px]"
                             title={emp?.fullName || 'N/A'}
@@ -1070,26 +831,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </td>
 
                         {/* 3. LOẠI GIẤY PHÉP */}
-                        <td className="py-2 px-2 whitespace-nowrap align-middle">
+                        <td className="py-2 px-1.5 whitespace-nowrap align-middle">
                           <span
-                            className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold"
+                            className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold"
                             style={{
                               backgroundColor: meta.bgLight,
                               color: meta.textColor,
                             }}
                           >
                             {rec.type === 'annual_leave'
-                              ? 'Nghỉ phép năm'
+                              ? 'Phép năm'
                               : rec.type === 'unpaid_leave'
-                                ? 'Nghỉ không lương'
+                                ? 'K.Lương'
                                 : rec.type === 'regime_leave'
-                                  ? 'Nghỉ chế độ'
+                                  ? 'Chế độ'
                                   : 'Đi muộn'}
                           </span>
                         </td>
 
                         {/* 4. GIẤY PHÉP */}
-                        <td className="py-2 px-2.5 text-center whitespace-nowrap align-middle">
+                        <td className="py-2 px-1.5 text-center whitespace-nowrap align-middle">
                           {rec.attachmentUrl ? (
                             <button
                               type="button"
@@ -1100,7 +861,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                 )
                               }
                               aria-label={`Xem giấy phép của ${emp?.fullName}`}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
                                 hasPaper
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
                                   : 'bg-red-50 text-red-600 border border-red-200 hover:bg-red-100'
@@ -1111,7 +872,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </button>
                           ) : (
                             <span
-                              className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              className={`inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
                                 hasPaper
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                   : 'bg-red-50 text-red-600 border border-red-200'

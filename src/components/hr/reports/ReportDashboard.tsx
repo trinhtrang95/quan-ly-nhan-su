@@ -85,15 +85,13 @@ export const ReportDashboard: React.FC<ReportDashboardProps> = ({
   };
 
   return (
-    <div className="text-slate-800">
-      {/* A. Cụm Header (Giao diện chuẩn Segmented Control) */}
-      <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
-        <h1 className="text-2xl font-bold text-slate-800">Báo cáo tổng hợp</h1>
-
+    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50 text-slate-800">
+      {/* Slim h-10 Sub-Tab Navigation Header */}
+      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 h-10 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
         <div
           role="tablist"
           aria-label="Chọn chế độ báo cáo"
-          className="inline-flex flex-wrap gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200"
+          className="inline-flex items-center gap-1.5 min-w-0"
         >
           {REPORT_TABS.map((tab) => {
             const isActive = currentTab === tab.id;
@@ -107,8 +105,8 @@ export const ReportDashboard: React.FC<ReportDashboardProps> = ({
                 onClick={() => handleSelectTab(tab.id)}
                 className={
                   isActive
-                    ? 'bg-white text-[#14539E] shadow-sm font-semibold rounded-md px-3.5 py-1.5 transition-all cursor-pointer text-sm whitespace-nowrap'
-                    : 'bg-transparent text-slate-500 hover:text-[#14539E]/80 font-medium rounded-md px-3.5 py-1.5 transition-all cursor-pointer text-sm whitespace-nowrap'
+                    ? 'h-8 px-3 rounded-lg text-xs font-bold bg-[#14539E] text-white border border-[#14539E] shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0'
+                    : 'h-8 px-3 rounded-lg text-xs font-bold bg-white text-slate-700 border border-slate-300 hover:border-[#14539E] hover:text-[#14539E] transition-all cursor-pointer whitespace-nowrap shrink-0'
                 }
               >
                 {tab.label}
@@ -118,56 +116,58 @@ export const ReportDashboard: React.FC<ReportDashboardProps> = ({
         </div>
       </div>
 
-      {/* B. Khu vực hiển thị nội dung theo tab đang chọn */}
-      {currentTab === 'monthly_summary' && (
-        <AnnualMatrixReportView
-          employees={employees}
-          records={records}
-          groups={groups}
-          activeSubTab="monthly_summary"
-          onExportMatrixExcel={onExportMatrixExcel}
-          onExportMatrixPDF={onExportMatrixPDF}
-          onInspectAttachment={onInspectAttachment}
-          onQuickAddForEmployeeMonth={onQuickAddForEmployeeMonth}
-        />
-      )}
+      {/* Khu vực hiển thị nội dung theo tab đang chọn */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-3">
+        {currentTab === 'monthly_summary' && (
+          <AnnualMatrixReportView
+            employees={employees}
+            records={records}
+            groups={groups}
+            activeSubTab="monthly_summary"
+            onExportMatrixExcel={onExportMatrixExcel}
+            onExportMatrixPDF={onExportMatrixPDF}
+            onInspectAttachment={onInspectAttachment}
+            onQuickAddForEmployeeMonth={onQuickAddForEmployeeMonth}
+          />
+        )}
 
-      {currentTab === 'annual_matrix' && (
-        <AnnualMatrixReportView
-          employees={employees}
-          records={records}
-          groups={groups}
-          activeSubTab="annual_matrix"
-          onExportMatrixExcel={onExportMatrixExcel}
-          onExportMatrixPDF={onExportMatrixPDF}
-          onInspectAttachment={onInspectAttachment}
-          onQuickAddForEmployeeMonth={onQuickAddForEmployeeMonth}
-        />
-      )}
+        {currentTab === 'annual_matrix' && (
+          <AnnualMatrixReportView
+            employees={employees}
+            records={records}
+            groups={groups}
+            activeSubTab="annual_matrix"
+            onExportMatrixExcel={onExportMatrixExcel}
+            onExportMatrixPDF={onExportMatrixPDF}
+            onInspectAttachment={onInspectAttachment}
+            onQuickAddForEmployeeMonth={onQuickAddForEmployeeMonth}
+          />
+        )}
 
-      {currentTab === 'leave_fund' && (
-        <AnnualLeaveFundView
-          employees={employees}
-          records={records}
-          groups={groups}
-          companyUnits={companyUnits}
-          activeCompanyId={activeCompanyId}
-          defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
-          isAdmin={isAdmin}
-          onUpdateEmployeeQuota={onUpdateEmployeeQuota}
-          onUpdateCompanyQuota={onUpdateCompanyQuota}
-          onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
-          onImportOpeningBalances={onImportOpeningBalances}
-        />
-      )}
+        {currentTab === 'leave_fund' && (
+          <AnnualLeaveFundView
+            employees={employees}
+            records={records}
+            groups={groups}
+            companyUnits={companyUnits}
+            activeCompanyId={activeCompanyId}
+            defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
+            isAdmin={isAdmin}
+            onUpdateEmployeeQuota={onUpdateEmployeeQuota}
+            onUpdateCompanyQuota={onUpdateCompanyQuota}
+            onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
+            onImportOpeningBalances={onImportOpeningBalances}
+          />
+        )}
 
-      {currentTab === 'overtime_hours' && (
-        <OvertimeHoursReportView
-          employees={employees}
-          groups={groups}
-          onShowToast={onShowToast}
-        />
-      )}
+        {currentTab === 'overtime_hours' && (
+          <OvertimeHoursReportView
+            employees={employees}
+            groups={groups}
+            onShowToast={onShowToast}
+          />
+        )}
+      </div>
     </div>
   );
 };

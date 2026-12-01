@@ -371,7 +371,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
   const totalTableColumns = 4 + visibleColumnDefs.length;
 
   return (
-    <div className="space-y-4">
+    <div className="lg:h-full lg:min-h-0 lg:overflow-hidden flex flex-col gap-3">
       {/* Hidden file input for Excel/CSV Import */}
       <input
         ref={fileInputRef}
@@ -406,28 +406,119 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
         </div>
       )}
 
-      {/* Action Header Card */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4 md:p-5">
-        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
-          {/* Left: Title */}
-          <div className="flex items-center gap-3">
-            <h2 className="text-base md:text-lg font-bold text-slate-900">
-              Danh sách nhân sự
-            </h2>
+      {/* Single-Row Toolbar: Search + Filters (LEFT) & Action Buttons (RIGHT) */}
+      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs px-3 py-2 shrink-0">
+        <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+          {/* Left: Search & Filters */}
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 flex-1 min-w-0">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm Họ tên, Mã NV, CCCD, SĐT..."
+                aria-label="Tìm kiếm nhân sự"
+                className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] transition-colors"
+              />
+            </div>
+
+            <select
+              value={departmentFilter}
+              onChange={(e) => setDepartmentFilter(e.target.value)}
+              aria-label="Lọc theo Nhóm"
+              className="h-9 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[180px]"
+            >
+              <option value="ALL">
+                Tất cả Nhóm ({sortedGroups.length})
+              </option>
+              {sortedGroups.map((grp) => (
+                <option key={grp.id} value={grp.name}>
+                  {grp.name}
+                </option>
+              ))}
+              <option value="__EMPTY__">Chưa phân nhóm (-)</option>
+            </select>
+
+            <select
+              value={genderStatusFilter}
+              onChange={(e) => setGenderStatusFilter(e.target.value)}
+              aria-label="Lọc theo Giới tính hoặc Trạng thái"
+              className="h-9 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[200px]"
+            >
+              <option value="ALL">Tất cả Giới tính / Trạng thái</option>
+              <optgroup label="Theo Giới tính">
+                <option value="Nam">Giới tính: Nam</option>
+                <option value="Nữ">Giới tính: Nữ</option>
+              </optgroup>
+              <optgroup label="Theo Trạng thái làm việc">
+                <option value="Đang làm việc">Đang làm việc</option>
+                <option value="Tạm nghỉ">Tạm nghỉ</option>
+                <option value="Đang thử việc">Đang thử việc</option>
+                <option value="Nghỉ thai sản">Nghỉ thai sản</option>
+                <option value="Đã nghỉ việc">Đã nghỉ việc</option>
+              </optgroup>
+            </select>
+
+            {(searchQuery ||
+              departmentFilter !== 'ALL' ||
+              genderStatusFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDepartmentFilter('ALL');
+                  setGenderStatusFilter('ALL');
+                }}
+                aria-label="Đặt lại bộ lọc"
+                title="Đặt lại bộ lọc"
+                className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {sortField !== null && sortDirection !== null && (
+              <button
+                type="button"
+                data-testid="btn-reset-default-sort"
+                onClick={() => {
+                  setSortField(null);
+                  setSortDirection(null);
+                }}
+                className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-[#0F766E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              >
+                <span>↺ Mặc định</span>
+              </button>
+            )}
           </div>
 
-          {/* Right Toolbar Buttons */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* Right: Action Buttons */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Nút "Chọn hiển thị" */}
+            <button
+              type="button"
+              data-testid="btn-open-column-visibility"
+              onClick={() => setIsColumnModalOpen(true)}
+              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-200 bg-white hover:bg-teal-50/60 hover:border-teal-300 text-slate-700 hover:text-[#0F766E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+            >
+              <Eye className="w-3.5 h-3.5 text-[#0D9488]" />
+              <span>Chọn hiển thị</span>
+              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-teal-50 text-[#0D9488] text-[10px] font-bold border border-teal-200">
+                {visibleColumnDefs.length}
+              </span>
+            </button>
+
             {/* Dropdown Menu "Xuất / Nhập dữ liệu ▾" */}
             <div className="relative" ref={exportDropdownRef}>
               <button
                 type="button"
                 data-testid="btn-export-import-dropdown"
                 onClick={() => setIsExportDropdownOpen((prev) => !prev)}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5 text-[#0D9488]" />
-                <span>Xuất / Nhập dữ liệu</span>
+                <span>Xuất / Nhập Excel</span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
               </button>
 
@@ -501,26 +592,12 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
               )}
             </div>
 
-            {/* Nút "👁️ Chọn hiển thị" nằm ngay bên cạnh nút "+ Thêm nhân sự" */}
-            <button
-              type="button"
-              data-testid="btn-open-column-visibility"
-              onClick={() => setIsColumnModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-teal-50/60 hover:border-teal-300 text-slate-700 hover:text-[#0F766E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-            >
-              <Eye className="w-3.5 h-3.5 text-[#0D9488]" />
-              <span>Chọn hiển thị</span>
-              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-teal-50 text-[#0D9488] text-[10px] font-bold border border-teal-200">
-                {visibleColumnDefs.length}
-              </span>
-            </button>
-
             {isAdmin && (
               <button
                 type="button"
                 data-testid="btn-add-employee"
                 onClick={onOpenAddEmployee}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>+ Thêm nhân sự</span>
@@ -528,100 +605,11 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
             )}
           </div>
         </div>
-
-        {/* Search & Filter Bar */}
-        <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center gap-3">
-          <div className="flex-1 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm kiếm theo Họ tên, Mã nhân viên, Số CCCD, Số điện thoại hoặc Địa chỉ..."
-              aria-label="Tìm kiếm nhân sự"
-              className="w-full pl-9 pr-4 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] transition-colors"
-            />
-          </div>
-
-          <div className="w-full lg:w-56 shrink-0">
-            <select
-              value={departmentFilter}
-              onChange={(e) => setDepartmentFilter(e.target.value)}
-              aria-label="Lọc theo Nhóm"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer"
-            >
-              <option value="ALL">
-                Tất cả Nhóm ({sortedGroups.length})
-              </option>
-              {sortedGroups.map((grp) => (
-                <option key={grp.id} value={grp.name}>
-                  {grp.name}
-                </option>
-              ))}
-              <option value="__EMPTY__">Chưa phân nhóm (-)</option>
-            </select>
-          </div>
-
-          <div className="w-full lg:w-60 shrink-0 flex items-center gap-2">
-            <select
-              value={genderStatusFilter}
-              onChange={(e) => setGenderStatusFilter(e.target.value)}
-              aria-label="Lọc theo Giới tính hoặc Trạng thái"
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer"
-            >
-              <option value="ALL">Tất cả Giới tính / Trạng thái</option>
-              <optgroup label="Theo Giới tính">
-                <option value="Nam">Giới tính: Nam</option>
-                <option value="Nữ">Giới tính: Nữ</option>
-              </optgroup>
-              <optgroup label="Theo Trạng thái làm việc">
-                <option value="Đang làm việc">Đang làm việc</option>
-                <option value="Tạm nghỉ">Tạm nghỉ</option>
-                <option value="Đang thử việc">Đang thử việc</option>
-                <option value="Nghỉ thai sản">Nghỉ thai sản</option>
-                <option value="Đã nghỉ việc">Đã nghỉ việc</option>
-              </optgroup>
-            </select>
-
-            {(searchQuery ||
-              departmentFilter !== 'ALL' ||
-              genderStatusFilter !== 'ALL') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setDepartmentFilter('ALL');
-                  setGenderStatusFilter('ALL');
-                }}
-                aria-label="Đặt lại bộ lọc"
-                title="Đặt lại bộ lọc"
-                className="p-2 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Nút "↺ Khôi phục sắp xếp mặc định" */}
-          {sortField !== null && sortDirection !== null && (
-            <button
-              type="button"
-              data-testid="btn-reset-default-sort"
-              onClick={() => {
-                setSortField(null);
-                setSortDirection(null);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-[#0F766E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-            >
-              <span>↺ Khôi phục sắp xếp mặc định</span>
-            </button>
-          )}
-        </div>
       </div>
 
       {/* Auto-fill Employee Data Table with Sticky Header & Dynamic Columns */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="max-h-[calc(100vh-200px)] overflow-y-auto overflow-x-auto relative">
+      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto relative">
           <table
             data-testid="employees-table"
             className="w-full table-auto text-left border-collapse"

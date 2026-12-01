@@ -419,85 +419,61 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
       ===================================================================== */}
       {activeSubTab === 'monthly_summary' && (
         <>
-          {/* THANH CÔNG CỤ TÌM KIẾM & LỌC (bg-white border-slate-200 shadow-sm) */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3.5 py-2.5 compact-toolbar">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-2.5">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end flex-1">
-                {/* 1. Tháng áp dụng (Dropdown Select: Tháng 11/2026) */}
-                <div>
-                  <label
-                    htmlFor="monthly-report-select"
-                    className="block text-[11px] font-medium text-slate-500 mb-1"
-                  >
-                    Tháng áp dụng
-                  </label>
-                  <select
-                    id="monthly-report-select"
-                    value={selectedYearMonth}
-                    onChange={(e) => setSelectedYearMonth(e.target.value)}
-                    className="w-full h-8 px-2.5 py-1 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] focus:ring-2 focus:ring-[#14539E]/20 transition-all cursor-pointer"
-                  >
-                    {MONTH_DROPDOWN_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+          {/* THANH CÔNG CỤ 1 HÀNG NGANG */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 compact-toolbar">
+            <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
+                <select
+                  id="monthly-report-select"
+                  aria-label="Tháng áp dụng"
+                  value={selectedYearMonth}
+                  onChange={(e) => setSelectedYearMonth(e.target.value)}
+                  className="h-9 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+                >
+                  {MONTH_DROPDOWN_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="relative flex-1 min-w-[160px] max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="monthly-report-search"
+                    type="text"
+                    aria-label="Tìm kiếm nhân sự"
+                    value={monthlySearchQuery}
+                    onChange={(e) => setMonthlySearchQuery(e.target.value)}
+                    placeholder="Gõ Mã NV hoặc Họ tên..."
+                    className="w-full h-9 pl-8 pr-7 text-xs font-medium text-slate-800 placeholder:text-slate-500 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E]"
+                  />
+                  {monthlySearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setMonthlySearchQuery('')}
+                      aria-label="Xóa từ khóa tìm kiếm"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
 
-                {/* 2. Tìm kiếm (Search Mã NV hoặc Họ tên) */}
-                <div>
-                  <label
-                    htmlFor="monthly-report-search"
-                    className="block text-[11px] font-medium text-slate-500 mb-1"
-                  >
-                    Tìm kiếm
-                  </label>
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="monthly-report-search"
-                      type="text"
-                      value={monthlySearchQuery}
-                      onChange={(e) => setMonthlySearchQuery(e.target.value)}
-                      placeholder="Gõ Mã NV hoặc Họ tên..."
-                      className="w-full h-8 pl-8 pr-7 py-1 text-xs font-medium text-slate-800 placeholder:text-slate-500 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] focus:ring-2 focus:ring-[#14539E]/20 transition-all"
-                    />
-                    {monthlySearchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => setMonthlySearchQuery('')}
-                        aria-label="Xóa từ khóa tìm kiếm"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* 3. Nhóm (Department Dropdown) */}
-                <div>
-                  <label
-                    htmlFor="monthly-report-dept"
-                    className="block text-[11px] font-medium text-slate-500 mb-1"
-                  >
-                    Nhóm
-                  </label>
-                  <select
-                    id="monthly-report-dept"
-                    value={monthlyDeptFilter}
-                    onChange={(e) => setMonthlyDeptFilter(e.target.value)}
-                    className="w-full h-8 px-2.5 py-1 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] focus:ring-2 focus:ring-[#14539E]/20 transition-all cursor-pointer"
-                  >
-                    <option value="ALL">Tất cả ({groups.length} nhóm)</option>
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.name}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <select
+                  id="monthly-report-dept"
+                  aria-label="Lọc theo Nhóm"
+                  value={monthlyDeptFilter}
+                  onChange={(e) => setMonthlyDeptFilter(e.target.value)}
+                  className="h-9 px-2.5 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[180px]"
+                >
+                  <option value="ALL">Tất cả ({groups.length} nhóm)</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.name}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="flex items-center justify-end shrink-0">
@@ -916,78 +892,57 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
       ===================================================================== */}
       {activeSubTab === 'annual_matrix' && (
         <>
-          {/* Bộ lọc Báo cáo năm */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-3.5">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1">
-                <div>
-                  <label
-                    htmlFor="matrix-year-select"
-                    className="block text-xs font-medium text-slate-500 mb-1"
-                  >
-                    Năm báo cáo:
-                  </label>
-                  <select
-                    id="matrix-year-select"
-                    value={reportYear}
-                    onChange={(e) => setReportYear(Number(e.target.value))}
-                    className="w-full h-8 px-2.5 py-1 text-xs font-mono font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] focus:ring-2 focus:ring-[#14539E]/20 cursor-pointer"
-                  >
-                    {[reportYear, reportYear - 1, reportYear + 1].map((yr) => (
-                      <option key={yr} value={yr}>
-                        Năm {yr}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+          {/* Bộ lọc Báo cáo năm (1 hàng ngang) */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2">
+            <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
+                <select
+                  id="matrix-year-select"
+                  aria-label="Năm báo cáo"
+                  value={reportYear}
+                  onChange={(e) => setReportYear(Number(e.target.value))}
+                  className="h-9 px-2.5 text-xs font-mono font-semibold text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+                >
+                  {[reportYear, reportYear - 1, reportYear + 1].map((yr) => (
+                    <option key={yr} value={yr}>
+                      Năm {yr}
+                    </option>
+                  ))}
+                </select>
 
-                <div>
-                  <label
-                    htmlFor="matrix-dept-select"
-                    className="block text-xs font-medium text-slate-500 mb-1"
-                  >
-                    Nhóm:
-                  </label>
-                  <select
-                    id="matrix-dept-select"
-                    value={departmentFilter}
-                    onChange={(e) => setDepartmentFilter(e.target.value)}
-                    className="w-full h-8 px-2.5 py-1 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] focus:ring-2 focus:ring-[#14539E]/20 cursor-pointer"
-                  >
-                    <option value="ALL">
-                      Tất cả Nhóm ({groups.length})
+                <select
+                  id="matrix-dept-select"
+                  aria-label="Lọc theo Nhóm"
+                  value={departmentFilter}
+                  onChange={(e) => setDepartmentFilter(e.target.value)}
+                  className="h-9 px-2.5 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[180px]"
+                >
+                  <option value="ALL">
+                    Tất cả Nhóm ({groups.length})
+                  </option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.name}>
+                      {g.name}
                     </option>
-                    {groups.map((g) => (
-                      <option key={g.id} value={g.name}>
-                        {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                  ))}
+                </select>
 
-                <div>
-                  <label
-                    htmlFor="matrix-mode-select"
-                    className="block text-xs font-medium text-slate-500 mb-1"
-                  >
-                    Chế độ xem ma trận:
-                  </label>
-                  <select
-                    id="matrix-mode-select"
-                    value={viewMode}
-                    onChange={(e) => setViewMode(e.target.value as MatrixViewMode)}
-                    className="w-full h-8 px-2.5 py-1 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] focus:ring-2 focus:ring-[#14539E]/20 text-slate-800 cursor-pointer"
-                  >
-                    <option value="all">
-                      Tổng hợp tất cả (Phép + K.Lương + Đi muộn)
-                    </option>
-                    <option value="annual_leave">Thống kê Phép năm</option>
-                    <option value="unpaid_leave">
-                      Thống kê Nghỉ không lương
-                    </option>
-                    <option value="late_early">Thống kê Giờ đi muộn</option>
-                  </select>
-                </div>
+                <select
+                  id="matrix-mode-select"
+                  aria-label="Chế độ xem ma trận"
+                  value={viewMode}
+                  onChange={(e) => setViewMode(e.target.value as MatrixViewMode)}
+                  className="h-9 px-2.5 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-800 cursor-pointer shrink-0 max-w-[300px]"
+                >
+                  <option value="all">
+                    Tổng hợp tất cả (Phép + K.Lương + Đi muộn)
+                  </option>
+                  <option value="annual_leave">Thống kê Phép năm</option>
+                  <option value="unpaid_leave">
+                    Thống kê Nghỉ không lương
+                  </option>
+                  <option value="late_early">Thống kê Giờ đi muộn</option>
+                </select>
               </div>
 
               <div className="flex items-center justify-end shrink-0">

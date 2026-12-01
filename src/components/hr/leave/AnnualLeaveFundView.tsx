@@ -221,97 +221,30 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Tiêu đề trang & Cụm 3 nút hành động căn phải */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        {/* Góc trái: Tiêu đề + Dòng phụ Tổng số nhân sự */}
-        <div>
-          <h1 className="text-base sm:text-lg font-bold text-slate-800 tracking-tight">
-            Quỹ phép năm ({currentYear})
-          </h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Tổng số: <strong className="font-semibold text-slate-700">{formatNumberVN(fundRows.length)}</strong> nhân sự
-            {' · '}
-            Tích lũy đến tháng{' '}
-            <strong className="font-semibold text-[#14539E] font-mono">
-              {String(currentMonth).padStart(2, '0')}/{currentYear}
-            </strong>
-          </p>
-        </div>
+      {/* Thanh công cụ 1 hàng ngang: Trái (Tìm kiếm + Nhóm + Tích lũy) | Phải (3 nút thao tác) */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-xs px-3 py-2">
+        <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+          {/* Left: Search + Dept + Summary */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
+            <div className="relative flex-1 min-w-[180px] max-w-xs">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm Mã NV hoặc Họ tên..."
+                aria-label="Tìm kiếm nhân sự trong quỹ phép năm"
+                data-testid="leave-fund-search-input"
+                className="w-full h-9 pl-8 pr-3 text-xs bg-slate-50/70 focus:bg-white rounded-lg border border-slate-200 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#14539E] transition-colors"
+              />
+            </div>
 
-        {/* Góc phải: 3 nút thao tác xếp cạnh nhau */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* 1. Nút Quy định phép năm (Gear / Settings icon, outline button) */}
-          <button
-            type="button"
-            onClick={() => setIsRulesModalOpen(true)}
-            data-testid="open-rules-modal-btn"
-            className="h-8 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5 text-slate-500" />
-            <span>Quy định phép năm</span>
-          </button>
-
-          {/* 2. Nút Nhập từ file (Upload icon, outline button) */}
-          <button
-            type="button"
-            onClick={() => setIsOpeningBalanceModalOpen(true)}
-            data-testid="open-opening-balance-modal-btn"
-            className="h-8 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5 text-slate-500" />
-            <span>Nhập từ file</span>
-          </button>
-
-          {/* 3. Nút Xuất file (Excel icon, brand blue #14539E button) */}
-          <button
-            type="button"
-            onClick={() => {
-              exportAnnualLeaveFundToExcel(fundRows, currentYear);
-            }}
-            data-testid="export-leave-fund-excel-btn"
-            className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Xuất file</span>
-          </button>
-        </div>
-      </div>
-
-      {/* HÀNG 1: BỘ LỌC (Tìm kiếm & Nhóm/Bộ phận) trên 1 hàng ngang trong Card trắng */}
-      <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-          {/* Ô Tìm kiếm (Search input) */}
-          <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm kiếm theo Mã NV hoặc Họ tên nhân sự..."
-              aria-label="Tìm kiếm nhân sự trong quỹ phép năm"
-              data-testid="leave-fund-search-input"
-              className="w-full h-8 pl-8 pr-8 text-xs bg-white rounded-lg border border-slate-200 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#14539E] focus:ring-1 focus:ring-[#14539E] transition-colors"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Xóa từ khóa tìm kiếm"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <Search className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Dropdown chọn Nhóm/Bộ phận */}
-          <div className="w-full sm:w-64 shrink-0">
             <select
               value={departmentFilter}
               onChange={(e) => setDepartmentFilter(e.target.value)}
               aria-label="Lọc theo Nhóm"
               data-testid="leave-fund-dept-select"
-              className="w-full h-8 px-3 text-xs font-medium bg-white rounded-lg border border-slate-200 text-slate-700 focus:outline-none focus:border-[#14539E] focus:ring-1 focus:ring-[#14539E] transition-colors cursor-pointer"
+              className="h-9 px-2.5 text-xs font-medium bg-slate-50/70 focus:bg-white rounded-lg border border-slate-200 text-slate-700 focus:outline-none focus:border-[#14539E] transition-colors cursor-pointer shrink-0 max-w-[180px]"
             >
               <option value="ALL">Tất cả Nhóm</option>
               {departmentNames.map((dept) => (
@@ -320,22 +253,67 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
                 </option>
               ))}
             </select>
+
+            {(searchQuery.trim() !== '' || departmentFilter !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setDepartmentFilter('ALL');
+                }}
+                title="Đặt lại bộ lọc"
+                aria-label="Đặt lại bộ lọc"
+                className="h-9 w-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            <span className="hidden md:inline-flex items-center gap-1 text-xs text-slate-500 whitespace-nowrap pl-1">
+              <strong className="font-semibold text-slate-800 font-mono">
+                {formatNumberVN(fundRows.length)}
+              </strong>{' '}
+              nhân sự · Tích lũy{' '}
+              <strong className="font-semibold text-[#14539E] font-mono">
+                {String(currentMonth).padStart(2, '0')}/{currentYear}
+              </strong>
+            </span>
           </div>
 
-          {/* Nút đặt lại bộ lọc */}
-          {(searchQuery.trim() !== '' || departmentFilter !== 'ALL') && (
+          {/* Right: 3 nút thao tác */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIsRulesModalOpen(true)}
+              data-testid="open-rules-modal-btn"
+              className="h-9 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Settings className="w-3.5 h-3.5 text-slate-500" />
+              <span>Quy định phép năm</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsOpeningBalanceModalOpen(true)}
+              data-testid="open-opening-balance-modal-btn"
+              className="h-9 px-3 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5 text-slate-500" />
+              <span>Nhập từ file</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
-                setSearchQuery('');
-                setDepartmentFilter('ALL');
+                exportAnnualLeaveFundToExcel(fundRows, currentYear);
               }}
-              className="h-8 px-3 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-2xs"
+              data-testid="export-leave-fund-excel-btn"
+              className="h-9 px-3.5 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white font-semibold text-xs inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Đặt lại</span>
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>Xuất file</span>
             </button>
-          )}
+          </div>
         </div>
       </div>
 

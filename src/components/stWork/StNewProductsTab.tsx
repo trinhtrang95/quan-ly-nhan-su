@@ -79,6 +79,7 @@ export interface StNewProductsTabProps {
   ) => void;
   onRefresh: () => Promise<void>;
   onNavigateToCatalog?: () => void;
+  quickActionSeq?: number;
   onShowToast?: (message: string) => void;
 }
 
@@ -143,6 +144,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   onProductAndStatusCreated,
   onRefresh,
   onNavigateToCatalog,
+  quickActionSeq = 0,
   onShowToast,
 }) => {
   // Filter, Search & Sort state
@@ -226,6 +228,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isSortMenuOpen]);
+
+  useEffect(() => {
+    if (quickActionSeq > 0) {
+      setIsQuickCreateOpen(true);
+    }
+  }, [quickActionSeq]);
 
   const lineNames = useMemo(() => {
     const set = new Set<string>(lines.map((l) => l.name));

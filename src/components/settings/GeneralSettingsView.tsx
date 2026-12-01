@@ -398,19 +398,19 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
   };
 
   const tabBaseClass =
-    'h-9 px-4 rounded-xl text-xs font-bold inline-flex items-center gap-2 border transition-all cursor-pointer whitespace-nowrap shrink-0';
+    'h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-all cursor-pointer whitespace-nowrap shrink-0';
   const tabActiveClass = 'bg-[#14539E] text-white border-[#14539E] shadow-xs';
   const tabInactiveClass =
     'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]';
 
   return (
     <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
-      {/* Top Sub-tabs Navigation Header */}
-      <div className="bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+      {/* Slim h-10 Sub-tabs Navigation Header */}
+      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 h-10 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
         <div
           role="tablist"
           aria-label="Thiết lập chung nhân sự"
-          className="inline-flex flex-wrap items-center gap-2 min-w-0"
+          className="inline-flex items-center gap-1.5 min-w-0"
         >
           <button
             type="button"

@@ -71,7 +71,8 @@ import {
 } from './services/settingsService';
 import { LoginView } from './components/LoginView';
 import { Sidebar, LeaveSubTab, ReportSubTab } from './components/Sidebar';
-import { TopBannerHeader } from './components/TopBannerHeader';
+import { AppTopBar } from './components/common/AppTopBar';
+import { QuickCreateActionId } from './utils/appTopBarLogic';
 import { DashboardView } from './components/hr/reports/DashboardView';
 import { OrgChartView } from './components/hr/orgChart/OrgChartView';
 import { EmployeeDirectoryView } from './components/hr/employees/EmployeeDirectoryView';
@@ -86,7 +87,10 @@ import { LightboxModal } from './components/LightboxModal';
 import { PrintReportModal, ReportPrintType } from './components/hr/reports/PrintReportModal';
 import { OvertimeWorkspace } from './components/hr/overtime/OvertimeWorkspace';
 import { GeneralSettingsView } from './components/settings/GeneralSettingsView';
-import { StWorkWorkspace } from './components/stWork/StWorkWorkspace';
+import {
+  StWorkQuickActionRequest,
+  StWorkWorkspace,
+} from './components/stWork/StWorkWorkspace';
 import { StWorkSubTab } from './utils/stWorkLogic';
 import { EmployeeColumnId } from './utils/employeeColumns';
 import {
@@ -195,6 +199,10 @@ function AppContent() {
   const [hasMountedStWork, setHasMountedStWork] = useState<boolean>(
     initialRoute.module === 'st_work'
   );
+  const [overtimeQuickActionSeq, setOvertimeQuickActionSeq] =
+    useState<number>(0);
+  const [stQuickAction, setStQuickAction] =
+    useState<StWorkQuickActionRequest | null>(null);
 
   useEffect(() => {
     if (activeModule === 'annual_report') setHasMountedReport(true);
@@ -1668,6 +1676,47 @@ function AppContent() {
     );
   }
 
+  const handleQuickCreate = (actionId: QuickCreateActionId) => {
+    switch (actionId) {
+      case 'add_employee':
+        if (!isAdmin) return;
+        setEditingEmployee(null);
+        setEmpModalDefaultDept(undefined);
+        setIsEmpModalOpen(true);
+        break;
+      case 'add_leave':
+        setEditingRecord(null);
+        setLeaveDefaultEmpId(undefined);
+        setLeaveDefaultMonth(undefined);
+        setLeaveDefaultYear(undefined);
+        setIsLeaveModalOpen(true);
+        break;
+      case 'add_overtime':
+        setHasMountedOvertime(true);
+        setActiveModule('overtime');
+        setOvertimeQuickActionSeq((prev) => prev + 1);
+        break;
+      case 'add_st_product':
+        setHasMountedStWork(true);
+        setStWorkSubTab('new_products');
+        setActiveModule('st_work');
+        setStQuickAction((prev) => ({
+          type: 'new_product',
+          seq: (prev?.seq || 0) + 1,
+        }));
+        break;
+      case 'add_st_request':
+        setHasMountedStWork(true);
+        setStWorkSubTab('change_requests');
+        setActiveModule('st_work');
+        setStQuickAction((prev) => ({
+          type: 'change_request',
+          seq: (prev?.seq || 0) + 1,
+        }));
+        break;
+    }
+  };
+
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col md:flex-row bg-slate-50 text-slate-800">
       {/* Left Fixed Sidebar (PC) & Bottom Navigation Bar (Mobile) */}
@@ -1709,44 +1758,31 @@ function AppContent() {
       />
 
       {/* Right Main Content Viewport */}
-      <div
-        className={`flex-1 min-w-0 flex flex-col h-full overflow-hidden ${
-          activeModule === 'dashboard' ||
-          activeModule === 'overtime' ||
-          activeModule === 'general_settings' ||
-          activeModule === 'st_work' ||
-          (activeModule === 'leave_logs' && leaveSubTab === 'leave_requests')
-            ? 'overflow-y-auto lg:overflow-hidden pb-20 md:pb-8 lg:pb-0'
-            : 'overflow-y-auto pb-20 md:pb-8'
-        }`}
-      >
-        <div
-          className={`w-full max-w-[1600px] mx-auto flex-1 ${
-            activeModule === 'dashboard' ||
-            activeModule === 'overtime' ||
-            activeModule === 'general_settings' ||
-            activeModule === 'st_work'
-              ? 'px-0 pt-0 min-h-0 flex flex-col overflow-hidden'
-              : activeModule === 'leave_logs' &&
-                  leaveSubTab === 'leave_requests'
-                ? 'px-3 sm:px-5 md:px-6 pt-3 pb-3 min-h-0 flex flex-col'
-                : 'px-3 sm:px-5 md:px-6 pt-4 md:pt-5'
-          }`}
-        >
-          {/* Main Active Module Content */}
-          <main
-            aria-label="Nội dung phân hệ chính"
-            className={
-              activeModule === 'dashboard' ||
-              activeModule === 'overtime' ||
-              activeModule === 'general_settings' ||
-              activeModule === 'st_work' ||
-              (activeModule === 'leave_logs' &&
-                leaveSubTab === 'leave_requests')
-                ? 'flex-1 h-full min-h-0 flex flex-col overflow-hidden'
-                : ''
-            }
+      <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
+        <AppTopBar
+          activeModule={activeModule}
+          stWorkSubTab={stWorkSubTab}
+          currentUser={currentUser}
+          onQuickCreate={handleQuickCreate}
+          onLogoutClick={() => {
+            setCurrentUser(null);
+            setActiveModule('dashboard');
+          }}
+        />
+
+        <div className="flex-1 min-h-0 flex flex-col overflow-y-auto lg:overflow-hidden pb-20 md:pb-8 lg:pb-0">
+          <div
+            className={`w-full max-w-[1600px] mx-auto flex-1 min-h-0 flex flex-col ${
+              activeModule === 'employees' || activeModule === 'leave_logs'
+                ? 'p-3 lg:overflow-hidden'
+                : 'p-0 lg:overflow-hidden'
+            }`}
           >
+            {/* Main Active Module Content */}
+            <main
+              aria-label="Nội dung phân hệ chính"
+              className="flex-1 h-full min-h-0 flex flex-col lg:overflow-hidden"
+            >
             {activeModule === 'dashboard' && (
               <DashboardView
                 currentUser={currentUser}
@@ -2065,6 +2101,7 @@ function AppContent() {
                   employees={companyEmployees}
                   groups={effectiveGroups}
                   leaveRecords={companyRecords}
+                  quickActionSeq={overtimeQuickActionSeq}
                   onShowToast={showToast}
                 />
               </div>
@@ -2099,6 +2136,7 @@ function AppContent() {
                   groups={effectiveGroups}
                   activeSubTab={stWorkSubTab}
                   onSubTabChange={(subTab) => setStWorkSubTab(subTab)}
+                  quickAction={stQuickAction}
                   onShowToast={showToast}
                 />
               </div>
@@ -2152,6 +2190,7 @@ function AppContent() {
               />
             )}
           </main>
+          </div>
         </div>
       </div>
 

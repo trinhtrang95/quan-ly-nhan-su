@@ -440,36 +440,28 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
   return (
     <div
       data-testid="org-chart-viewport"
-      className="h-[calc(100vh-56px)] flex flex-col justify-between overflow-hidden px-3 py-2"
+      className="h-full flex-1 min-h-0 relative flex flex-col justify-between overflow-hidden px-3 py-2"
     >
-      {/* Tiêu đề trang gọn nhẹ & thống kê nhanh */}
-      <div className="py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900 tracking-tight leading-tight">
-            Sơ đồ tổ chức
-          </h1>
-          <p className="text-[11px] text-slate-500 mt-0.5 leading-tight">
-            Cơ cấu nhân sự &amp; định biên trực thuộc Phòng Kỹ thuật
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3 text-xs text-slate-600 tabular-nums">
-          <div className="flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5 text-[#4B7F38]" />
-            <span>
-              <strong className="font-bold text-slate-900">
-                {employees.filter((e) => e.status !== 'Đã nghỉ việc').length}
-              </strong>{' '}
-              nhân sự đang làm việc
-            </span>
-          </div>
-          <span aria-hidden="true" className="text-slate-300">
-            ·
-          </span>
+      {/* Thống kê gọn góc trên bên phải sơ đồ */}
+      <div
+        data-testid="org-chart-stats"
+        className="absolute top-2.5 right-3.5 z-10 flex items-center gap-2 text-[11px] text-slate-600 tabular-nums pointer-events-none"
+      >
+        <div className="flex items-center gap-1">
+          <Users className="w-3.5 h-3.5 text-[#4B7F38]" />
           <span>
-            <strong className="font-bold text-slate-900">{groups.length}</strong> nhóm
+            <strong className="font-bold text-slate-900">
+              {employees.filter((e) => e.status !== 'Đã nghỉ việc').length}
+            </strong>{' '}
+            nhân sự đang làm việc
           </span>
         </div>
+        <span aria-hidden="true" className="text-slate-300">
+          ·
+        </span>
+        <span>
+          <strong className="font-bold text-slate-900">{groups.length}</strong> nhóm
+        </span>
       </div>
 
       {/* Không gian Sơ đồ tổ chức */}

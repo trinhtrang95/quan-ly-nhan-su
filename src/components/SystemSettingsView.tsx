@@ -485,80 +485,72 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-5">
-      {/* Top Header & Sub-tabs Navigation Bar */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4 sm:p-5">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
-              Cài đặt Đơn vị Công ty &amp; Hệ thống Quản trị
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Phân hệ dành riêng cho Quản trị viên (Admin): Quản lý Đơn vị/Chi nhánh, Bộ phận &amp; Nhóm, Tài khoản và Sao lưu dữ liệu.
-            </p>
-          </div>
+    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
+      {/* Slim h-10 Sub-tabs Navigation Bar */}
+      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 h-10 flex items-center gap-1.5 shrink-0 overflow-x-auto">
+        <div
+          role="tablist"
+          aria-label="Các mục cài đặt hệ thống"
+          className="inline-flex items-center gap-1.5 min-w-0"
+        >
+          {SUB_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeSubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                data-testid={`settings-subtab-${tab.id}`}
+                onClick={() => setActiveSubTab(tab.id)}
+                className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-[#14539E] text-white border-[#14539E] shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
 
-          {/* 4 Sub-tabs Navigation */}
-          <div
-            role="tablist"
-            aria-label="Các mục cài đặt hệ thống"
-            className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-xl border border-slate-200/70"
-          >
-            {SUB_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeSubTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  data-testid={`settings-subtab-${tab.id}`}
-                  onClick={() => setActiveSubTab(tab.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-[#0D9488] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+          <span
+            aria-hidden="true"
+            className="w-px h-5 bg-slate-300 mx-0.5 shrink-0"
+          />
 
-            <span
-              aria-hidden="true"
-              className="w-px h-6 bg-slate-300 mx-1 hidden sm:inline-block"
-            />
-
-            {ST_SETTINGS_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = activeSubTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  data-testid={`settings-subtab-${tab.id}`}
-                  onClick={() => setActiveSubTab(tab.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-[#14539E] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-[#14539E] hover:bg-white/70'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          {ST_SETTINGS_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeSubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                data-testid={`settings-subtab-${tab.id}`}
+                onClick={() => setActiveSubTab(tab.id)}
+                className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-[#14539E] text-white border-[#14539E] shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
+      </div>
 
+      {/* Scrollable Settings Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4">
         {/* Thẻ Cấu hình Ứng dụng Desktop / Mobile (PWA), Màu giao diện & Công cụ Đồng bộ Cloud */}
-        <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-3">
+        <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4">
+          <div className="space-y-3">
           {/* KHỐI "GIAO DIỆN & HIỂN THỊ" (APPEARANCE: MÀU GIAO DIỆN + MẬT ĐỘ DỮ LIỆU) */}
           <div
             data-testid="theme-customization-card"
@@ -1982,6 +1974,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };
