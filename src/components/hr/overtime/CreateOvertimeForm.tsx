@@ -29,13 +29,13 @@ import {
   getFriendlyErrorMessage,
 } from '../../../utils/errorAndSecurityService';
 import {
+  appendGlossarySelectionToMultiline,
   buildOnLeaveEmployeeMapForDate,
   DEFAULT_OVERTIME_DEPARTMENT,
   evaluateOvertimeDateConflict,
   fetchActiveLeaveRecordsForOvertimeCheck,
   fetchOvertimeGlossary,
   filterAndSortGlossaryForCombobox,
-  findExactGlossaryMatch,
   formatOvertimeFormCodeDisplay,
   generateOvertimeFormCode,
   getLeaveTypeShortLabel,
@@ -46,7 +46,9 @@ import {
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
   reconstructBlocksFromItems,
+  resolveAllVerifiedMultilineKorean,
   resolveOvertimeMainDepartment,
+  saveBlockAndCustomReasonsToGlossary,
   sortParticipantsByReasonScope,
   translateMultilineKorean,
   upsertOvertimeGlossaryEntry,
@@ -503,25 +505,11 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
         ? payload.reasonKr.trim()
         : await translateMultilineKorean(cleanReasonVi, glossaryEntries);
 
-      if (cleanReasonVi && finalReasonKr) {
-        const existingGlossary = findExactGlossaryMatch(
-          glossaryEntries,
-          cleanReasonVi
-        );
-        if (!existingGlossary) {
-          const blockDepartments = normalizeTargetGroups(
-            validEmployeeIds.map((id) => employeeMap.get(id)?.department || '')
-          );
-          void upsertOvertimeGlossaryEntry(cleanReasonVi, finalReasonKr, {
-            isVerified: false,
-            targetGroups: blockDepartments,
-          }).then(({ entries }) => updateGlossaryState(entries));
-        } else if (finalReasonKr !== existingGlossary.reasonKr.trim()) {
-          void upsertOvertimeGlossaryEntry(cleanReasonVi, finalReasonKr).then(
-            ({ entries }) => updateGlossaryState(entries)
-          );
-        }
-      }
+      const aiCustomGlossaryItems: Array<{
+        reasonVi: string;
+        reasonKr: string;
+        targetGroups?: string[];
+      }> = [];
 
       const rawParticipants: OvertimeParticipant[] = validEmployeeIds.map((empId) => {
         const custom = payload.customTimes[empId];
@@ -539,6 +527,15 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
           (customVi && customVi !== cleanReasonVi) ||
             (customKr && customKr !== finalReasonKr)
         );
+        if (hasCustom && (customVi || cleanReasonVi) && customKr) {
+          aiCustomGlossaryItems.push({
+            reasonVi: customVi || cleanReasonVi,
+            reasonKr: customKr,
+            targetGroups: normalizeTargetGroups([
+              employeeMap.get(empId)?.department || '',
+            ]),
+          });
+        }
         return {
           employeeId: empId,
           startTime: pStart,
@@ -552,6 +549,19 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
             : {}),
         };
       });
+
+      if (cleanReasonVi && finalReasonKr) {
+        const blockDepartments = normalizeTargetGroups(
+          validEmployeeIds.map((id) => employeeMap.get(id)?.department || '')
+        );
+        void saveBlockAndCustomReasonsToGlossary({
+          groupReasonVi: cleanReasonVi,
+          groupReasonKr: finalReasonKr,
+          groupTargetGroups: blockDepartments,
+          customReasons: aiCustomGlossaryItems,
+          existingEntries: glossaryEntries,
+        }).then((entries) => updateGlossaryState(entries));
+      }
 
       const participants = sortParticipantsByReasonScope(
         rawParticipants,
@@ -824,9 +834,15 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
     if (!entryId) return;
     const found = glossaryEntries.find((item) => item.id === entryId);
     if (!found) return;
-    setCurrentReasonVi(found.reasonVi);
-    setCurrentReasonKr(found.reasonKr);
-    setIsReasonKrManuallyEdited(false);
+    const next = appendGlossarySelectionToMultiline({
+      currentVi: currentReasonVi,
+      currentKr: currentReasonKr,
+      selectedVi: found.reasonVi,
+      selectedKr: found.reasonKr,
+      entries: glossaryEntries,
+    });
+    setCurrentReasonVi(next.reasonVi);
+    setCurrentReasonKr(next.reasonKr);
     setIsAutoTranslating(false);
   };
 
@@ -881,10 +897,13 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
       return;
     }
 
-    const exactMatch = findExactGlossaryMatch(glossaryEntries, cleanVi);
-    if (exactMatch) {
+    const allVerifiedKr = resolveAllVerifiedMultilineKorean(
+      currentReasonVi,
+      glossaryEntries
+    );
+    if (allVerifiedKr !== null) {
       setIsAutoTranslating(false);
-      setCurrentReasonKr(exactMatch.reasonKr);
+      setCurrentReasonKr(allVerifiedKr);
       return;
     }
 
@@ -1131,31 +1150,14 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
         ? currentReasonKr.trim()
         : await translateMultilineKorean(currentReasonVi, glossaryEntries);
 
-      if (cleanReasonVi && finalReasonKr.trim()) {
-        const existingGlossaryMatch = findExactGlossaryMatch(
-          glossaryEntries,
-          cleanReasonVi
-        );
-        if (!existingGlossaryMatch) {
-          const blockDepartments = normalizeTargetGroups(
-            currentSelectedEmployeeIds.map(
-              (empId) => employeeMap.get(empId)?.department || ''
-            )
-          );
-          void upsertOvertimeGlossaryEntry(cleanReasonVi, finalReasonKr.trim(), {
-            isVerified: false,
-            targetGroups: blockDepartments,
-          }).then(({ entries }) => updateGlossaryState(entries));
-        } else if (finalReasonKr.trim() !== existingGlossaryMatch.reasonKr.trim()) {
-          void upsertOvertimeGlossaryEntry(
-            cleanReasonVi,
-            finalReasonKr.trim()
-          ).then(({ entries }) => updateGlossaryState(entries));
-        }
-      }
-
       const cleanFinalKr = finalReasonKr.trim();
       const rawParticipants: OvertimeParticipant[] = [];
+      const customGlossaryItems: Array<{
+        reasonVi: string;
+        reasonKr: string;
+        targetGroups?: string[];
+      }> = [];
+
       for (const empId of currentSelectedEmployeeIds) {
         const custom = customTimes[empId];
         const pStart = custom?.startTime
@@ -1179,6 +1181,15 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
         const hasCustom = Boolean(
           (rVi && rVi !== cleanReasonVi) || (rKr && rKr !== cleanFinalKr)
         );
+        if (hasCustom && (rVi || cleanReasonVi) && rKr) {
+          customGlossaryItems.push({
+            reasonVi: rVi || cleanReasonVi,
+            reasonKr: rKr,
+            targetGroups: normalizeTargetGroups([
+              employeeMap.get(empId)?.department || '',
+            ]),
+          });
+        }
 
         rawParticipants.push({
           employeeId: empId,
@@ -1192,6 +1203,21 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
               }
             : {}),
         });
+      }
+
+      if (cleanReasonVi && cleanFinalKr) {
+        const blockDepartments = normalizeTargetGroups(
+          currentSelectedEmployeeIds.map(
+            (empId) => employeeMap.get(empId)?.department || ''
+          )
+        );
+        void saveBlockAndCustomReasonsToGlossary({
+          groupReasonVi: cleanReasonVi,
+          groupReasonKr: cleanFinalKr,
+          groupTargetGroups: blockDepartments,
+          customReasons: customGlossaryItems,
+          existingEntries: glossaryEntries,
+        }).then((entries) => updateGlossaryState(entries));
       }
 
       const participants = sortParticipantsByReasonScope(
@@ -2208,9 +2234,15 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
                               key={item.id}
                               type="button"
                               onClick={() => {
-                                setCurrentReasonVi(item.reasonVi);
-                                setCurrentReasonKr(item.reasonKr);
-                                setIsReasonKrManuallyEdited(false);
+                                const next = appendGlossarySelectionToMultiline({
+                                  currentVi: currentReasonVi,
+                                  currentKr: currentReasonKr,
+                                  selectedVi: item.reasonVi,
+                                  selectedKr: item.reasonKr,
+                                  entries: glossaryEntries,
+                                });
+                                setCurrentReasonVi(next.reasonVi);
+                                setCurrentReasonKr(next.reasonKr);
                                 setIsReasonDropdownOpen(false);
                               }}
                               className="w-full text-left px-2 py-1.5 rounded-md text-[11px] hover:bg-blue-50 transition-colors cursor-pointer flex items-start justify-between gap-2 group"
@@ -2246,12 +2278,22 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
             </div>
 
             <div>
-              <label
-                htmlFor="overtime-reason-kr"
-                className="block text-[11px] font-semibold text-slate-600 mb-1"
-              >
-                Lý do (Tiếng Hàn)
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label
+                  htmlFor="overtime-reason-kr"
+                  className="block text-[11px] font-semibold text-slate-600"
+                >
+                  Lý do (Tiếng Hàn)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handleSuggestTranslation()}
+                  className="text-[10px] font-medium text-[#14539E] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>Dịch gợi ý</span>
+                </button>
+              </div>
               <textarea
                 id="overtime-reason-kr"
                 rows={2}

@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  appendGlossarySelectionToMultiline,
   applyRealtimeGlossaryPayload,
   approveGlossaryEntryInList,
   areTargetGroupsEqual,
@@ -9,15 +10,20 @@ import {
   createManualGlossaryEntryInList,
   DEFAULT_OVERTIME_GLOSSARY,
   deleteGlossaryEntryInList,
+  extractComboboxLastLineQuery,
   filterAndSortGlossaryForCombobox,
   findExactGlossaryMatch,
+  findVerifiedGlossaryMatch,
   formatGlossaryDateDDMMYYYY,
   isGlossaryEntryVerified,
   mapSupabaseGlossaryRowToEntry,
   normalizeGlossaryKey,
   normalizeGlossaryRow,
   normalizeTargetGroups,
+  planMultilineGlossarySaves,
+  resolveAllVerifiedMultilineKorean,
   serializeTargetGroupsForSupabase,
+  translateMultilineKorean,
   updateGlossaryEntryInList,
   updateGlossaryEntryKrInList,
   upsertGlossaryEntryInList,
@@ -488,5 +494,203 @@ describe('overtimeGlossaryService pure logic', () => {
       oldRow: { id: 'rt-1' },
     });
     assert.equal(afterHardDelete.length, 0);
+  });
+
+  it('filters Combobox suggestions using only the last line after newline', () => {
+    assert.equal(extractComboboxLastLineQuery(''), '');
+    assert.equal(extractComboboxLastLineQuery('Trực sản xuất\n'), '');
+    assert.equal(extractComboboxLastLineQuery('Trực sản xuất\n  Sửa '), 'sửa');
+
+    const line2Search = filterAndSortGlossaryForCombobox({
+      entries: DEFAULT_OVERTIME_GLOSSARY,
+      selectedGroupFilter: 'ALL',
+      searchText: 'Trực sản xuất\nsửa',
+    });
+    assert.deepEqual(
+      line2Search.map((e) => e.reasonVi),
+      ['Bảo trì, sửa chữa thiết bị', 'Sửa máy']
+    );
+
+    const trailingNewlineAll = filterAndSortGlossaryForCombobox({
+      entries: DEFAULT_OVERTIME_GLOSSARY,
+      selectedGroupFilter: 'ALL',
+      searchText: 'Trực sản xuất\n',
+    });
+    assert.equal(trailingNewlineAll.length, DEFAULT_OVERTIME_GLOSSARY.length);
+  });
+
+  it('appends sequential glossary selections cleanly without overwriting or duplicating lines', () => {
+    // 1) Empty input -> direct fill
+    const first = appendGlossarySelectionToMultiline({
+      currentVi: '',
+      currentKr: '',
+      selectedVi: 'Trực sản xuất',
+      selectedKr: '생산 당직',
+      entries: DEFAULT_OVERTIME_GLOSSARY,
+    });
+    assert.deepEqual(first, {
+      reasonVi: 'Trực sản xuất',
+      reasonKr: '생산 당직',
+      alreadyPresent: false,
+    });
+
+    // 2) Existing content -> appends on new line (\n)
+    const second = appendGlossarySelectionToMultiline({
+      currentVi: first.reasonVi,
+      currentKr: first.reasonKr,
+      selectedVi: 'Sửa máy',
+      selectedKr: '설비 수리',
+      entries: DEFAULT_OVERTIME_GLOSSARY,
+    });
+    assert.deepEqual(second, {
+      reasonVi: 'Trực sản xuất\nSửa máy',
+      reasonKr: '생산 당직\n설비 수리',
+      alreadyPresent: false,
+    });
+
+    // 3) Duplicate line (case/space variation) -> keeps untouched
+    const duplicateAttempt = appendGlossarySelectionToMultiline({
+      currentVi: second.reasonVi,
+      currentKr: second.reasonKr,
+      selectedVi: '  SỬA   MÁY ',
+      selectedKr: '설비 수리',
+      entries: DEFAULT_OVERTIME_GLOSSARY,
+    });
+    assert.equal(duplicateAttempt.alreadyPresent, true);
+    assert.equal(duplicateAttempt.reasonVi, 'Trực sản xuất\nSửa máy');
+    assert.equal(duplicateAttempt.reasonKr, '생산 당직\n설비 수리');
+
+    // 4) Trailing partial search keyword on line 2 -> replaces only line 2 keyword
+    const replacedKeyword = appendGlossarySelectionToMultiline({
+      currentVi: 'Trực sản xuất\nkiểm',
+      currentKr: '생산 당직\n점검',
+      selectedVi: 'Kiểm tra chất lượng hàng',
+      selectedKr: '품질 검사',
+      entries: DEFAULT_OVERTIME_GLOSSARY,
+    });
+    assert.deepEqual(replacedKeyword, {
+      reasonVi: 'Trực sản xuất\nKiểm tra chất lượng hàng',
+      reasonKr: '생산 당직\n품질 검사',
+      alreadyPresent: false,
+    });
+
+    // 5) Trailing newline -> appends without leaving blank lines
+    const afterNewline = appendGlossarySelectionToMultiline({
+      currentVi: 'Trực sản xuất\n',
+      currentKr: '생산 당직\n',
+      selectedVi: 'Đổi model',
+      selectedKr: '모델 교체',
+      entries: DEFAULT_OVERTIME_GLOSSARY,
+    });
+    assert.deepEqual(afterNewline, {
+      reasonVi: 'Trực sản xuất\nĐổi model',
+      reasonKr: '생산 당직\n모델 교체',
+      alreadyPresent: false,
+    });
+  });
+
+  it('resolves verified lines verbatim and splits multiline reasons when saving to glossary without overwriting verified entries', async () => {
+    const entriesWithPending: OvertimeGlossaryEntry[] = [
+      ...DEFAULT_OVERTIME_GLOSSARY,
+      {
+        id: 'pending-1',
+        reasonVi: 'Chạy thử chuyền mới',
+        reasonKr: '임시 번역',
+        updatedAt: '2026-11-23T01:00:00.000Z',
+        deletedAt: null,
+        is_verified: false,
+        isVerified: false,
+      },
+    ];
+
+    // Verified lookup skips pending entry
+    assert.equal(
+      findVerifiedGlossaryMatch(entriesWithPending, 'Chạy thử chuyền mới'),
+      null
+    );
+    assert.equal(
+      findVerifiedGlossaryMatch(entriesWithPending, 'trực sản xuất')?.reasonKr,
+      '생산 당직'
+    );
+
+    // All lines verified -> synchronous resolution
+    assert.equal(
+      resolveAllVerifiedMultilineKorean(
+        'Trực sản xuất\nSửa máy',
+        entriesWithPending
+      ),
+      '생산 당직\n설비 수리'
+    );
+    // Contains a new/unverified line -> returns null so caller translates only new lines
+    assert.equal(
+      resolveAllVerifiedMultilineKorean(
+        'Trực sản xuất\nSửa máy dây chuyền 2',
+        entriesWithPending
+      ),
+      null
+    );
+
+    // translateMultilineKorean keeps verified lines exact while translating new line
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error('offline');
+    }) as typeof fetch;
+    try {
+      const translated = await translateMultilineKorean(
+        'Trực sản xuất\nSửa máy dây chuyền 2',
+        entriesWithPending
+      );
+      assert.equal(translated, '생산 당직\n설비 수리 · 라인');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // planMultilineGlossarySaves: splits lines, skips verified & existing pending, deduplicates new lines
+    const plan = planMultilineGlossarySaves({
+      reasonVi:
+        '  trực   sản xuất \n\nChạy thử chuyền mới\nKiểm tra cảm biến A\nKiểm tra cảm biến A',
+      reasonKr:
+        '생산 당직 khác\n\n임시 번역\n센서 A 점검\n센서 A 점검',
+      existingEntries: entriesWithPending,
+    });
+    assert.deepEqual(plan.skippedExistingKeys, [
+      'trực sản xuất',
+      'chạy thử chuyền mới',
+    ]);
+    assert.deepEqual(plan.toInsert, [
+      {
+        reasonVi: 'Kiểm tra cảm biến A',
+        reasonKr: '센서 A 점검',
+        needsTranslation: false,
+      },
+    ]);
+
+    // Mismatched line counts flag needsTranslation for unseen line
+    const mismatchedPlan = planMultilineGlossarySaves({
+      reasonVi: 'Trực sản xuất\nKiểm tra cảm biến B',
+      reasonKr: '생산 당직',
+      existingEntries: entriesWithPending,
+    });
+    assert.deepEqual(mismatchedPlan.toInsert, [
+      {
+        reasonVi: 'Kiểm tra cảm biến B',
+        reasonKr: '',
+        needsTranslation: true,
+      },
+    ]);
+
+    // skipIfActiveExists keeps verified entry completely untouched
+    const unchanged = upsertGlossaryEntryInList(
+      entriesWithPending,
+      'Trực sản xuất',
+      'Bị ghi đè sai',
+      '2026-11-30T10:00:00.000Z',
+      { isVerified: false, skipIfActiveExists: true }
+    );
+    const prodDuty = unchanged.entries.find(
+      (e) => e.id === 'default-glossary-1'
+    );
+    assert.equal(prodDuty?.reasonKr, '생산 당직');
+    assert.equal(prodDuty?.is_verified, true);
   });
 });

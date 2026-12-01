@@ -19,10 +19,10 @@ import {
   Employee,
 } from '../../../types/hr';
 import {
+  appendGlossarySelectionToMultiline,
   buildOnLeaveEmployeeMapForDate,
   fetchActiveLeaveRecordsForOvertimeCheck,
   filterAndSortGlossaryForCombobox,
-  findExactGlossaryMatch,
   getLeaveTypeShortLabel,
   getLocalTodayIsoDate,
   normalizeOvertimeGroupKey,
@@ -31,8 +31,9 @@ import {
   OvertimeGlossaryEntry,
   OvertimeGroupEditSeed,
   OvertimeLeaveCheckEntry,
+  resolveAllVerifiedMultilineKorean,
+  saveBlockAndCustomReasonsToGlossary,
   shiftIsoDateDays,
-  upsertOvertimeGlossaryEntry,
 } from '../../../services/hrService';
 import {
   type CompanyHoliday,
@@ -524,10 +525,13 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       setReasonKr('');
       return;
     }
-    const exact = findExactGlossaryMatch(glossaryEntries, cleanVi);
-    if (exact) {
+    const allVerifiedKr = resolveAllVerifiedMultilineKorean(
+      reasonVi,
+      glossaryEntries
+    );
+    if (allVerifiedKr !== null) {
       setIsTranslating(false);
-      setReasonKr(exact.reasonKr);
+      setReasonKr(allVerifiedKr);
       return;
     }
 
@@ -854,29 +858,16 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         ? reasonKr.trim()
         : await translateMultilineKorean(cleanVi, glossaryEntries);
 
-      if (cleanVi && finalKr) {
-        const existingMatch = findExactGlossaryMatch(glossaryEntries, cleanVi);
-        if (!existingMatch) {
-          const depts = normalizeTargetGroups(
-            selectedEmployeeIds.map(
-              (id) => employeeMap.get(id)?.department || ''
-            )
-          );
-          void upsertOvertimeGlossaryEntry(cleanVi, finalKr, {
-            isVerified: false,
-            targetGroups: depts,
-          }).then(({ entries }) => onGlossaryEntriesUpdated?.(entries));
-        } else if (finalKr !== existingMatch.reasonKr.trim()) {
-          void upsertOvertimeGlossaryEntry(cleanVi, finalKr).then(
-            ({ entries }) => onGlossaryEntriesUpdated?.(entries)
-          );
-        }
-      }
-
       const normalizedCustomReasons: Record<
         string,
         { reasonVi: string; reasonKr: string }
       > = {};
+      const customGlossaryItems: Array<{
+        reasonVi: string;
+        reasonKr: string;
+        targetGroups?: string[];
+      }> = [];
+
       for (const empId of selectedEmployeeIds) {
         const r = customReasons[empId];
         if (!r) continue;
@@ -886,11 +877,35 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           rKr = (await translateMultilineKorean(rVi, glossaryEntries)).trim();
         }
         if ((rVi || rKr) && (rVi !== cleanVi || (rKr && rKr !== finalKr))) {
+          const resolvedCustomVi = rVi || cleanVi;
           normalizedCustomReasons[empId] = {
-            reasonVi: rVi || cleanVi,
+            reasonVi: resolvedCustomVi,
             reasonKr: rKr,
           };
+          if (resolvedCustomVi && rKr) {
+            const empDept = employeeMap.get(empId)?.department || '';
+            customGlossaryItems.push({
+              reasonVi: resolvedCustomVi,
+              reasonKr: rKr,
+              targetGroups: normalizeTargetGroups([empDept]),
+            });
+          }
         }
+      }
+
+      if (cleanVi && finalKr) {
+        const depts = normalizeTargetGroups(
+          selectedEmployeeIds.map(
+            (id) => employeeMap.get(id)?.department || ''
+          )
+        );
+        void saveBlockAndCustomReasonsToGlossary({
+          groupReasonVi: cleanVi,
+          groupReasonKr: finalKr,
+          groupTargetGroups: depts,
+          customReasons: customGlossaryItems,
+          existingEntries: glossaryEntries,
+        }).then((entries) => onGlossaryEntriesUpdated?.(entries));
       }
 
       if (isPrevDayMode && includeTwoConsecutivePrevDays) {
@@ -1323,9 +1338,15 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                             key={item.id}
                             type="button"
                             onClick={() => {
-                              setReasonVi(item.reasonVi);
-                              setReasonKr(item.reasonKr);
-                              setIsKrManuallyEdited(false);
+                              const next = appendGlossarySelectionToMultiline({
+                                currentVi: reasonVi,
+                                currentKr: reasonKr,
+                                selectedVi: item.reasonVi,
+                                selectedKr: item.reasonKr,
+                                entries: glossaryEntries,
+                              });
+                              setReasonVi(next.reasonVi);
+                              setReasonKr(next.reasonKr);
                               setIsReasonDropdownOpen(false);
                             }}
                             className="w-full text-left px-2 py-1.5 rounded-md text-[11px] hover:bg-blue-50 flex items-center justify-between gap-2 cursor-pointer"

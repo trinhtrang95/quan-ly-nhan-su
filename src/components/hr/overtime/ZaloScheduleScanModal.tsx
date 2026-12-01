@@ -16,12 +16,12 @@ import { Employee } from '../../../types/hr';
 import {
   buildOnLeaveEmployeeMapForDate,
   fetchActiveLeaveRecordsForOvertimeCheck,
-  findExactGlossaryMatch,
   getLeaveTypeShortLabel,
   getLocalTodayIsoDate,
   normalizeOvertimeGroupKey,
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
+  resolveAllVerifiedMultilineKorean,
   shiftIsoDateDays,
 } from '../../../services/hrService';
 import {
@@ -368,13 +368,18 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
       setIsTranslating(false);
       return;
     }
-    const exact = findExactGlossaryMatch(glossaryEntries, cleanVi);
-    if (exact) {
+    const allVerifiedKr = resolveAllVerifiedMultilineKorean(
+      activeBlock.reasonVi,
+      glossaryEntries
+    );
+    if (allVerifiedKr !== null) {
       setIsTranslating(false);
-      if (activeBlock.reasonKr !== exact.reasonKr) {
+      if (activeBlock.reasonKr !== allVerifiedKr) {
         const blockId = activeBlock.id;
         setBlocks((prev) =>
-          prev.map((b) => (b.id === blockId ? { ...b, reasonKr: exact.reasonKr } : b))
+          prev.map((b) =>
+            b.id === blockId ? { ...b, reasonKr: allVerifiedKr } : b
+          )
         );
       }
       return;

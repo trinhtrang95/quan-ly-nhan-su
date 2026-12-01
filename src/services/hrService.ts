@@ -131,14 +131,17 @@ export type {
 // TỪ ĐIỂN TĂNG CA VIỆT - HÀN (OVERTIME GLOSSARY)
 // ==========================================
 export {
+  appendGlossarySelectionToMultiline,
   applyRealtimeGlossaryPayload,
   approveGlossaryEntry,
   areTargetGroupsEqual,
   createManualGlossaryEntry,
   deleteGlossaryEntry,
+  extractComboboxLastLineQuery,
   fetchOvertimeGlossary,
   filterAndSortGlossaryForCombobox,
   findExactGlossaryMatch,
+  findVerifiedGlossaryMatch,
   formatGlossaryDateDDMMYYYY,
   isGlossaryEntryVerified,
   loadOvertimeGlossary,
@@ -146,6 +149,10 @@ export {
   normalizeGlossaryKey,
   normalizeGlossaryRow,
   normalizeTargetGroups,
+  planMultilineGlossarySaves,
+  resolveAllVerifiedMultilineKorean,
+  saveBlockAndCustomReasonsToGlossary,
+  saveNewMultilineGlossaryLines,
   serializeTargetGroupsForSupabase,
   subscribeToOvertimeGlossaryRealtime,
   suggestFactoryKoreanTranslation,
@@ -155,6 +162,7 @@ export {
   upsertOvertimeGlossaryEntry,
 } from '../utils/overtimeGlossaryService';
 export type {
+  MultilineGlossarySaveCandidate,
   OvertimeGlossaryEntry,
   OvertimeGlossaryRealtimeEvent,
   SupabaseGlossaryRow,

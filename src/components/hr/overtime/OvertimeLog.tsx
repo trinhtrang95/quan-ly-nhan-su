@@ -47,6 +47,7 @@ import {
   formatOvertimeFormCodeDisplay,
   getLocalTodayIsoDate,
   isOvertimeFormLocked,
+  normalizeTargetGroups,
   OVERTIME_STANDARD_GROUPS,
   OvertimeBlockInput,
   OvertimeFormWithItems,
@@ -59,6 +60,7 @@ import {
   reconstructBlocksFromItems,
   reorderOvertimeBlocks,
   resolveOvertimeMainDepartment,
+  saveBlockAndCustomReasonsToGlossary,
   SUPABASE_OVERTIME_REALTIME_AND_SOFT_DELETE_SQL,
   translateMultilineKorean,
 } from '../../../services/hrService';
@@ -621,6 +623,38 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
       }
       setSelectedPreviewFormId(updated.id);
       setActiveRegModalMode(null);
+
+      if (onGlossaryEntriesUpdated) {
+        void (async () => {
+          let runningEntries = glossaryEntries;
+          for (const payload of payloads) {
+            const groupDepts = normalizeTargetGroups(
+              payload.selectedEmployeeIds.map(
+                (id) => employeeMap.get(id)?.department || ''
+              )
+            );
+            const customGlossaryItems = Object.entries(
+              payload.customReasons || {}
+            )
+              .filter(([, r]) => r.reasonVi?.trim() && r.reasonKr?.trim())
+              .map(([empId, r]) => ({
+                reasonVi: r.reasonVi,
+                reasonKr: r.reasonKr,
+                targetGroups: normalizeTargetGroups([
+                  employeeMap.get(empId)?.department || '',
+                ]),
+              }));
+            runningEntries = await saveBlockAndCustomReasonsToGlossary({
+              groupReasonVi: payload.reasonVi,
+              groupReasonKr: payload.reasonKr,
+              groupTargetGroups: groupDepts,
+              customReasons: customGlossaryItems,
+              existingEntries: runningEntries,
+            });
+          }
+          onGlossaryEntriesUpdated(runningEntries);
+        })();
+      }
     } catch (error) {
       handleSupabaseError(error);
       throw error;

@@ -179,6 +179,7 @@ export function normalizeGlossaryKey(text: string): string {
 
 /**
  * Pure helper: finds an exact 100% match (ignoring case & extra spaces) in active glossary entries.
+ * Prefers verified entries (`is_verified !== false`) when multiple entries share the same normalized key.
  */
 export function findExactGlossaryMatch(
   entries: OvertimeGlossaryEntry[],
@@ -186,13 +187,160 @@ export function findExactGlossaryMatch(
 ): OvertimeGlossaryEntry | null {
   const targetKey = normalizeGlossaryKey(reasonVi);
   if (!targetKey) return null;
+  let fallbackUnverified: OvertimeGlossaryEntry | null = null;
   for (const entry of entries) {
     if (entry.deletedAt) continue;
+    if (normalizeGlossaryKey(entry.reasonVi) === targetKey) {
+      if (isGlossaryEntryVerified(entry)) {
+        return entry;
+      }
+      if (!fallbackUnverified) {
+        fallbackUnverified = entry;
+      }
+    }
+  }
+  return fallbackUnverified;
+}
+
+/**
+ * Pure helper: finds an exact 100% match among verified (`is_verified !== false`) active glossary entries.
+ */
+export function findVerifiedGlossaryMatch(
+  entries: OvertimeGlossaryEntry[],
+  reasonVi: string
+): OvertimeGlossaryEntry | null {
+  const targetKey = normalizeGlossaryKey(reasonVi);
+  if (!targetKey) return null;
+  for (const entry of entries) {
+    if (entry.deletedAt) continue;
+    if (!isGlossaryEntryVerified(entry)) continue;
     if (normalizeGlossaryKey(entry.reasonVi) === targetKey) {
       return entry;
     }
   }
   return null;
+}
+
+/**
+ * Pure helper: extracts the active search keyword from the last line (after the final `\n`)
+ * so users can select or filter a new reason on line 2+ without clearing earlier lines.
+ */
+export function extractComboboxLastLineQuery(searchText?: string): string {
+  const raw = searchText || '';
+  if (!raw) return '';
+  const lines = raw.split(/\r?\n/);
+  const lastLine = lines[lines.length - 1] || '';
+  return lastLine.trim().toLowerCase();
+}
+
+/**
+ * Pure helper: appends a selected glossary (reasonVi, reasonKr) pair onto existing multiline text.
+ * - If empty: fills directly.
+ * - If already present on any line (case/whitespace-insensitive): preserves without duplicating.
+ * - If the trailing line is an unapproved partial keyword matching the selected item, replaces only that partial keyword line.
+ * - Otherwise appends on a new line (`\n`) in both Vietnamese and Korean fields.
+ */
+export function appendGlossarySelectionToMultiline(params: {
+  currentVi: string;
+  currentKr: string;
+  selectedVi: string;
+  selectedKr: string;
+  entries?: OvertimeGlossaryEntry[];
+}): {
+  reasonVi: string;
+  reasonKr: string;
+  alreadyPresent: boolean;
+} {
+  const selVi = (params.selectedVi || '').trim();
+  const selKr = (params.selectedKr || '').trim();
+  if (!selVi) {
+    return {
+      reasonVi: params.currentVi || '',
+      reasonKr: params.currentKr || '',
+      alreadyPresent: false,
+    };
+  }
+
+  const viLinesRaw = (params.currentVi || '').split(/\r?\n/);
+  const krLinesRaw = (params.currentKr || '').split(/\r?\n/);
+  const existingNonEmptyVi = viLinesRaw.map((l) => l.trim()).filter(Boolean);
+  const existingNonEmptyKr = krLinesRaw.map((l) => l.trim()).filter(Boolean);
+
+  if (existingNonEmptyVi.length === 0) {
+    return {
+      reasonVi: selVi,
+      reasonKr: selKr,
+      alreadyPresent: false,
+    };
+  }
+
+  const selKey = normalizeGlossaryKey(selVi);
+  if (
+    existingNonEmptyVi.some((line) => normalizeGlossaryKey(line) === selKey)
+  ) {
+    return {
+      reasonVi: existingNonEmptyVi.join('\n'),
+      reasonKr: existingNonEmptyKr.join('\n') || selKr,
+      alreadyPresent: true,
+    };
+  }
+
+  const lastRawLine = (viLinesRaw[viLinesRaw.length - 1] || '').trim();
+  const isTrailingPartialQuery =
+    lastRawLine.length > 0 &&
+    selVi.toLowerCase().includes(lastRawLine.toLowerCase()) &&
+    !(params.entries && findExactGlossaryMatch(params.entries, lastRawLine));
+
+  if (isTrailingPartialQuery) {
+    const keptVi = viLinesRaw
+      .slice(0, -1)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const keptKr = krLinesRaw
+      .slice(0, keptVi.length)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    return {
+      reasonVi: [...keptVi, selVi].join('\n'),
+      reasonKr: [...keptKr, selKr].filter(Boolean).join('\n'),
+      alreadyPresent: false,
+    };
+  }
+
+  return {
+    reasonVi: [...existingNonEmptyVi, selVi].join('\n'),
+    reasonKr: [...existingNonEmptyKr, selKr].filter(Boolean).join('\n'),
+    alreadyPresent: false,
+  };
+}
+
+/**
+ * Pure helper: synchronously resolves multiline Vietnamese text when EVERY non-empty line
+ * matches a verified (`is_verified !== false`) entry in the glossary. Returns `null` if any line requires translation.
+ */
+export function resolveAllVerifiedMultilineKorean(
+  reasonVi: string,
+  entries: OvertimeGlossaryEntry[]
+): string | null {
+  const lines = (reasonVi || '').split(/\r?\n/);
+  const resolved: string[] = [];
+  let hasNonEmpty = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      resolved.push('');
+      continue;
+    }
+    hasNonEmpty = true;
+    const match = findVerifiedGlossaryMatch(entries, trimmed);
+    if (!match) {
+      return null;
+    }
+    resolved.push(match.reasonKr);
+  }
+
+  return hasNonEmpty ? resolved.join('\n') : null;
 }
 
 export function normalizeTargetGroups(
@@ -276,7 +424,7 @@ export function filterAndSortGlossaryForCombobox(params: {
   selectedEmployeeDepartments?: string[];
   searchText?: string;
 }): OvertimeGlossaryEntry[] {
-  const q = (params.searchText || '').trim().toLowerCase();
+  const q = extractComboboxLastLineQuery(params.searchText);
   const verifiedEntries = params.entries.filter((entry) => {
     if (entry.deletedAt) return false;
     if (!isGlossaryEntryVerified(entry)) return false;
@@ -387,7 +535,11 @@ export function upsertGlossaryEntryInList(
   reasonVi: string,
   reasonKr: string,
   nowIso: string = new Date().toISOString(),
-  options?: { isVerified?: boolean; targetGroups?: string[] }
+  options?: {
+    isVerified?: boolean;
+    targetGroups?: string[];
+    skipIfActiveExists?: boolean;
+  }
 ): {
   entries: OvertimeGlossaryEntry[];
   savedEntry: OvertimeGlossaryEntry;
@@ -396,12 +548,14 @@ export function upsertGlossaryEntryInList(
   const cleanVi = (reasonVi || '').trim().replace(/\s+/g, ' ');
   const cleanKr = (reasonKr || '').trim().replace(/\s+/g, ' ');
   const targetKey = normalizeGlossaryKey(cleanVi);
-
   const existing = entries.find(
     (e) => !e.deletedAt && normalizeGlossaryKey(e.reasonVi) === targetKey
   );
 
   if (existing) {
+    if (options?.skipIfActiveExists) {
+      return { entries, savedEntry: existing, isUpdate: true };
+    }
     const preservedFlag =
       typeof existing.is_verified === 'boolean'
         ? existing.is_verified
@@ -850,7 +1004,11 @@ export async function loadOvertimeGlossary(): Promise<OvertimeGlossaryEntry[]> {
 export async function upsertOvertimeGlossaryEntry(
   reasonVi: string,
   reasonKr: string,
-  options?: { isVerified?: boolean; targetGroups?: string[] }
+  options?: {
+    isVerified?: boolean;
+    targetGroups?: string[];
+    skipIfActiveExists?: boolean;
+  }
 ): Promise<{
   entries: OvertimeGlossaryEntry[];
   savedEntry: OvertimeGlossaryEntry | null;
@@ -882,6 +1040,22 @@ export async function upsertOvertimeGlossaryEntry(
     const existingRemote = Array.isArray(existingRows)
       ? existingRows[0]
       : null;
+
+    if (
+      existingRemote?.id &&
+      !existingRemote.deleted_at &&
+      options?.skipIfActiveExists
+    ) {
+      const syncedEntries = await fetchOvertimeGlossary();
+      return {
+        entries: syncedEntries,
+        savedEntry: normalizeGlossaryRow({
+          ...(existingRemote as unknown as Record<string, unknown>),
+          deleted_at: null,
+        }),
+        isUpdate: true,
+      };
+    }
 
     let persisted: SupabaseGlossaryRow | null = null;
     let resolvedIsUpdate = false;
@@ -960,11 +1134,73 @@ export async function upsertOvertimeGlossaryEntry(
       {
         isVerified: defaultVerifiedOnInsert,
         targetGroups: targetGroupsOnInsert,
+        skipIfActiveExists: options?.skipIfActiveExists,
       }
     );
     writeLocalOvertimeGlossary(fallback.entries);
     return fallback;
   }
+}
+
+export interface MultilineGlossarySaveCandidate {
+  reasonVi: string;
+  reasonKr: string;
+  needsTranslation: boolean;
+}
+
+/**
+ * Pure planner: splits multiline Vietnamese & Korean overtime reasons line-by-line,
+ * skips any line already present in `existingEntries` (especially verified `is_verified = true` entries)
+ * and deduplicates within the same submission, returning only brand-new lines to insert individually.
+ */
+export function planMultilineGlossarySaves(params: {
+  reasonVi: string;
+  reasonKr: string;
+  existingEntries: OvertimeGlossaryEntry[];
+}): {
+  skippedExistingKeys: string[];
+  toInsert: MultilineGlossarySaveCandidate[];
+} {
+  const viLines = (params.reasonVi || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, ' '))
+    .filter(Boolean);
+  const krLines = (params.reasonKr || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, ' '))
+    .filter(Boolean);
+
+  const seenKeys = new Set<string>();
+  const skippedExistingKeys: string[] = [];
+  const toInsert: MultilineGlossarySaveCandidate[] = [];
+
+  for (let i = 0; i < viLines.length; i += 1) {
+    const lineVi = viLines[i];
+    const key = normalizeGlossaryKey(lineVi);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    const existing = findExactGlossaryMatch(params.existingEntries, lineVi);
+    if (existing) {
+      skippedExistingKeys.push(key);
+      continue;
+    }
+
+    let lineKr = '';
+    if (viLines.length === krLines.length && krLines[i]) {
+      lineKr = krLines[i];
+    } else if (viLines.length === 1 && krLines.length > 0) {
+      lineKr = krLines.join(' ');
+    }
+
+    toInsert.push({
+      reasonVi: lineVi,
+      reasonKr: lineKr,
+      needsTranslation: !lineKr,
+    });
+  }
+
+  return { skippedExistingKeys, toInsert };
 }
 
 const UUID_REGEX =
@@ -1389,8 +1625,8 @@ export async function suggestFactoryKoreanTranslation(
     return { translation: '', source: 'glossary' };
   }
 
-  // Tier 1: Exact match in internal glossary
-  const exact = findExactGlossaryMatch(entries, cleanVi);
+  // Tier 1: Exact match in verified internal glossary
+  const exact = findVerifiedGlossaryMatch(entries, cleanVi);
   if (exact) {
     return { translation: exact.reasonKr, source: 'glossary' };
   }
@@ -1492,7 +1728,7 @@ export async function translateMultilineKorean(
       resolvedLines[idx] = '';
       return;
     }
-    const exact = findExactGlossaryMatch(glossaryEntries, trimmed);
+    const exact = findVerifiedGlossaryMatch(glossaryEntries, trimmed);
     if (exact) {
       resolvedLines[idx] = exact.reasonKr;
       return;
@@ -1535,4 +1771,98 @@ export async function translateMultilineKorean(
   }
 
   return resolvedLines.join('\n');
+}
+
+/**
+ * Splits a multiline overtime reason pair by line and saves ONLY brand-new lines individually
+ * to `overtime_glossary` as `is_verified = false` with `targetGroups`.
+ * Existing entries (especially verified ones) are left completely untouched.
+ */
+export async function saveNewMultilineGlossaryLines(params: {
+  reasonVi: string;
+  reasonKr: string;
+  existingEntries: OvertimeGlossaryEntry[];
+  targetGroups?: string[];
+}): Promise<{
+  entries: OvertimeGlossaryEntry[];
+  insertedCount: number;
+}> {
+  const { toInsert } = planMultilineGlossarySaves({
+    reasonVi: params.reasonVi,
+    reasonKr: params.reasonKr,
+    existingEntries: params.existingEntries,
+  });
+
+  if (toInsert.length === 0) {
+    return { entries: params.existingEntries, insertedCount: 0 };
+  }
+
+  let runningEntries = params.existingEntries;
+  let insertedCount = 0;
+
+  for (const item of toInsert) {
+    let resolvedKr = item.reasonKr.trim();
+    if (!resolvedKr) {
+      resolvedKr = (
+        await translateMultilineKorean(item.reasonVi, runningEntries)
+      )
+        .replace(/\s*\n\s*/g, ' ')
+        .trim();
+    }
+    if (!resolvedKr) continue;
+
+    const result = await upsertOvertimeGlossaryEntry(item.reasonVi, resolvedKr, {
+      isVerified: false,
+      targetGroups: params.targetGroups,
+      skipIfActiveExists: true,
+    });
+    runningEntries = result.entries;
+    if (!result.isUpdate && result.savedEntry) {
+      insertedCount += 1;
+    }
+  }
+
+  return { entries: runningEntries, insertedCount };
+}
+
+/**
+ * Saves brand-new lines from both a group overtime reason and any individual custom reasons
+ * into `overtime_glossary` one sentence per entry (`is_verified = false`), leaving all existing entries untouched.
+ */
+export async function saveBlockAndCustomReasonsToGlossary(params: {
+  groupReasonVi: string;
+  groupReasonKr: string;
+  groupTargetGroups?: string[];
+  customReasons?: Array<{
+    reasonVi: string;
+    reasonKr: string;
+    targetGroups?: string[];
+  }>;
+  existingEntries: OvertimeGlossaryEntry[];
+}): Promise<OvertimeGlossaryEntry[]> {
+  let runningEntries = params.existingEntries;
+
+  const groupResult = await saveNewMultilineGlossaryLines({
+    reasonVi: params.groupReasonVi,
+    reasonKr: params.groupReasonKr,
+    existingEntries: runningEntries,
+    targetGroups: params.groupTargetGroups,
+  });
+  runningEntries = groupResult.entries;
+
+  for (const custom of params.customReasons || []) {
+    if (!custom.reasonVi?.trim()) continue;
+    const customResult = await saveNewMultilineGlossaryLines({
+      reasonVi: custom.reasonVi,
+      reasonKr: custom.reasonKr,
+      existingEntries: runningEntries,
+      targetGroups:
+        custom.targetGroups && custom.targetGroups.length > 0
+          ? custom.targetGroups
+          : params.groupTargetGroups,
+    });
+    runningEntries = customResult.entries;
+  }
+
+  return runningEntries;
 }
