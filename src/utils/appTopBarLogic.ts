@@ -1,11 +1,98 @@
-import { ActiveModule as BaseActiveModule } from '../types/hr';
+import { ActiveModule as BaseActiveModule, Employee, UserAccount } from '../types/hr';
 import { StWorkSubTab } from './stWorkLogic';
 
 export type TopBarActiveModule = BaseActiveModule | 'overtime';
 
 export interface BreadcrumbTrail {
   parent: string;
-  current: string;
+  current: string | null;
+}
+
+type OptionalEmailHolder = {
+  email?: string | null;
+};
+
+function normalizeMatchValue(value?: string | null): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
+export function isValidAvatarUrl(url?: string | null): boolean {
+  const trimmed = (url ?? '').trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'null' || lower === 'undefined' || lower === 'none' || lower === '-') {
+    return false;
+  }
+  return (
+    lower.startsWith('https://') ||
+    lower.startsWith('http://') ||
+    lower.startsWith('data:image/') ||
+    trimmed.startsWith('/')
+  );
+}
+
+export function findMatchedEmployeeForUser(
+  currentUser: UserAccount,
+  employees: Employee[]
+): Employee | undefined {
+  if (!currentUser || !Array.isArray(employees) || employees.length === 0) {
+    return undefined;
+  }
+
+  const userId = (currentUser.id ?? '').trim();
+  if (userId) {
+    const byId = employees.find((emp) => (emp.id ?? '').trim() === userId);
+    if (byId) return byId;
+  }
+
+  const userCode = normalizeMatchValue(currentUser.employeeCode);
+  if (userCode) {
+    const byCode = employees.find(
+      (emp) => normalizeMatchValue(emp.employeeCode) === userCode
+    );
+    if (byCode) return byCode;
+  }
+
+  const userEmail = normalizeMatchValue(
+    (currentUser as UserAccount & OptionalEmailHolder).email
+  );
+  const userNameAsEmail = currentUser.username?.includes('@')
+    ? normalizeMatchValue(currentUser.username)
+    : '';
+  if (userEmail || userNameAsEmail) {
+    const byEmail = employees.find((emp) => {
+      const empEmail = normalizeMatchValue(
+        (emp as Employee & OptionalEmailHolder).email
+      );
+      if (!empEmail) return false;
+      return (
+        (userEmail !== '' && empEmail === userEmail) ||
+        (userNameAsEmail !== '' && empEmail === userNameAsEmail)
+      );
+    });
+    if (byEmail) return byEmail;
+  }
+
+  const userFullName = normalizeMatchValue(currentUser.fullName);
+  if (userFullName) {
+    const byName = employees.find(
+      (emp) => normalizeMatchValue(emp.fullName) === userFullName
+    );
+    if (byName) return byName;
+  }
+
+  return undefined;
+}
+
+export function getMatchedEmployeeAvatarUrl(
+  currentUser: UserAccount,
+  employees: Employee[]
+): string | null {
+  const matched = findMatchedEmployeeForUser(currentUser, employees);
+  if (!matched || !isValidAvatarUrl(matched.avatarUrl)) {
+    return null;
+  }
+  return matched.avatarUrl.trim();
 }
 
 export type QuickCreateActionId =
@@ -36,28 +123,28 @@ export function getBreadcrumbForState(
 ): BreadcrumbTrail {
   switch (activeModule) {
     case 'dashboard':
-      return { parent: 'Trang chủ', current: 'Tổng quan hệ thống' };
+      return { parent: 'Trang chủ', current: null };
     case 'org_chart':
-      return { parent: 'Nhân sự', current: 'Sơ đồ tổ chức' };
+      return { parent: 'Trang chủ', current: 'Sơ đồ tổ chức' };
     case 'employees':
-      return { parent: 'Nhân sự', current: 'Danh sách nhân sự' };
+      return { parent: 'Trang chủ', current: 'Danh sách nhân sự' };
     case 'leave_logs':
-      return { parent: 'Nhân sự', current: 'Đơn nghỉ' };
+      return { parent: 'Trang chủ', current: 'Đơn nghỉ' };
     case 'overtime':
-      return { parent: 'Nhân sự', current: 'Tăng ca' };
+      return { parent: 'Trang chủ', current: 'Tăng ca' };
     case 'annual_report':
-      return { parent: 'Nhân sự', current: 'Báo cáo tổng hợp' };
+      return { parent: 'Trang chủ', current: 'Báo cáo tổng hợp' };
     case 'general_settings':
-      return { parent: 'Nhân sự', current: 'Thiết lập chung' };
+      return { parent: 'Trang chủ', current: 'Thiết lập chung' };
     case 'st_work':
       return {
-        parent: 'Quản lý công việc ST',
+        parent: 'Trang chủ',
         current: ST_SUBTAB_LABELS[stWorkSubTab] || 'Tổng quan ST',
       };
     case 'settings':
-      return { parent: 'Hệ thống', current: 'Cài đặt & Quản trị dữ liệu' };
+      return { parent: 'Trang chủ', current: 'Hệ thống / Cài đặt' };
     default:
-      return { parent: 'Trang chủ', current: 'Tổng quan hệ thống' };
+      return { parent: 'Trang chủ', current: null };
   }
 }
 
@@ -71,14 +158,130 @@ const WEEKDAY_LABELS_SHORT = [
   'Thứ 7',
 ];
 
-export function formatTopBarDateTime(date: Date): string {
+export function formatTopBarDate(date: Date): string {
   const dayLabel = WEEKDAY_LABELS_SHORT[date.getDay()] || 'Thứ 2';
   const dd = String(date.getDate()).padStart(2, '0');
   const mm = String(date.getMonth() + 1).padStart(2, '0');
   const yyyy = date.getFullYear();
+  return `${dayLabel}, ${dd}/${mm}/${yyyy}`;
+}
+
+export function formatTopBarTimeWithSeconds(date: Date): string {
   const hh = String(date.getHours()).padStart(2, '0');
   const min = String(date.getMinutes()).padStart(2, '0');
-  return `${dayLabel}, ${dd}/${mm}/${yyyy} • ${hh}:${min}`;
+  const sec = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${min}:${sec}`;
+}
+
+export function formatTopBarDateTime(date: Date): string {
+  const hh = String(date.getHours()).padStart(2, '0');
+  const min = String(date.getMinutes()).padStart(2, '0');
+  return `${formatTopBarDate(date)} • ${hh}:${min}`;
+}
+
+export interface BreadcrumbTarget {
+  module: TopBarActiveModule;
+  stWorkSubTab?: StWorkSubTab;
+}
+
+export interface BreadcrumbSiblingItem {
+  id: string;
+  label: string;
+  module: TopBarActiveModule;
+  stWorkSubTab?: StWorkSubTab;
+  isActive: boolean;
+}
+
+export interface BreadcrumbNavigationConfig {
+  parentTarget: BreadcrumbTarget;
+  siblings: BreadcrumbSiblingItem[];
+}
+
+const HR_SIBLING_ITEMS: Array<{
+  id: string;
+  label: string;
+  module: TopBarActiveModule;
+}> = [
+  { id: 'org_chart', label: 'Sơ đồ tổ chức', module: 'org_chart' },
+  { id: 'employees', label: 'Danh sách nhân sự', module: 'employees' },
+  { id: 'leave_logs', label: 'Đơn nghỉ', module: 'leave_logs' },
+  { id: 'overtime', label: 'Tăng ca', module: 'overtime' },
+  { id: 'annual_report', label: 'Báo cáo tổng hợp', module: 'annual_report' },
+  { id: 'general_settings', label: 'Thiết lập chung', module: 'general_settings' },
+];
+
+const ST_SIBLING_ITEMS: Array<{
+  id: string;
+  label: string;
+  stWorkSubTab: StWorkSubTab;
+}> = [
+  { id: 'overview', label: 'Tổng quan ST', stWorkSubTab: 'overview' },
+  {
+    id: 'products_catalog',
+    label: 'Danh mục sản phẩm',
+    stWorkSubTab: 'products_catalog',
+  },
+  { id: 'new_products', label: 'Đơn giá mới', stWorkSubTab: 'new_products' },
+  {
+    id: 'change_requests',
+    label: 'Phiếu yêu cầu',
+    stWorkSubTab: 'change_requests',
+  },
+  {
+    id: 'customer_quotes',
+    label: 'Báo giá khách hàng',
+    stWorkSubTab: 'customer_quotes',
+  },
+  { id: 'reports', label: 'Báo cáo ST', stWorkSubTab: 'reports' },
+];
+
+export function getBreadcrumbNavigation(
+  activeModule: TopBarActiveModule,
+  stWorkSubTab: StWorkSubTab = 'overview'
+): BreadcrumbNavigationConfig {
+  if (
+    activeModule === 'org_chart' ||
+    activeModule === 'employees' ||
+    activeModule === 'leave_logs' ||
+    activeModule === 'overtime' ||
+    activeModule === 'annual_report' ||
+    activeModule === 'general_settings'
+  ) {
+    return {
+      parentTarget: { module: 'org_chart' },
+      siblings: HR_SIBLING_ITEMS.map((item) => ({
+        id: item.id,
+        label: item.label,
+        module: item.module,
+        isActive: item.module === activeModule,
+      })),
+    };
+  }
+
+  if (activeModule === 'st_work') {
+    return {
+      parentTarget: { module: 'st_work', stWorkSubTab: 'overview' },
+      siblings: ST_SIBLING_ITEMS.map((item) => ({
+        id: item.id,
+        label: item.label,
+        module: 'st_work',
+        stWorkSubTab: item.stWorkSubTab,
+        isActive: item.stWorkSubTab === stWorkSubTab,
+      })),
+    };
+  }
+
+  if (activeModule === 'settings') {
+    return {
+      parentTarget: { module: 'settings' },
+      siblings: [],
+    };
+  }
+
+  return {
+    parentTarget: { module: 'dashboard' },
+    siblings: [],
+  };
 }
 
 export const ALL_QUICK_CREATE_ACTIONS: QuickCreateActionItem[] = [

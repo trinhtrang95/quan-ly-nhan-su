@@ -1,21 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bell,
   CalendarPlus,
   ChevronDown,
   ChevronRight,
   ClipboardList,
   Clock,
+  Home,
   LogOut,
   PackageCheck,
   Plus,
-  ShieldCheck,
-  UserCheck,
   UserPlus,
 } from 'lucide-react';
-import { UserAccount } from '../../types/hr';
+import { Employee, UserAccount } from '../../types/hr';
 import {
-  formatTopBarDateTime,
+  formatTopBarDate,
+  formatTopBarTimeWithSeconds,
   getBreadcrumbForState,
+  getMatchedEmployeeAvatarUrl,
   getQuickCreateActions,
   QuickCreateActionId,
   TopBarActiveModule,
@@ -26,11 +28,18 @@ export interface AppTopBarProps {
   activeModule: TopBarActiveModule;
   stWorkSubTab: StWorkSubTab;
   currentUser: UserAccount;
+  employees?: Employee[];
   onQuickCreate: (actionId: QuickCreateActionId) => void;
+  onNavigate?: (module: TopBarActiveModule, stWorkSubTab?: StWorkSubTab) => void;
   onLogoutClick: () => void;
 }
 
-const ACTION_ICONS: Record<QuickCreateActionId, React.FC<{ className?: string }>> = {
+type OpenMenuType = 'quick' | 'notif' | 'account' | null;
+
+const ACTION_ICONS: Record<
+  QuickCreateActionId,
+  React.FC<{ className?: string }>
+> = {
   add_employee: UserPlus,
   add_leave: CalendarPlus,
   add_overtime: Clock,
@@ -42,33 +51,43 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   activeModule,
   stWorkSubTab,
   currentUser,
+  employees = [],
   onQuickCreate,
+  onNavigate,
   onLogoutClick,
 }) => {
   const isAdmin = currentUser.role === 'admin';
-  const [isQuickOpen, setIsQuickOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<OpenMenuType>(null);
   const [now, setNow] = useState(() => new Date());
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
   const quickMenuRef = useRef<HTMLDivElement | null>(null);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNow(new Date());
-    }, 15000);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
-    if (!isQuickOpen) return;
+    if (!openMenu) return;
     const handlePointerDown = (ev: MouseEvent) => {
-      if (
-        quickMenuRef.current &&
-        !quickMenuRef.current.contains(ev.target as Node)
-      ) {
-        setIsQuickOpen(false);
+      const target = ev.target as Node;
+      const activeContainer =
+        openMenu === 'quick'
+          ? quickMenuRef.current
+          : openMenu === 'notif'
+            ? notifRef.current
+            : accountMenuRef.current;
+      if (activeContainer && !activeContainer.contains(target)) {
+        setOpenMenu(null);
       }
     };
     const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setIsQuickOpen(false);
+      if (ev.key === 'Escape') setOpenMenu(null);
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
@@ -76,15 +95,28 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isQuickOpen]);
+  }, [openMenu]);
 
   const breadcrumb = useMemo(
     () => getBreadcrumbForState(activeModule, stWorkSubTab),
     [activeModule, stWorkSubTab]
   );
 
-  const quickActions = useMemo(() => getQuickCreateActions(isAdmin), [isAdmin]);
-  const formattedClock = useMemo(() => formatTopBarDateTime(now), [now]);
+  const quickActions = useMemo(
+    () => getQuickCreateActions(isAdmin),
+    [isAdmin]
+  );
+  const formattedDate = useMemo(() => formatTopBarDate(now), [now]);
+  const formattedTime = useMemo(() => formatTopBarTimeWithSeconds(now), [now]);
+
+  const matchedAvatarUrl = useMemo(
+    () => getMatchedEmployeeAvatarUrl(currentUser, employees),
+    [currentUser, employees]
+  );
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [matchedAvatarUrl]);
 
   const userInitials = useMemo(() => {
     const parts = (currentUser.fullName || 'U').trim().split(/\s+/);
@@ -94,36 +126,73 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
     return (parts[0] || 'U').slice(0, 2).toUpperCase();
   }, [currentUser.fullName]);
 
+  const showAvatarImage = Boolean(matchedAvatarUrl) && !avatarLoadError;
+
+  const toggleMenu = (target: Exclude<OpenMenuType, null>) => {
+    setOpenMenu((prev) => (prev === target ? null : target));
+  };
+
   return (
     <header
       data-testid="app-top-bar"
-      className="no-print h-12 w-full bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-3 shrink-0 z-30"
+      className="no-print relative z-50 h-12 w-full bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-3 shrink-0"
     >
-      {/* Left: Dynamic Breadcrumb */}
+      {/* Left: Fixed Trang chủ > [Tab con] Breadcrumb */}
       <nav
         aria-label="Đường dẫn trang hiện tại"
         data-testid="topbar-breadcrumb"
-        className="flex items-center gap-1.5 min-w-0 text-xs sm:text-[13px]"
+        className="flex items-center gap-1.5 min-w-0 text-xs"
       >
-        <span className="font-medium text-slate-500 truncate whitespace-nowrap">
-          {breadcrumb.parent}
-        </span>
-        <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-        <span className="font-bold text-slate-900 truncate whitespace-nowrap">
-          {breadcrumb.current}
-        </span>
+        {breadcrumb.current ? (
+          <>
+            <button
+              type="button"
+              data-testid="topbar-breadcrumb-home"
+              onClick={() => {
+                setOpenMenu(null);
+                onNavigate?.('dashboard');
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-[#14539E] px-1.5 py-1 rounded-md hover:bg-slate-100/80 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5 shrink-0" />
+              <span>{breadcrumb.parent}</span>
+            </button>
+
+            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+
+            <span
+              data-testid="topbar-breadcrumb-current"
+              className="px-2.5 py-1 rounded-md bg-slate-100 text-[#14539E] font-bold text-xs truncate whitespace-nowrap"
+            >
+              {breadcrumb.current}
+            </span>
+          </>
+        ) : (
+          <button
+            type="button"
+            data-testid="topbar-breadcrumb-home"
+            onClick={() => {
+              setOpenMenu(null);
+              onNavigate?.('dashboard');
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#14539E] text-white font-bold text-xs whitespace-nowrap cursor-pointer"
+          >
+            <Home className="w-3.5 h-3.5 shrink-0" />
+            <span>{breadcrumb.parent}</span>
+          </button>
+        )}
       </nav>
 
-      {/* Right: + Tạo nhanh Dropdown, Live Clock, Logged-in Account & Logout */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      {/* Right: + Tạo nhanh Dropdown, Live Date+Clock Pill, Notification Bell, 2-line Account Dropdown */}
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
         {/* + Tạo nhanh Dropdown */}
         <div className="relative" ref={quickMenuRef}>
           <button
             type="button"
             data-testid="topbar-quick-create-btn"
-            onClick={() => setIsQuickOpen((prev) => !prev)}
+            onClick={() => toggleMenu('quick')}
             aria-haspopup="menu"
-            aria-expanded={isQuickOpen}
+            aria-expanded={openMenu === 'quick'}
             className="h-8 px-2.5 sm:px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -131,11 +200,11 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
             <ChevronDown className="w-3.5 h-3.5 text-blue-100 shrink-0" />
           </button>
 
-          {isQuickOpen && (
+          {openMenu === 'quick' && (
             <div
               role="menu"
               data-testid="topbar-quick-create-menu"
-              className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-50"
+              className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-[60]"
             >
               {quickActions.map((item) => {
                 const Icon = ACTION_ICONS[item.id];
@@ -146,7 +215,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
                     role="menuitem"
                     data-testid={`quick-create-${item.id}`}
                     onClick={() => {
-                      setIsQuickOpen(false);
+                      setOpenMenu(null);
                       onQuickCreate(item.id);
                     }}
                     className="w-full px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 transition-colors cursor-pointer"
@@ -160,49 +229,139 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
           )}
         </div>
 
-        {/* Live Date & Time */}
+        {/* Live Date & Clock Pill */}
         <div
           data-testid="topbar-live-clock"
-          className="hidden lg:flex items-center gap-1.5 pl-2 border-l border-slate-200 text-xs font-mono font-medium text-slate-600 tabular-nums whitespace-nowrap"
+          className="hidden lg:inline-flex items-center gap-2 h-8 pl-2 pr-1 rounded-lg border border-slate-200 bg-white shadow-2xs shrink-0"
         >
-          <span>{formattedClock}</span>
+          <span className="w-6 h-6 rounded-md bg-blue-50 text-[#14539E] flex items-center justify-center shrink-0">
+            <Clock className="w-3.5 h-3.5" />
+          </span>
+          <span
+            data-testid="topbar-live-date"
+            className="text-xs font-medium text-slate-600 whitespace-nowrap"
+          >
+            {formattedDate}
+          </span>
+          <span
+            data-testid="topbar-live-time"
+            className="px-2 py-0.5 rounded-md bg-blue-50/90 border border-blue-200/80 font-mono text-xs font-bold text-[#14539E] tabular-nums whitespace-nowrap"
+          >
+            {formattedTime}
+          </span>
         </div>
 
-        {/* Logged-in Account & Quick Logout */}
-        <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
-          <div className="w-7 h-7 rounded-full bg-[#14539E]/10 border border-[#14539E]/20 text-[#14539E] flex items-center justify-center text-[11px] font-bold shrink-0">
-            {userInitials}
-          </div>
-          <div className="hidden sm:flex items-center gap-1.5 min-w-0">
-            <span
-              data-testid="topbar-user-name"
-              className="text-xs font-bold text-slate-800 truncate max-w-[140px]"
-            >
-              {currentUser.fullName}
-            </span>
-            <span className="text-slate-300 text-xs">•</span>
-            <span
-              data-testid="topbar-user-role"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#14539E] whitespace-nowrap"
-            >
-              {isAdmin ? (
-                <ShieldCheck className="w-3 h-3 shrink-0" />
-              ) : (
-                <UserCheck className="w-3 h-3 shrink-0" />
-              )}
-              <span>{isAdmin ? 'Admin' : 'User'}</span>
-            </span>
-          </div>
+        {/* Notification Bell + Popover */}
+        <div className="relative shrink-0" ref={notifRef}>
           <button
             type="button"
-            onClick={onLogoutClick}
-            data-testid="topbar-logout-btn"
-            aria-label="Đăng xuất phiên làm việc"
-            title="Đăng xuất"
-            className="h-7 w-7 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-500 hover:text-rose-600 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+            data-testid="topbar-notification-btn"
+            aria-label="Thông báo"
+            aria-expanded={openMenu === 'notif'}
+            onClick={() => toggleMenu('notif')}
+            className="w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 relative flex items-center justify-center transition-colors cursor-pointer shrink-0"
           >
-            <LogOut className="w-3.5 h-3.5" />
+            <Bell className="w-4 h-4" />
+            <span
+              aria-hidden="true"
+              className="w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white absolute top-1.5 right-1.5"
+            />
           </button>
+
+          {openMenu === 'notif' && (
+            <div
+              role="dialog"
+              aria-label="Thông báo"
+              data-testid="topbar-notification-popover"
+              className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl border border-slate-200 shadow-xl p-3 z-[60]"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-800 mb-1">
+                <Bell className="w-3.5 h-3.5 text-[#14539E]" />
+                <span>Thông báo</span>
+              </div>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Tính năng thông báo đang được phát triển
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Account Trigger (Rounded Square Avatar + 2-Line Info + Dropdown Logout) */}
+        <div className="relative pl-1.5 border-l border-slate-200 shrink-0" ref={accountMenuRef}>
+          <button
+            type="button"
+            data-testid="topbar-account-btn"
+            aria-haspopup="menu"
+            aria-expanded={openMenu === 'account'}
+            onClick={() => toggleMenu('account')}
+            className="flex items-center gap-2 px-1.5 py-1 rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white text-xs font-bold flex items-center justify-center relative shrink-0">
+              {showAvatarImage && matchedAvatarUrl ? (
+                <img
+                  src={matchedAvatarUrl}
+                  alt={currentUser.fullName}
+                  referrerPolicy="no-referrer"
+                  data-testid="topbar-user-avatar-img"
+                  onError={() => setAvatarLoadError(true)}
+                  className="w-full h-full object-cover rounded-lg"
+                />
+              ) : (
+                <span data-testid="topbar-user-avatar-initials">{userInitials}</span>
+              )}
+              <span
+                aria-hidden="true"
+                className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white absolute -bottom-0.5 -right-0.5"
+              />
+            </div>
+
+            <div className="hidden sm:flex flex-col items-start text-left min-w-0">
+              <span
+                data-testid="topbar-user-name"
+                className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[150px]"
+              >
+                {currentUser.fullName}
+              </span>
+              <span
+                data-testid="topbar-user-role"
+                className="text-[11px] text-slate-500 leading-tight"
+              >
+                {isAdmin ? 'Admin' : 'User'}
+              </span>
+            </div>
+
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          </button>
+
+          {openMenu === 'account' && (
+            <div
+              role="menu"
+              data-testid="topbar-account-menu"
+              className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-[60]"
+            >
+              <div className="px-3 py-2 border-b border-slate-100">
+                <div className="text-xs font-bold text-slate-900 truncate">
+                  {currentUser.fullName}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {isAdmin ? 'Quản trị viên (Admin)' : 'Nhân viên (User)'}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="topbar-logout-btn"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onLogoutClick();
+                }}
+                className="w-full px-3 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition-colors cursor-pointer mt-0.5"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>Đăng xuất</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </header>

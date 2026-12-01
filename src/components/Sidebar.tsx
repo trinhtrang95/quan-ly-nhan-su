@@ -417,17 +417,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
           collapsed ? 'w-[76px]' : 'w-[264px]'
         }`}
       >
-        {/* Brand Header + Collapse Toggle */}
-        <div className="flex items-center justify-between h-15 px-4 border-b border-white/15">
-          <div className="flex items-center gap-3 overflow-hidden">
+        {/* Brand Header + Collapse Toggle (Exact h-12 = 48px aligned with AppTopBar) */}
+        <div
+          data-testid="sidebar-brand-header"
+          className={`flex items-center justify-between h-12 shrink-0 border-b border-white/15 ${
+            collapsed ? 'px-2' : 'px-3'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0 overflow-hidden">
             <img
               src="/app-icon.svg"
               alt="Quản lý nhân sự"
-              className="w-9 h-9 rounded-xl object-cover border border-white/25 shrink-0 shadow-xs bg-white/10"
+              className="w-7 h-7 rounded-lg object-cover border border-white/25 shrink-0 shadow-xs bg-white/10"
             />
             {!collapsed && (
               <div className="min-w-0">
-                <div className="text-base font-bold text-white tracking-wide whitespace-nowrap">
+                <div className="text-[15px] font-bold text-white tracking-wide whitespace-nowrap truncate">
                   Quản lý nhân sự
                 </div>
               </div>
@@ -436,6 +441,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onToggleCollapse}
+            data-testid="sidebar-collapse-btn"
             aria-label={collapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
             title={collapsed ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
             className="w-7 h-7 rounded-md bg-white/10 hover:bg-white/20 text-blue-100 hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"

@@ -1763,7 +1763,16 @@ function AppContent() {
           activeModule={activeModule}
           stWorkSubTab={stWorkSubTab}
           currentUser={currentUser}
+          employees={employees}
           onQuickCreate={handleQuickCreate}
+          onNavigate={(mod, subTab) => {
+            if (mod === 'settings' && !isAdmin) return;
+            setLeaveInitialTypeFilter('ALL');
+            if (subTab) {
+              setStWorkSubTab(subTab);
+            }
+            setActiveModule(mod);
+          }}
           onLogoutClick={() => {
             setCurrentUser(null);
             setActiveModule('dashboard');
