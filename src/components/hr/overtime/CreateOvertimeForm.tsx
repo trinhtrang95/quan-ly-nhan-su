@@ -31,6 +31,7 @@ import {
 import {
   appendGlossarySelectionToMultiline,
   buildOnLeaveEmployeeMapForDate,
+  computeConsecutiveReasonRuns,
   DEFAULT_OVERTIME_DEPARTMENT,
   evaluateOvertimeDateConflict,
   fetchActiveLeaveRecordsForOvertimeCheck,
@@ -40,6 +41,7 @@ import {
   generateOvertimeFormCode,
   getLeaveTypeShortLabel,
   getLocalTodayIsoDate,
+  hasParticipantCustomReason,
   isOvertimeFormLocked,
   normalizeTargetGroups,
   OvertimeFormWithItems,
@@ -1411,12 +1413,15 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
           : [{ employeeId: '__EMPTY_PARTICIPANT__', startTime: currentStartTime || '16:10', endTime: currentEndTime || '18:10' }];
 
       const orderedDraft = sortParticipantsByReasonScope(rawDraftParticipants, baseVi, baseKr);
-      const sharedDraftCount = orderedDraft.filter((p) => {
-        const pVi = (p.reasonVi || '').trim();
-        const pKr = (p.reasonKr || '').trim();
-        return !((pVi && pVi !== baseVi.trim()) || (pKr && pKr !== baseKr.trim()));
-      }).length;
-      const sharedCombinedReason = buildCombinedReasonText(baseVi, baseKr);
+      const { rowMeta: draftRowMeta } = computeConsecutiveReasonRuns(orderedDraft, (p) => {
+        if (!hasParticipantCustomReason(p, baseVi, baseKr)) {
+          return { reasonVi: baseVi.trim(), reasonKr: baseKr.trim() };
+        }
+        return {
+          reasonVi: (p.reasonVi || '').trim() || baseVi.trim(),
+          reasonKr: (p.reasonKr || '').trim(),
+        };
+      });
 
       return [{
           date: activeDraftDate,
@@ -1425,15 +1430,13 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
               blockId: 'draft-block',
               rows: orderedDraft.map((p, idx) => {
                 const emp = employeeMap.get(p.employeeId);
-                const isSharedPart = idx < sharedDraftCount;
+                const meta = draftRowMeta[idx];
                 return {
                   no: idx + 1,
                   fullName: emp ? emp.fullName : '(Chưa chọn nhân sự)',
-                  isFirstInBlock: isSharedPart ? idx === 0 : true,
-                  rowSpan: isSharedPart ? sharedDraftCount : 1,
-                  combinedReason: isSharedPart
-                    ? sharedCombinedReason
-                    : buildCombinedReasonText(p.reasonVi || baseVi, p.reasonKr || ''),
+                  isFirstInBlock: meta.isFirstInRun,
+                  rowSpan: meta.rowSpan,
+                  combinedReason: buildCombinedReasonText(meta.reasonVi, meta.reasonKr),
                   startTimeFormatted: formatTimeToFormStyle(p.startTime),
                   endTimeFormatted: formatTimeToFormStyle(p.endTime),
                 };
@@ -1467,26 +1470,27 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
         );
         const baseVi = (block.reasonVi || '').trim();
         const baseKr = (block.reasonKr || '').trim();
-        const sharedCount = orderedParticipants.filter((p) => {
-          const pVi = (p.reasonVi || '').trim();
-          const pKr = (p.reasonKr || '').trim();
-          return !((pVi && pVi !== baseVi) || (pKr && pKr !== baseKr));
-        }).length;
-        const sharedCombinedReason = buildCombinedReasonText(block.reasonVi, block.reasonKr);
+        const { rowMeta } = computeConsecutiveReasonRuns(orderedParticipants, (p) => {
+          if (!hasParticipantCustomReason(p, baseVi, baseKr)) {
+            return { reasonVi: baseVi, reasonKr: baseKr };
+          }
+          return {
+            reasonVi: (p.reasonVi || '').trim() || baseVi,
+            reasonKr: (p.reasonKr || '').trim(),
+          };
+        });
 
         const rows: PrintableA4Row[] = orderedParticipants.map((p, idxInBlock) => {
           const emp = employeeMap.get(p.employeeId);
           const no = runningNo;
           runningNo += 1;
-          const isSharedPart = idxInBlock < sharedCount;
+          const meta = rowMeta[idxInBlock];
           return {
             no,
             fullName: emp ? emp.fullName : '(Chưa chọn nhân sự)',
-            isFirstInBlock: isSharedPart ? idxInBlock === 0 : true,
-            rowSpan: isSharedPart ? sharedCount : 1,
-            combinedReason: isSharedPart
-              ? sharedCombinedReason
-              : buildCombinedReasonText(p.reasonVi || block.reasonVi, p.reasonKr || ''),
+            isFirstInBlock: meta.isFirstInRun,
+            rowSpan: meta.rowSpan,
+            combinedReason: buildCombinedReasonText(meta.reasonVi, meta.reasonKr),
             startTimeFormatted: formatTimeToFormStyle(p.startTime || block.startTime),
             endTimeFormatted: formatTimeToFormStyle(p.endTime || block.endTime),
           };

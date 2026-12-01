@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Camera,
   Check,
   Clock,
@@ -36,7 +38,13 @@ import {
   normalize24hTime,
   sanitize24hTimeInput,
 } from '../../../utils/workScheduleLogic';
-import { filterEmployeesByQuery } from '../../../utils/overtimeFormsService';
+import { sortEmployees } from '../../../utils/hrCalculations';
+import {
+  filterEmployeesByQuery,
+  insertSelectedEmployeeIdByReferenceOrder,
+  moveSelectedEmployeeId,
+  orderEmployeesForModalDisplay,
+} from '../../../utils/overtimeFormsService';
 import { OvertimeTaskBlock } from './CreateOvertimeForm';
 
 export interface OvertimeModalPresetContext {
@@ -191,6 +199,7 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
   const [editingTimeEmpId, setEditingTimeEmpId] = useState<string | null>(null);
   const [editingReasonEmpId, setEditingReasonEmpId] = useState<string | null>(null);
   const [translatingCustomEmpId, setTranslatingCustomEmpId] = useState<string | null>(null);
+  const [manualOrderBlockIds, setManualOrderBlockIds] = useState<Set<string>>(() => new Set());
   const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
 
   const employeeMap = useMemo(
@@ -288,7 +297,7 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     const aiSet = new Set(activeBlock?.aiDetectedEmployeeIds || []);
     const selectedSet = new Set(activeBlock?.selectedEmployeeIds || []);
 
-    const scoped = targetGroupKey
+    const scopedRaw = targetGroupKey
       ? employees.filter(
           (emp) =>
             normalizeOvertimeGroupKey(emp.department) === targetGroupKey ||
@@ -296,6 +305,7 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
             selectedSet.has(emp.id)
         )
       : employees;
+    const scoped = sortEmployees(scopedRaw, null, null);
 
     if (aiSet.size === 0) return scoped;
 
@@ -333,9 +343,18 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     [gridEmployees, onLeaveMapForActiveDate, alreadyRecordedForActiveDate]
   );
 
+  const orderedGridEmployees = useMemo(
+    () =>
+      orderEmployeesForModalDisplay(
+        gridEmployees,
+        activeBlock?.selectedEmployeeIds || []
+      ),
+    [gridEmployees, activeBlock?.selectedEmployeeIds]
+  );
+
   const displayedEmployees = useMemo(
-    () => filterEmployeesByQuery(gridEmployees, employeeSearchQuery),
-    [gridEmployees, employeeSearchQuery]
+    () => filterEmployeesByQuery(orderedGridEmployees, employeeSearchQuery),
+    [orderedGridEmployees, employeeSearchQuery]
   );
 
   const selectableDisplayedEmployees = useMemo(
@@ -575,6 +594,7 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     if (onLeaveMapForActiveDate.has(empId) || alreadyRecordedForActiveDate.has(empId)) {
       return;
     }
+    const referenceIds = gridEmployees.map((e) => e.id);
     updateActiveBlock((prev) => {
       const exists = prev.selectedEmployeeIds.includes(empId);
       if (exists) {
@@ -591,11 +611,36 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
           customReasons: nextCustomReasons,
         };
       }
+      const isManual = manualOrderBlockIds.has(prev.id);
       return {
         ...prev,
-        selectedEmployeeIds: [...prev.selectedEmployeeIds, empId],
+        selectedEmployeeIds: insertSelectedEmployeeIdByReferenceOrder(
+          prev.selectedEmployeeIds,
+          empId,
+          referenceIds,
+          isManual
+        ),
       };
     });
+  };
+
+  const handleMoveParticipant = (empId: string, direction: 'up' | 'down') => {
+    if (!activeBlock) return;
+    const blockId = activeBlock.id;
+    setManualOrderBlockIds((prev) => {
+      if (prev.has(blockId)) return prev;
+      const next = new Set(prev);
+      next.add(blockId);
+      return next;
+    });
+    updateActiveBlock((prev) => ({
+      ...prev,
+      selectedEmployeeIds: moveSelectedEmployeeId(
+        prev.selectedEmployeeIds,
+        empId,
+        direction
+      ),
+    }));
   };
 
   const areAllSelectableSelected =
@@ -615,18 +660,38 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
         ),
       }));
     } else {
-      updateActiveBlock((prev) => ({
-        ...prev,
-        selectedEmployeeIds: Array.from(
-          new Set([...prev.selectedEmployeeIds, ...visibleIds])
-        ),
-      }));
+      const referenceIds = gridEmployees.map((e) => e.id);
+      updateActiveBlock((prev) => {
+        const isManual = manualOrderBlockIds.has(prev.id);
+        let nextIds = [...prev.selectedEmployeeIds];
+        for (const id of visibleIds) {
+          nextIds = insertSelectedEmployeeIdByReferenceOrder(
+            nextIds,
+            id,
+            referenceIds,
+            isManual
+          );
+        }
+        return {
+          ...prev,
+          selectedEmployeeIds: nextIds,
+        };
+      });
     }
   };
 
   const handleClearAllGrid = () => {
     setEditingTimeEmpId(null);
     setEditingReasonEmpId(null);
+    if (activeBlock) {
+      const blockId = activeBlock.id;
+      setManualOrderBlockIds((prev) => {
+        if (!prev.has(blockId)) return prev;
+        const next = new Set(prev);
+        next.delete(blockId);
+        return next;
+      });
+    }
     updateActiveBlock((prev) => ({
       ...prev,
       selectedEmployeeIds: [],
@@ -1392,6 +1457,9 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
                     const isDisabled = isLeave || isDup;
                     const isSelected =
                       !isDisabled && activeBlock.selectedEmployeeIds.includes(emp.id);
+                    const selectedIdx = isSelected
+                      ? activeBlock.selectedEmployeeIds.indexOf(emp.id)
+                      : -1;
                     const isAiDetected = activeBlock.aiDetectedEmployeeIds.includes(
                       emp.id
                     );
@@ -1582,6 +1650,44 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
                                   <FileEdit className="w-3 h-3" />
                                   {hasCustomReason && <span>Riêng</span>}
                                 </button>
+
+                                {activeBlock.selectedEmployeeIds.length >= 2 && (
+                                  <div
+                                    className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      disabled={selectedIdx <= 0}
+                                      title="Đưa lên trên trong nhóm"
+                                      aria-label={`Đưa ${emp.fullName} lên trên`}
+                                      data-testid={`zalo-emp-move-up-${emp.employeeCode || emp.id}`}
+                                      onClick={() =>
+                                        handleMoveParticipant(emp.id, 'up')
+                                      }
+                                      className="w-5 h-5 flex items-center justify-center text-slate-500 hover:text-[#14539E] hover:bg-blue-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors border-r border-slate-200"
+                                    >
+                                      <ArrowUp className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        selectedIdx === -1 ||
+                                        selectedIdx >=
+                                          activeBlock.selectedEmployeeIds.length - 1
+                                      }
+                                      title="Đưa xuống dưới trong nhóm"
+                                      aria-label={`Đưa ${emp.fullName} xuống dưới`}
+                                      data-testid={`zalo-emp-move-down-${emp.employeeCode || emp.id}`}
+                                      onClick={() =>
+                                        handleMoveParticipant(emp.id, 'down')
+                                      }
+                                      className="w-5 h-5 flex items-center justify-center text-slate-500 hover:text-[#14539E] hover:bg-blue-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
+                                    >
+                                      <ArrowDown className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                )}
                               </>
                             ) : null}
                           </div>
@@ -1594,7 +1700,7 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-[10px] font-semibold text-amber-900">
-                                Lý do riêng (đẩy xuống cuối nhóm &amp; tách ô riêng)
+                                Lý do riêng (giữ đúng thứ tự &amp; tự gộp ô liền kề cùng lý do)
                               </span>
                               <div className="flex items-center gap-2">
                                 <button

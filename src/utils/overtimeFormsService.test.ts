@@ -8,6 +8,7 @@ import {
   buildPrintableDateGroupsFromItems,
   buildUpdatedOvertimeForm,
   calculateHoursBetween,
+  computeConsecutiveReasonRuns,
   computeOvertimeA4Density,
   DEFAULT_OVERTIME_DEPARTMENT,
   evaluateOvertimeDateConflict,
@@ -18,9 +19,13 @@ import {
   formatOvertimeFormCodeDisplay,
   generateOvertimeFormCode,
   getLeaveTypeShortLabel,
+  insertSelectedEmployeeIdByReferenceOrder,
   isLeaveRecordCoveringDate,
   isOvertimeFormLocked,
   isOvertimeTimeBold,
+  isSelectionMatchingReferenceOrder,
+  moveSelectedEmployeeId,
+  orderEmployeesForModalDisplay,
   OVERTIME_STANDARD_GROUPS,
   reconstructBlocksFromItems,
   reorderOvertimeBlocks,
@@ -1202,14 +1207,14 @@ describe('overtimeFormsService pure logic', () => {
     );
   });
 
-  it('pushes employees with individual custom reasons to block bottom with unmerged preview rows and Excel cells', async () => {
+  it('preserves participant order when row #1 has a custom reason and merges consecutive runs (#2-#3) in preview and Excel', async () => {
     const threeEmps: Employee[] = [
-      { ...sampleEmployees[0], id: 'emp-a', employeeCode: 'NV001', fullName: 'Nguyễn Văn A' },
+      { ...sampleEmployees[0], id: 'emp-a', employeeCode: 'NV001', fullName: 'Kiều Thị Minh Lý' },
       { ...sampleEmployees[0], id: 'emp-b', employeeCode: 'NV002', fullName: 'Trần Thị B' },
       { ...sampleEmployees[0], id: 'emp-c', employeeCode: 'NV003', fullName: 'Lê Văn C' },
     ];
 
-    // emp-a has a custom reason while emp-b and emp-c share the block reason
+    // emp-a (#1) has a custom reason while emp-b (#2) and emp-c (#3) share the block reason
     const rawParticipants = [
       {
         employeeId: 'emp-a',
@@ -1229,7 +1234,7 @@ describe('overtimeFormsService pure logic', () => {
     );
     assert.deepEqual(
       sortedParticipants.map((p) => p.employeeId),
-      ['emp-b', 'emp-c', 'emp-a']
+      ['emp-a', 'emp-b', 'emp-c']
     );
 
     const block: OvertimeBlockInput = {
@@ -1250,17 +1255,20 @@ describe('overtimeFormsService pure logic', () => {
       '2026-11-30'
     );
     assert.equal(items.length, 3);
-    assert.equal(items[0].employee_name, 'Trần Thị B');
-    assert.equal(items[0].reason_vi, 'Trực sản xuất');
-    assert.equal(items[1].employee_name, 'Lê Văn C');
+    assert.equal(items[0].employee_name, 'Kiều Thị Minh Lý');
+    assert.equal(items[0].reason_vi, 'Sửa jig riêng cho line 2');
+    assert.equal(items[1].employee_name, 'Trần Thị B');
     assert.equal(items[1].reason_vi, 'Trực sản xuất');
-    assert.equal(items[2].employee_name, 'Nguyễn Văn A');
-    assert.equal(items[2].reason_vi, 'Sửa jig riêng cho line 2');
+    assert.equal(items[2].employee_name, 'Lê Văn C');
+    assert.equal(items[2].reason_vi, 'Trực sản xuất');
 
     const reconstructed = reconstructBlocksFromItems(items);
     assert.equal(reconstructed.length, 1);
     assert.equal(reconstructed[0].reasonVi, 'Trực sản xuất');
-    assert.equal(reconstructed[0].participants[2].reasonVi, 'Sửa jig riêng cho line 2');
+    assert.equal(reconstructed[0].reasonKr, '생산 당직');
+    assert.deepEqual(reconstructed[0].selectedEmployeeIds, ['emp-a', 'emp-b', 'emp-c']);
+    assert.equal(reconstructed[0].participants[0].reasonVi, 'Sửa jig riêng cho line 2');
+    assert.equal(reconstructed[0].participants[1].reasonVi, undefined);
 
     const printable = buildPrintableDateGroupsFromItems(items, {
       employees: threeEmps,
@@ -1269,20 +1277,20 @@ describe('overtimeFormsService pure logic', () => {
     assert.equal(printable.length, 1);
     const rows = printable[0].blocks[0].rows;
     assert.equal(rows.length, 3);
-    // Shared top rows merge rowSpan = 2
-    assert.equal(rows[0].fullName, 'Trần Thị B');
+    // Row 0 (Kiều Thị Minh Lý) stays first with unmerged rowSpan = 1
+    assert.equal(rows[0].fullName, 'Kiều Thị Minh Lý');
     assert.equal(rows[0].isFirstInBlock, true);
-    assert.equal(rows[0].rowSpan, 2);
-    assert.equal(rows[1].fullName, 'Lê Văn C');
-    assert.equal(rows[1].isFirstInBlock, false);
+    assert.equal(rows[0].rowSpan, 1);
+    assert.match(rows[0].combinedReason, /Sửa jig riêng cho line 2/);
+    // Rows 1-2 share identical consecutive reason -> merged rowSpan = 2
+    assert.equal(rows[1].fullName, 'Trần Thị B');
+    assert.equal(rows[1].isFirstInBlock, true);
     assert.equal(rows[1].rowSpan, 2);
-    // Custom bottom row gets unmerged rowSpan = 1
-    assert.equal(rows[2].fullName, 'Nguyễn Văn A');
-    assert.equal(rows[2].isFirstInBlock, true);
-    assert.equal(rows[2].rowSpan, 1);
-    assert.match(rows[2].combinedReason, /Sửa jig riêng cho line 2/);
+    assert.equal(rows[2].fullName, 'Lê Văn C');
+    assert.equal(rows[2].isFirstInBlock, false);
+    assert.equal(rows[2].rowSpan, 2);
 
-    // Verify Excel workbook merges shared C10:E11 and keeps C12:E12 separate
+    // Verify Excel workbook keeps Kiều Thị Minh Lý on row 10 (C10:E10) and merges C11:E12
     const { workbook } = await overtimeExportService.buildWorkbook({
       department: 'Bộ phận Kỹ thuật',
       overtimeDate: '2026-11-30',
@@ -1291,17 +1299,114 @@ describe('overtimeFormsService pure logic', () => {
     });
     const sheet = workbook.getWorksheet('TV-PSGC2022');
     assert.ok(sheet);
-    assert.equal(sheet.getRow(10).getCell('B').value, 'Trần Thị B');
-    assert.equal(sheet.getRow(11).getCell('B').value, 'Lê Văn C');
-    assert.equal(sheet.getRow(12).getCell('B').value, 'Nguyễn Văn A');
-    assert.equal(sheet.getRow(10).getCell('C').value, 'Trực sản xuất\n생산 당직');
+    assert.equal(sheet.getRow(10).getCell('B').value, 'Kiều Thị Minh Lý');
+    assert.equal(sheet.getRow(11).getCell('B').value, 'Trần Thị B');
+    assert.equal(sheet.getRow(12).getCell('B').value, 'Lê Văn C');
     assert.equal(
-      sheet.getRow(12).getCell('C').value,
+      sheet.getRow(10).getCell('C').value,
       'Sửa jig riêng cho line 2\n라인 2 전용 지그 수리'
     );
-    assert.equal(sheet.getRow(10).getCell('C').isMerged, true);
-    assert.equal(sheet.getRow(11).getCell('C').master, sheet.getRow(10).getCell('C'));
+    assert.equal(sheet.getRow(11).getCell('C').value, 'Trực sản xuất\n생산 당직');
+    assert.equal(sheet.getRow(12).getCell('C').master, sheet.getRow(11).getCell('C'));
+    assert.notEqual(sheet.getRow(10).getCell('C').master, sheet.getRow(11).getCell('C'));
+  });
+
+  it('does not merge non-adjacent rows with matching reasons when a different reason sits between them', async () => {
+    const threeEmps: Employee[] = [
+      { ...sampleEmployees[0], id: 'emp-a', employeeCode: 'NV001', fullName: 'Nguyễn Văn A' },
+      { ...sampleEmployees[0], id: 'emp-b', employeeCode: 'NV002', fullName: 'Trần Thị B' },
+      { ...sampleEmployees[0], id: 'emp-c', employeeCode: 'NV003', fullName: 'Lê Văn C' },
+    ];
+
+    const block: OvertimeBlockInput = {
+      id: 'blk-sandwich',
+      overtimeDate: '2026-11-30',
+      reasonVi: 'Kiểm tra máy',
+      reasonKr: '설비 점검',
+      startTime: '16:10',
+      endTime: '18:10',
+      selectedEmployeeIds: ['emp-a', 'emp-b', 'emp-c'],
+      participants: [
+        { employeeId: 'emp-a', startTime: '16:10', endTime: '18:10' },
+        {
+          employeeId: 'emp-b',
+          startTime: '16:10',
+          endTime: '19:10',
+          reasonVi: 'Họp kỹ thuật',
+          reasonKr: '기술 회의',
+        },
+        { employeeId: 'emp-c', startTime: '16:10', endTime: '18:10' },
+      ],
+    };
+
+    const items = buildOvertimeFormItemsFromBlocks(
+      'form-sandwich',
+      [block],
+      threeEmps,
+      '2026-11-30'
+    );
+    const printable = buildPrintableDateGroupsFromItems(items, {
+      employees: threeEmps,
+      shellOvertimeDate: '2026-11-30',
+    });
+    const rows = printable[0].blocks[0].rows;
+    assert.deepEqual(
+      rows.map((r) => ({ isFirst: r.isFirstInBlock, span: r.rowSpan })),
+      [
+        { isFirst: true, span: 1 },
+        { isFirst: true, span: 1 },
+        { isFirst: true, span: 1 },
+      ]
+    );
+
+    const { workbook } = await overtimeExportService.buildWorkbook({
+      department: 'Bộ phận Kỹ thuật',
+      overtimeDate: '2026-11-30',
+      employees: threeEmps,
+      blocks: [block],
+    });
+    const sheet = workbook.getWorksheet('TV-PSGC2022');
+    assert.ok(sheet);
     assert.notEqual(sheet.getRow(12).getCell('C').master, sheet.getRow(10).getCell('C'));
+    assert.equal(sheet.getRow(10).getCell('C').value, 'Kiểm tra máy\n설비 점검');
+    assert.equal(sheet.getRow(11).getCell('C').value, 'Họp kỹ thuật\n기술 회의');
+    assert.equal(sheet.getRow(12).getCell('C').value, 'Kiểm tra máy\n설비 점검');
+  });
+
+  it('merges adjacent custom-reason rows when both Vietnamese and Korean reasons match, and supports modal up/down reordering helpers', () => {
+    const { runs, rowMeta } = computeConsecutiveReasonRuns(
+      [
+        { vi: 'Lý do A', kr: '이유 A' },
+        { vi: 'Lý do A', kr: '이유 A' },
+        { vi: 'Lý do A', kr: '이유 B' },
+      ],
+      (item) => ({ reasonVi: item.vi, reasonKr: item.kr })
+    );
+    assert.equal(runs.length, 2);
+    assert.equal(rowMeta[0].isFirstInRun, true);
+    assert.equal(rowMeta[0].rowSpan, 2);
+    assert.equal(rowMeta[1].isFirstInRun, false);
+    assert.equal(rowMeta[2].isFirstInRun, true);
+    assert.equal(rowMeta[2].rowSpan, 1);
+
+    const refIds = ['e1', 'e2', 'e3', 'e4'];
+    let selected = insertSelectedEmployeeIdByReferenceOrder([], 'e3', refIds, false);
+    selected = insertSelectedEmployeeIdByReferenceOrder(selected, 'e1', refIds, false);
+    assert.deepEqual(selected, ['e1', 'e3']);
+    assert.equal(isSelectionMatchingReferenceOrder(selected, refIds), true);
+
+    const movedDown = moveSelectedEmployeeId(selected, 'e1', 'down');
+    assert.deepEqual(movedDown, ['e3', 'e1']);
+    assert.equal(isSelectionMatchingReferenceOrder(movedDown, refIds), false);
+
+    const movedUp = moveSelectedEmployeeId(movedDown, 'e1', 'up');
+    assert.deepEqual(movedUp, ['e1', 'e3']);
+
+    const refObjs = refIds.map((id) => ({ id }));
+    assert.deepEqual(
+      orderEmployeesForModalDisplay(refObjs, ['e3', 'e1']).map((e) => e.id),
+      ['e3', 'e2', 'e1', 'e4']
+    );
   });
 
   it('filters employees by accented/unaccented Vietnamese name or employeeCode without mutating list', () => {

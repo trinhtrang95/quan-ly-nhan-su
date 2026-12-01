@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -46,7 +48,14 @@ import {
   ConfirmableOvertimeBlockPayload,
   OvertimeModalPresetContext,
 } from './ZaloScheduleScanModal';
-import { filterEmployeesByQuery } from '../../../utils/overtimeFormsService';
+import { sortEmployees } from '../../../utils/hrCalculations';
+import {
+  filterEmployeesByQuery,
+  insertSelectedEmployeeIdByReferenceOrder,
+  isSelectionMatchingReferenceOrder,
+  moveSelectedEmployeeId,
+  orderEmployeesForModalDisplay,
+} from '../../../utils/overtimeFormsService';
 
 export interface ManualOvertimeGroupModalProps {
   isOpen: boolean;
@@ -142,6 +151,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   >(null);
   const [includeTwoConsecutivePrevDays, setIncludeTwoConsecutivePrevDays] =
     useState(false);
+  const [hasManuallyReordered, setHasManuallyReordered] = useState(false);
 
   const [startTime, setStartTime] = useState('16:10');
   const [endTime, setEndTime] = useState('18:10');
@@ -239,6 +249,10 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       initialGroup = matchedOpt || presetContext.targetGroupName;
     }
 
+    const referenceAllIds = sortEmployees(employees, null, null).map(
+      (e) => e.id
+    );
+
     if (editSeed) {
       setActiveEditSeed(editSeed);
       setOvertimeDate(editSeed.overtimeDate || baseDate);
@@ -246,6 +260,12 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       setEmployeeSearchQuery('');
       setIncludeTwoConsecutivePrevDays(false);
       setSelectedEmployeeIds([...editSeed.selectedEmployeeIds]);
+      setHasManuallyReordered(
+        !isSelectionMatchingReferenceOrder(
+          editSeed.selectedEmployeeIds,
+          referenceAllIds
+        )
+      );
       setCustomTimes({ ...editSeed.customTimes });
       setEditingTimeEmpId(null);
       setCustomReasons({ ...editSeed.customReasons });
@@ -266,6 +286,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     }
 
     setActiveEditSeed(null);
+    setHasManuallyReordered(false);
     let targetDate = baseDate;
     let initialReasonVi = '';
     let initialReasonKr = '';
@@ -462,12 +483,13 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
   const filteredEmployees = useMemo(() => {
     const normGroupKey = normalizeOvertimeGroupKey(selectedGroupFilter);
-    if (!normGroupKey || selectedGroupFilter === 'ALL') {
-      return employees;
-    }
-    return employees.filter(
-      (e) => normalizeOvertimeGroupKey(e.department) === normGroupKey
-    );
+    const subset =
+      !normGroupKey || selectedGroupFilter === 'ALL'
+        ? employees
+        : employees.filter(
+            (e) => normalizeOvertimeGroupKey(e.department) === normGroupKey
+          );
+    return sortEmployees(subset, null, null);
   }, [employees, selectedGroupFilter]);
 
   const selectableFilteredEmployees = useMemo(
@@ -478,9 +500,14 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     [filteredEmployees, onLeaveMap, alreadyRecordedIds]
   );
 
+  const orderedFilteredEmployees = useMemo(
+    () => orderEmployeesForModalDisplay(filteredEmployees, selectedEmployeeIds),
+    [filteredEmployees, selectedEmployeeIds]
+  );
+
   const displayedEmployees = useMemo(
-    () => filterEmployeesByQuery(filteredEmployees, employeeSearchQuery),
-    [filteredEmployees, employeeSearchQuery]
+    () => filterEmployeesByQuery(orderedFilteredEmployees, employeeSearchQuery),
+    [orderedFilteredEmployees, employeeSearchQuery]
   );
 
   const selectableDisplayedEmployees = useMemo(
@@ -557,6 +584,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
   const handleToggleEmployee = (empId: string) => {
     if (onLeaveMap.has(empId) || alreadyRecordedIds.has(empId)) return;
+    const referenceIds = filteredEmployees.map((e) => e.id);
     setSelectedEmployeeIds((prev) => {
       const exists = prev.includes(empId);
       if (exists) {
@@ -576,8 +604,23 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         if (editingReasonEmpId === empId) setEditingReasonEmpId(null);
         return prev.filter((id) => id !== empId);
       }
-      return [...prev, empId];
+      return insertSelectedEmployeeIdByReferenceOrder(
+        prev,
+        empId,
+        referenceIds,
+        hasManuallyReordered
+      );
     });
+  };
+
+  const handleMoveSelectedEmployee = (
+    empId: string,
+    direction: 'up' | 'down'
+  ) => {
+    setHasManuallyReordered(true);
+    setSelectedEmployeeIds((prev) =>
+      moveSelectedEmployeeId(prev, empId, direction)
+    );
   };
 
   const handleUpdateCustomReason = (
@@ -638,13 +681,24 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         prev.filter((id) => !visibleIds.includes(id))
       );
     } else {
-      setSelectedEmployeeIds((prev) =>
-        Array.from(new Set([...prev, ...visibleIds]))
-      );
+      const referenceIds = filteredEmployees.map((e) => e.id);
+      setSelectedEmployeeIds((prev) => {
+        let next = [...prev];
+        for (const id of visibleIds) {
+          next = insertSelectedEmployeeIdByReferenceOrder(
+            next,
+            id,
+            referenceIds,
+            hasManuallyReordered
+          );
+        }
+        return next;
+      });
     }
   };
 
   const handleClearAllSelected = () => {
+    setHasManuallyReordered(false);
     setSelectedEmployeeIds([]);
     setCustomTimes({});
     setEditingTimeEmpId(null);
@@ -737,6 +791,12 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         setReasonKr(nextSeed.reasonKr);
         setIsKrManuallyEdited(Boolean(nextSeed.reasonKr.trim()));
         setSelectedEmployeeIds([...nextSeed.selectedEmployeeIds]);
+        setHasManuallyReordered(
+          !isSelectionMatchingReferenceOrder(
+            nextSeed.selectedEmployeeIds,
+            sortEmployees(employees, null, null).map((e) => e.id)
+          )
+        );
         setCustomTimes({ ...nextSeed.customTimes });
         setCustomReasons({ ...nextSeed.customReasons });
         return;
@@ -771,6 +831,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       setReasonVi('');
       setReasonKr('');
       setIsKrManuallyEdited(false);
+      setHasManuallyReordered(false);
       setSelectedEmployeeIds([]);
       setCustomTimes({});
       setCustomReasons({});
@@ -1508,6 +1569,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                     const isDisabled = isLeave || isDup;
                     const isSelected =
                       !isDisabled && selectedEmployeeIds.includes(emp.id);
+                    const selectedIdx = isSelected
+                      ? selectedEmployeeIds.indexOf(emp.id)
+                      : -1;
 
                     const empStart = customTimes[emp.id]?.startTime || startTime;
                     const empEnd = customTimes[emp.id]?.endTime || endTime;
@@ -1707,6 +1771,43 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                                   <FileEdit className="w-3 h-3" />
                                   {hasCustomReason && <span>Riêng</span>}
                                 </button>
+
+                                {selectedEmployeeIds.length >= 2 && (
+                                  <div
+                                    className="inline-flex items-center rounded-md border border-slate-200 bg-white overflow-hidden"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      disabled={selectedIdx <= 0}
+                                      title="Đưa lên trên trong nhóm"
+                                      aria-label={`Đưa ${emp.fullName} lên trên`}
+                                      data-testid={`manual-emp-move-up-${emp.employeeCode || emp.id}`}
+                                      onClick={() =>
+                                        handleMoveSelectedEmployee(emp.id, 'up')
+                                      }
+                                      className="w-5 h-5 flex items-center justify-center text-slate-500 hover:text-[#14539E] hover:bg-blue-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors border-r border-slate-200"
+                                    >
+                                      <ArrowUp className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        selectedIdx === -1 ||
+                                        selectedIdx >= selectedEmployeeIds.length - 1
+                                      }
+                                      title="Đưa xuống dưới trong nhóm"
+                                      aria-label={`Đưa ${emp.fullName} xuống dưới`}
+                                      data-testid={`manual-emp-move-down-${emp.employeeCode || emp.id}`}
+                                      onClick={() =>
+                                        handleMoveSelectedEmployee(emp.id, 'down')
+                                      }
+                                      className="w-5 h-5 flex items-center justify-center text-slate-500 hover:text-[#14539E] hover:bg-blue-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
+                                    >
+                                      <ArrowDown className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                )}
                               </>
                             ) : null}
                           </div>
@@ -1719,7 +1820,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-[10px] font-semibold text-amber-900">
-                                Lý do riêng (đẩy xuống cuối nhóm &amp; tách ô riêng)
+                                Lý do riêng (giữ đúng thứ tự &amp; tự gộp ô liền kề cùng lý do)
                               </span>
                               <div className="flex items-center gap-2">
                                 <button

@@ -448,30 +448,210 @@ export function hasParticipantCustomReason(
 }
 
 /**
- * Pure helper: stably partitions participants in a block so all shared-reason
- * participants come first (merged cell) and participants with individual custom
- * reasons are pushed to the bottom (separate unmerged cells).
+ * Pure helper: preserves the exact participant order within an overtime block
+ * (employees with individual custom reasons stay in their selected/standard
+ * position instead of being pushed to the bottom).
  */
 export function sortParticipantsByReasonScope<
   T extends Pick<OvertimeParticipantInput, 'employeeId' | 'reasonVi' | 'reasonKr'>
 >(
   participants: T[],
-  blockReasonVi: string,
-  blockReasonKr: string
+  _blockReasonVi?: string,
+  _blockReasonKr?: string
 ): T[] {
-  if (!Array.isArray(participants) || participants.length <= 1) {
-    return Array.isArray(participants) ? [...participants] : [];
+  return Array.isArray(participants) ? [...participants] : [];
+}
+
+export interface ConsecutiveReasonRun<T> {
+  startIndex: number;
+  endIndex: number;
+  rowSpan: number;
+  reasonVi: string;
+  reasonKr: string;
+  items: T[];
+}
+
+export interface ConsecutiveReasonRowMeta {
+  isFirstInRun: boolean;
+  rowSpan: number;
+  reasonVi: string;
+  reasonKr: string;
+}
+
+/**
+ * Pure helper: iterates sequentially over ordered items in a block and groups
+ * adjacent items sharing identical (reasonVi, reasonKr) into consecutive runs.
+ * Non-adjacent items with the same reason are kept in separate runs.
+ */
+export function computeConsecutiveReasonRuns<T>(
+  items: T[],
+  getReason: (item: T) => { reasonVi?: string | null; reasonKr?: string | null }
+): {
+  runs: ConsecutiveReasonRun<T>[];
+  rowMeta: ConsecutiveReasonRowMeta[];
+} {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { runs: [], rowMeta: [] };
   }
-  const shared: T[] = [];
-  const custom: T[] = [];
-  for (const p of participants) {
-    if (hasParticipantCustomReason(p, blockReasonVi, blockReasonKr)) {
-      custom.push(p);
+
+  const runs: ConsecutiveReasonRun<T>[] = [];
+  const rowMeta: ConsecutiveReasonRowMeta[] = new Array(items.length);
+
+  for (let i = 0; i < items.length; i += 1) {
+    const raw = getReason(items[i]);
+    const cleanVi = (raw?.reasonVi || '').trim();
+    const cleanKr = (raw?.reasonKr || '').trim();
+    const prevRun = runs[runs.length - 1];
+
+    if (prevRun && prevRun.reasonVi === cleanVi && prevRun.reasonKr === cleanKr) {
+      prevRun.endIndex = i;
+      prevRun.rowSpan += 1;
+      prevRun.items.push(items[i]);
     } else {
-      shared.push(p);
+      runs.push({
+        startIndex: i,
+        endIndex: i,
+        rowSpan: 1,
+        reasonVi: cleanVi,
+        reasonKr: cleanKr,
+        items: [items[i]],
+      });
     }
   }
-  return [...shared, ...custom];
+
+  for (const run of runs) {
+    for (let idx = run.startIndex; idx <= run.endIndex; idx += 1) {
+      rowMeta[idx] = {
+        isFirstInRun: idx === run.startIndex,
+        rowSpan: run.rowSpan,
+        reasonVi: run.reasonVi,
+        reasonKr: run.reasonKr,
+      };
+    }
+  }
+
+  return { runs, rowMeta };
+}
+
+/**
+ * Pure helper: moves a selected employee ID one step up or down within `selectedIds`.
+ */
+export function moveSelectedEmployeeId(
+  selectedIds: string[],
+  empId: string,
+  direction: 'up' | 'down'
+): string[] {
+  if (!Array.isArray(selectedIds) || selectedIds.length <= 1) {
+    return Array.isArray(selectedIds) ? [...selectedIds] : [];
+  }
+  const index = selectedIds.indexOf(empId);
+  if (index === -1) return [...selectedIds];
+  const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  if (targetIndex < 0 || targetIndex >= selectedIds.length) {
+    return [...selectedIds];
+  }
+  const next = [...selectedIds];
+  const temp = next[index];
+  next[index] = next[targetIndex];
+  next[targetIndex] = temp;
+  return next;
+}
+
+/**
+ * Pure helper: checks whether `selectedIds` already follows the order of `referenceOrderIds`
+ * (ignoring IDs not present in `referenceOrderIds`).
+ */
+export function isSelectionMatchingReferenceOrder(
+  selectedIds: string[],
+  referenceOrderIds: string[]
+): boolean {
+  if (!Array.isArray(selectedIds) || selectedIds.length <= 1) return true;
+  const rankMap = new Map<string, number>();
+  referenceOrderIds.forEach((id, idx) => {
+    if (!rankMap.has(id)) rankMap.set(id, idx);
+  });
+  let lastRank = -1;
+  for (const id of selectedIds) {
+    const rank = rankMap.get(id);
+    if (rank === undefined) continue;
+    if (rank < lastRank) return false;
+    lastRank = rank;
+  }
+  return true;
+}
+
+/**
+ * Pure helper: toggles or inserts newly selected employee IDs while preserving standard
+ * reference order unless the user has manually reordered participants.
+ */
+export function insertSelectedEmployeeIdByReferenceOrder(
+  selectedIds: string[],
+  empId: string,
+  referenceOrderIds: string[],
+  preserveManualOrder: boolean
+): string[] {
+  if (selectedIds.includes(empId)) {
+    return selectedIds.filter((id) => id !== empId);
+  }
+  const next = [...selectedIds, empId];
+  if (preserveManualOrder) {
+    return next;
+  }
+  const rankMap = new Map<string, number>();
+  referenceOrderIds.forEach((id, idx) => {
+    if (!rankMap.has(id)) rankMap.set(id, idx);
+  });
+  return next
+    .map((id, idx) => ({ id, idx, rank: rankMap.get(id) }))
+    .sort((a, b) => {
+      const rA = a.rank ?? Number.MAX_SAFE_INTEGER;
+      const rB = b.rank ?? Number.MAX_SAFE_INTEGER;
+      if (rA !== rB) return rA - rB;
+      return a.idx - b.idx;
+    })
+    .map((entry) => entry.id);
+}
+
+/**
+ * Pure helper: renders modal employee list so checked employees appear in the exact order
+ * of `selectedIds` across their occupied slots while unselected/disabled employees stay in place.
+ */
+export function orderEmployeesForModalDisplay<T extends { id: string }>(
+  referenceEmployees: T[],
+  selectedIds: string[]
+): T[] {
+  if (!Array.isArray(referenceEmployees) || referenceEmployees.length <= 1) {
+    return Array.isArray(referenceEmployees) ? [...referenceEmployees] : [];
+  }
+  if (!Array.isArray(selectedIds) || selectedIds.length <= 1) {
+    return [...referenceEmployees];
+  }
+
+  const empById = new Map(referenceEmployees.map((e) => [e.id, e]));
+  const selectedInRefSet = new Set<string>();
+  const orderedSelected: T[] = [];
+  for (const id of selectedIds) {
+    if (selectedInRefSet.has(id)) continue;
+    const emp = empById.get(id);
+    if (emp) {
+      selectedInRefSet.add(id);
+      orderedSelected.push(emp);
+    }
+  }
+
+  if (orderedSelected.length <= 1) {
+    return [...referenceEmployees];
+  }
+
+  let cursor = 0;
+  return referenceEmployees.map((emp) => {
+    if (!selectedInRefSet.has(emp.id)) {
+      return emp;
+    }
+    const replacement = orderedSelected[cursor];
+    cursor += 1;
+    return replacement || emp;
+  });
 }
 
 const STANDARD_GROUP_ORDER_MAP = new Map<string, number>(
@@ -1099,8 +1279,7 @@ export function applyEditedStandardGroupToBlocks(params: {
 
 /**
  * Pure helper: converts UI task blocks into relational `overtime_form_items` rows,
- * preserving block_order, item_order, per-employee start/end times, and per-employee reasons
- * (sorting shared-reason participants first and custom-reason participants to the bottom).
+ * preserving exact block_order, item_order, per-employee start/end times, and per-employee reasons.
  */
 export function buildOvertimeFormItemsFromBlocks(
   formId: string,
@@ -1219,45 +1398,95 @@ export function reconstructBlocksFromItems(
       return a.item_order - b.item_order;
     });
 
-  const blockMap = new Map<string, OvertimeBlockInput>();
+  const groupedByKey = new Map<string, OvertimeFormItemRecord[]>();
   const orderedKeys: string[] = [];
 
   for (const item of activeItems) {
     const key = `${item.block_order}::${item.overtime_date}`;
-    let block = blockMap.get(key);
-    if (!block) {
-      block = {
-        id: item.block_id || `block-${item.block_order}-${item.overtime_date}`,
-        overtimeDate: item.overtime_date,
-        reasonVi: item.reason_vi,
-        reasonKr: item.reason_kr,
-        startTime: item.start_time,
-        endTime: item.end_time,
-        selectedEmployeeIds: [],
-        participants: [],
-      };
-      blockMap.set(key, block);
+    let list = groupedByKey.get(key);
+    if (!list) {
+      list = [];
+      groupedByKey.set(key, list);
       orderedKeys.push(key);
     }
-
-    const resolvedEmpId = resolveEmployeeId(item);
-    const isCustomReason =
-      (item.reason_vi || '').trim() !== (block.reasonVi || '').trim() ||
-      (item.reason_kr || '').trim() !== (block.reasonKr || '').trim();
-
-    block.selectedEmployeeIds.push(resolvedEmpId);
-    block.participants.push({
-      employeeId: resolvedEmpId,
-      startTime: item.start_time,
-      endTime: item.end_time,
-      totalHours: item.total_hours,
-      ...(isCustomReason
-        ? { reasonVi: item.reason_vi, reasonKr: item.reason_kr }
-        : {}),
-    });
+    list.push(item);
   }
 
-  return orderedKeys.map((k) => blockMap.get(k)!);
+  return orderedKeys.map((key) => {
+    const blockItems = groupedByKey.get(key)!;
+    const first = blockItems[0];
+
+    // Pick the most frequent (reason_vi, reason_kr) pair as the block's shared reason
+    // (tie-breaking in favor of "Trực sản xuất" or first occurrence) so custom reasons
+    // on row #1 don't masquerade as the whole group's reason.
+    const reasonCounts = new Map<
+      string,
+      { count: number; reasonVi: string; reasonKr: string; isDuty: boolean }
+    >();
+    for (const item of blockItems) {
+      const rVi = (item.reason_vi || '').trim();
+      const rKr = (item.reason_kr || '').trim();
+      const rKey = `${rVi}::${rKr}`;
+      const existing = reasonCounts.get(rKey);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        reasonCounts.set(rKey, {
+          count: 1,
+          reasonVi: rVi,
+          reasonKr: rKr,
+          isDuty: isProductionDutyReason(rVi),
+        });
+      }
+    }
+
+    let commonReasonVi = (first.reason_vi || '').trim();
+    let commonReasonKr = (first.reason_kr || '').trim();
+    let bestCount = -1;
+    let bestIsDuty = false;
+    for (const entry of reasonCounts.values()) {
+      if (
+        entry.count > bestCount ||
+        (entry.count === bestCount && entry.isDuty && !bestIsDuty)
+      ) {
+        bestCount = entry.count;
+        bestIsDuty = entry.isDuty;
+        commonReasonVi = entry.reasonVi;
+        commonReasonKr = entry.reasonKr;
+      }
+    }
+
+    const block: OvertimeBlockInput = {
+      id: first.block_id || `block-${first.block_order}-${first.overtime_date}`,
+      overtimeDate: first.overtime_date,
+      reasonVi: commonReasonVi,
+      reasonKr: commonReasonKr,
+      startTime: first.start_time,
+      endTime: first.end_time,
+      selectedEmployeeIds: [],
+      participants: [],
+    };
+
+    for (const item of blockItems) {
+      const resolvedEmpId = resolveEmployeeId(item);
+      const isCustomReason =
+        (item.reason_vi || '').trim() !== commonReasonVi ||
+        (item.reason_kr || '').trim() !== commonReasonKr;
+
+      block.selectedEmployeeIds.push(resolvedEmpId);
+      block.participants.push({
+        employeeId: resolvedEmpId,
+        startTime: item.start_time,
+        endTime: item.end_time,
+        totalHours: item.total_hours,
+        ...(isCustomReason
+          ? { reasonVi: item.reason_vi, reasonKr: item.reason_kr }
+          : {}),
+      });
+    }
+
+    return block;
+  });
 }
 
 /**
@@ -1436,8 +1665,8 @@ export interface BuildPrintableGroupsOptions {
  * matching the TV-PSGC2022 form structure:
  * - Chronological date order (D-2 -> D-1 -> D)
  * - Optional standard 1..9 block ordering within each date
- * - Merged reason cell for shared-reason rows at top, split individual cells (rowSpan=1)
- *   for custom-reason rows at the bottom of a block.
+ * - Preserves exact item order within each block and merges only consecutive rows
+ *   with identical (reason_vi, reason_kr).
  */
 export function buildPrintableDateGroupsFromItems(
   items: OvertimeFormItemRecord[],
@@ -1504,40 +1733,23 @@ export function buildPrintableDateGroupsFromItems(
 
     for (const entry of blockEntries) {
       const { blockOrder, blockItems } = entry;
-      const first = blockItems[0];
-      const baseVi = (first?.reason_vi || '').trim();
-      const baseKr = (first?.reason_kr || '').trim();
+      const { rowMeta } = computeConsecutiveReasonRuns(blockItems, (item) => ({
+        reasonVi: item.reason_vi,
+        reasonKr: item.reason_kr,
+      }));
 
-      // Re-partition just in case legacy items weren't pre-sorted
-      const sharedItems: OvertimeFormItemRecord[] = [];
-      const customItems: OvertimeFormItemRecord[] = [];
-      for (const item of blockItems) {
-        const iVi = (item.reason_vi || '').trim();
-        const iKr = (item.reason_kr || '').trim();
-        if (iVi === baseVi && iKr === baseKr) {
-          sharedItems.push(item);
-        } else {
-          customItems.push(item);
-        }
-      }
-      const orderedBlockItems = [...sharedItems, ...customItems];
-      const sharedCount = sharedItems.length;
-      const sharedCombinedReason = buildCombinedReasonTextLocal(baseVi, baseKr);
-
-      const rows: PrintableOvertimeRow[] = orderedBlockItems.map((item, idx) => {
-        const isSharedPart = idx < sharedCount;
+      const rows: PrintableOvertimeRow[] = blockItems.map((item, idx) => {
+        const meta = rowMeta[idx];
         return {
           no: runningNo++,
           fullName: item.employee_name || 'Nhân sự',
           employeeCode: item.employee_code || '',
-          isFirstInBlock: isSharedPart ? idx === 0 : true,
-          rowSpan: isSharedPart ? sharedCount : 1,
-          combinedReason: isSharedPart
-            ? sharedCombinedReason
-            : buildCombinedReasonTextLocal(
-                item.reason_vi || '',
-                item.reason_kr || ''
-              ),
+          isFirstInBlock: meta.isFirstInRun,
+          rowSpan: meta.rowSpan,
+          combinedReason: buildCombinedReasonTextLocal(
+            meta.reasonVi,
+            meta.reasonKr
+          ),
           startTimeFormatted: formatTimeToFormStyleLocal(item.start_time),
           endTimeFormatted: formatTimeToFormStyleLocal(item.end_time),
         };

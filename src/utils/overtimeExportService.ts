@@ -1,10 +1,10 @@
 import ExcelJS from 'exceljs';
 import { Employee } from '../types/hr';
 import {
+  computeConsecutiveReasonRuns,
   formatOvertimeDepartmentHeaderLabel,
   hasParticipantCustomReason,
   sortOvertimeBlocksByStandardOrder,
-  sortParticipantsByReasonScope,
 } from './overtimeFormsService';
 
 export interface OvertimeExportParticipant {
@@ -472,45 +472,40 @@ export class OvertimeExportService {
       let sequentialNo = 1;
 
       for (const block of dateBlocks) {
-        const sortedParticipants = sortParticipantsByReasonScope(
-          resolveBlockParticipants(block),
-          block.reasonVi,
-          block.reasonKr
+        const orderedParticipants = resolveBlockParticipants(block);
+        const baseVi = (block.reasonVi || '').trim();
+        const baseKr = (block.reasonKr || '').trim();
+
+        const { runs, rowMeta } = computeConsecutiveReasonRuns(
+          orderedParticipants,
+          (p) => {
+            if (!hasParticipantCustomReason(p, baseVi, baseKr)) {
+              return { reasonVi: baseVi, reasonKr: baseKr };
+            }
+            return {
+              reasonVi: (p.reasonVi || '').trim() || baseVi,
+              reasonKr: (p.reasonKr || '').trim(),
+            };
+          }
         );
-        const sharedCount = sortedParticipants.filter(
-          (p) => !hasParticipantCustomReason(p, block.reasonVi, block.reasonKr)
-        ).length;
 
         const startRow = currentRowIndex;
-        const sharedEndRow = startRow + sharedCount - 1;
-        const sharedCombinedReason = buildCombinedReasonText(
-          block.reasonVi,
-          block.reasonKr
-        );
-        const sharedRowHeight =
-          sharedCount > 0
-            ? computeExcelBlockRowHeight(
-                sharedCombinedReason,
-                sharedCount,
-                totalRows
-              )
-            : density.baseRowHeight;
 
-        for (let i = 0; i < sortedParticipants.length; i += 1) {
-          const p = sortedParticipants[i];
-          const isSharedRow = i < sharedCount;
-          const rowCombinedReason = isSharedRow
-            ? sharedCombinedReason
-            : buildCombinedReasonText(
-                p.reasonVi || block.reasonVi,
-                p.reasonKr || block.reasonKr
-              );
+        for (let i = 0; i < orderedParticipants.length; i += 1) {
+          const p = orderedParticipants[i];
+          const meta = rowMeta[i];
+          const runCombinedReason = buildCombinedReasonText(
+            meta.reasonVi,
+            meta.reasonKr
+          );
           const emp = empById.get(p.employeeId);
           const rowIndex = currentRowIndex + i;
           const row = worksheet.getRow(rowIndex);
-          row.height = isSharedRow
-            ? sharedRowHeight
-            : computeExcelBlockRowHeight(rowCombinedReason, 1, totalRows);
+          row.height = computeExcelBlockRowHeight(
+            runCombinedReason,
+            meta.rowSpan,
+            totalRows
+          );
 
           for (let colIdx = 1; colIdx <= 9; colIdx += 1) {
             row.getCell(colIdx).border = THIN_BLACK_BORDER;
@@ -535,7 +530,13 @@ export class OvertimeExportService {
 
           setCell('A', sequentialNo);
           setCell('B', emp ? emp.fullName : '', false, 'left', false);
-          setCell('C', rowCombinedReason, false, 'left', true);
+          setCell(
+            'C',
+            meta.isFirstInRun ? runCombinedReason : '',
+            false,
+            'left',
+            true
+          );
           setCell(
             'F',
             formatTimeToFormStyle(p.startTime || block.startTime),
@@ -549,17 +550,15 @@ export class OvertimeExportService {
           setCell('H', '');
           setCell('I', '');
 
-          if (!isSharedRow) {
-            worksheet.mergeCells(`C${rowIndex}:E${rowIndex}`);
-          }
-
           sequentialNo += 1;
         }
 
-        if (sharedCount > 0 && sharedEndRow >= startRow) {
-          worksheet.mergeCells(`C${startRow}:E${sharedEndRow}`);
+        for (const run of runs) {
+          const runStartRow = startRow + run.startIndex;
+          const runEndRow = startRow + run.endIndex;
+          worksheet.mergeCells(`C${runStartRow}:E${runEndRow}`);
         }
-        currentRowIndex = startRow + sortedParticipants.length;
+        currentRowIndex = startRow + orderedParticipants.length;
       }
     }
 
