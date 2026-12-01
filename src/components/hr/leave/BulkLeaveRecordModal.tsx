@@ -116,7 +116,9 @@ export const BulkLeaveRecordModal: React.FC<BulkLeaveRecordModalProps> = ({
   }, []);
 
   const targetYear =
-    defaultYear || new Date(commonDate || Date.now()).getFullYear() || 2026;
+    defaultYear ||
+    new Date(commonDate || Date.now()).getFullYear() ||
+    new Date().getFullYear();
 
   const remainingLeaveMap = useMemo(() => {
     const map = new Map<string, number>();

@@ -639,13 +639,16 @@ function isAfterCutoff(startDateStr?: string | null, cutoffDateStr?: string | nu
 - Tính TỔNG số ngày nghỉ phép năm (annual_leave) đã tồn tại từ cơ sở dữ liệu
 - cộng với số chốt đầu kỳ (đến 31/10) để cho ra số [Đã nghỉ] chính xác tuyệt đối.
  */
+const OPENING_BALANCE_ANCHOR_YEAR = 2026;
+
 export function performRetroactiveLeaveScanAndSync(
   employees: Employee[],
   records: LeaveRecord[],
-  year: number = 2026
+  year: number = new Date().getFullYear()
 ): Record<string, number> {
   const map = loadLeaveBalancesMap(year);
   const result: Record<string, number> = {};
+  const appliesEmployeeOpeningFields = year === OPENING_BALANCE_ANCHOR_YEAR;
 
   for (const emp of employees) {
     const code = (emp.employeeCode || '').trim().toUpperCase();
@@ -654,10 +657,11 @@ export function performRetroactiveLeaveScanAndSync(
 
     const balanceRec = (code ? map[code] : undefined) || (empId ? map[empId] : undefined);
     const hasOpening =
-      Boolean(balanceRec) || typeof emp.openingUsedLeave === 'number';
+      Boolean(balanceRec) ||
+      (appliesEmployeeOpeningFields && typeof emp.openingUsedLeave === 'number');
     const baseUsed = balanceRec
       ? Number(balanceRec.used_leave || 0)
-      : typeof emp.openingUsedLeave === 'number'
+      : appliesEmployeeOpeningFields && typeof emp.openingUsedLeave === 'number'
       ? Number(emp.openingUsedLeave || 0)
       : 0;
 
@@ -900,11 +904,15 @@ export function calculateLeaveAccrualBreakdown(
   const balancesMap = balancesMapOverride || loadLeaveBalancesMap(year);
   const empCodeKey = (employee.employeeCode || '').trim().toUpperCase();
   const empIdKey = (employee.id || '').trim();
-  const balanceRec =
+  const rawBalanceRec =
     (empCodeKey ? balancesMap[empCodeKey] : undefined) ||
     (empIdKey ? balancesMap[empIdKey] : undefined);
+  const balanceRec =
+    rawBalanceRec && rawBalanceRec.year === year ? rawBalanceRec : undefined;
+  const appliesEmployeeOpeningFields = year === OPENING_BALANCE_ANCHOR_YEAR;
   const hasOpeningBalance =
-    Boolean(balanceRec) || typeof employee.openingUsedLeave === 'number';
+    Boolean(balanceRec) ||
+    (appliesEmployeeOpeningFields && typeof employee.openingUsedLeave === 'number');
 
   const baseQuota = hasOpeningBalance
     ? defaultQuotaFallback || 12
@@ -951,6 +959,12 @@ export function calculateLeaveAccrualBreakdown(
         }
       } else {
         workingMonthsInYear = clampedMonth;
+        // Nếu nhân sự mới vào cuối năm trước (VD: tháng 12/2026) và sang đầu năm mới vẫn trong 2 tháng thử việc
+        const totalMonthsSinceJoin =
+          (year - joinYear) * 12 + (clampedMonth - joinMonth) + 1;
+        if (totalMonthsSinceJoin <= 2) {
+          isProbation = true;
+        }
       }
     }
 
@@ -972,27 +986,66 @@ export function calculateLeaveAccrualBreakdown(
       : 0;
   } else if (policy.allowCarryOver) {
     if (
+      appliesEmployeeOpeningFields &&
       typeof employee.carriedOverLeave === 'number' &&
       !Number.isNaN(employee.carriedOverLeave)
     ) {
       carriedOverLeaveDays = Number(employee.carriedOverLeave.toFixed(2));
     } else {
       const prevYear = year - 1;
-      const prevYearRecords = records.filter((r) => {
-        if (!matchesEmployee(r.employeeId, employee, balanceRec) || r.type !== 'annual_leave') {
-          return false;
+      const parsedJoin =
+        rawJoinDate && rawJoinDate.trim() && rawJoinDate.trim() !== '-'
+          ? getYearMonth(rawJoinDate)
+          : null;
+      const joinedAfterPrevYear = Boolean(
+        parsedJoin && parsedJoin.year > prevYear
+      );
+
+      if (!joinedAfterPrevYear) {
+        if (year > OPENING_BALANCE_ANCHOR_YEAR) {
+          // Sang năm mới (VD: 2027): lấy chính xác số phép "Còn lại" thực tế của cuối năm trước (year - 1, tháng 12)
+          const prevBreakdown = calculateLeaveAccrualBreakdown(
+            employee,
+            records,
+            prevYear,
+            12,
+            policy,
+            defaultQuotaFallback,
+            undefined,
+            referenceNow
+          );
+          carriedOverLeaveDays = Math.max(
+            0,
+            Number(prevBreakdown.remainingAnnualLeave.toFixed(2))
+          );
+        } else {
+          // Với năm <= 2026 chưa chốt tay: chỉ tính chuyển giao nếu có đơn phép năm ở năm trước
+          const hasPrevYearRecords = records.some((r) => {
+            if (
+              !matchesEmployee(r.employeeId, employee, balanceRec) ||
+              r.type !== 'annual_leave'
+            ) {
+              return false;
+            }
+            return getYearMonth(r.startDate).year === prevYear;
+          });
+          if (hasPrevYearRecords) {
+            const prevBreakdown = calculateLeaveAccrualBreakdown(
+              employee,
+              records,
+              prevYear,
+              12,
+              policy,
+              defaultQuotaFallback,
+              undefined,
+              referenceNow
+            );
+            carriedOverLeaveDays = Math.max(
+              0,
+              Number(prevBreakdown.remainingAnnualLeave.toFixed(2))
+            );
+          }
         }
-        return getYearMonth(r.startDate).year === prevYear;
-      });
-      if (prevYearRecords.length > 0) {
-        const usedPrevYear = prevYearRecords.reduce(
-          (sum, r) => Number((sum + r.amount).toFixed(2)),
-          0
-        );
-        carriedOverLeaveDays = Math.max(
-          0,
-          Number((quota - usedPrevYear).toFixed(2))
-        );
       }
     }
   }
@@ -1003,10 +1056,14 @@ export function calculateLeaveAccrualBreakdown(
   );
 
   // 4. Tính Số đã nghỉ (used_leave) theo cơ chế Dynamic Aggregation:
-  // - Nếu đã Chốt số dư đầu kỳ (đến 31/10): lấy số dư `used_leave` chốt đến 31/10 + TẤT CẢ các đơn nghỉ phép năm từ 01/11 trở đi
-  // - Nếu chưa Chốt số dư đầu kỳ: cộng toàn bộ đơn nghỉ phép năm từ bảng `records` trong năm `year`
+  // - Nếu đã Chốt số dư đầu kỳ cho đúng năm `year` (hoặc `openingUsedLeave` ở năm chốt 2026):
+  //   lấy số dư chốt đến 31/10 + các đơn nghỉ phép năm phát sinh sau ngày chốt trong năm `year`
+  // - Sang năm mới (VD: 2027): reset sạch về 0, chỉ cộng các đơn `annual_leave` phát sinh trong năm `year`
   let usedAnnualLeaveDays = 0;
-  if (balanceRec || typeof employee.openingUsedLeave === 'number') {
+  if (
+    balanceRec ||
+    (appliesEmployeeOpeningFields && typeof employee.openingUsedLeave === 'number')
+  ) {
     const baseUsed = balanceRec
       ? Number(balanceRec.used_leave || 0)
       : Number(employee.openingUsedLeave || 0);

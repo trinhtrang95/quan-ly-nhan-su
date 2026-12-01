@@ -981,6 +981,401 @@ test('Quỹ phép năm tự động cập nhật ngay ngày mùng 1 sang tháng 
   assert.equal(matrixDec[0].accruedLeaveDays, 12);
 });
 
+test('Chuyển giao Quỹ phép năm sang năm mới (2026 -> 01/01/2027): Tồn năm trước lấy đúng Còn lại 2026, Đã nghỉ reset về 0, giữ nguyên thử việc & mốc thâm niên', async () => {
+  const {
+    calculateLeaveAccrualBreakdown,
+    calculateAnnualMatrixReport,
+    performRetroactiveLeaveScanAndSync,
+    saveLeaveBalancesBatch,
+    clearLeaveBalancesStorage,
+  } = await import('./hrCalculations');
+
+  clearLeaveBalancesStorage();
+
+  const dec31_2026 = new Date(2026, 11, 31, 23, 59, 0);
+  const jan01_2027 = new Date(2027, 0, 1, 0, 1, 0);
+  const feb01_2027 = new Date(2027, 1, 1, 8, 0, 0);
+  const mar01_2027 = new Date(2027, 2, 1, 8, 0, 0);
+  const policyOn = { accrualMode: 'monthly' as const, allowCarryOver: true };
+  const policyOff = { accrualMode: 'monthly' as const, allowCarryOver: false };
+
+  // 1. Nhân sự có dữ liệu chốt đầu kỳ 2026 (carriedOverLeave=2 từ 2025, openingUsedLeave=5 đến 31/10/2026) + đơn T11 & T12/2026
+  const empGoLive: Employee = {
+    ...INITIAL_EMPLOYEES[0],
+    id: 'emp-2027-golive',
+    employeeCode: 'NV_2027_1',
+    fullName: 'Nguyễn Văn Hùng',
+    joinDate: '2024-01-10',
+    join_date: '2024-01-10',
+    standardAnnualLeave: 12,
+    carriedOverLeave: 2,
+    openingUsedLeave: 5,
+  };
+
+  const leaveRecords2026And2027 = [
+    {
+      id: 'r-2026-nov',
+      employeeId: empGoLive.id,
+      type: 'annual_leave' as const,
+      startDate: '2026-11-20',
+      endDate: '2026-11-21',
+      amount: 2,
+      reason: 'Phép T11/2026',
+      createdAt: '2026-11-20',
+      approvedBy: 'HR',
+    },
+    {
+      id: 'r-2026-dec',
+      employeeId: empGoLive.id,
+      type: 'annual_leave' as const,
+      startDate: '2026-12-10',
+      endDate: '2026-12-10',
+      amount: 1,
+      reason: 'Phép T12/2026',
+      createdAt: '2026-12-10',
+      approvedBy: 'HR',
+    },
+    {
+      id: 'r-2026-unpaid',
+      employeeId: empGoLive.id,
+      type: 'unpaid_leave' as const,
+      startDate: '2026-12-15',
+      endDate: '2026-12-15',
+      amount: 3,
+      reason: 'Không lương 2026',
+      createdAt: '2026-12-15',
+      approvedBy: 'HR',
+    },
+  ];
+
+  // Cuối năm 2026 (31/12/2026): Tích lũy = 12, Tồn 2025 = 2 -> Tổng = 14; Đã nghỉ = 5 + 2 + 1 = 8 -> Còn lại = 6
+  const end2026 = calculateLeaveAccrualBreakdown(
+    empGoLive,
+    leaveRecords2026And2027,
+    2026,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    dec31_2026
+  );
+  assert.equal(end2026.accruedLeaveDays, 12);
+  assert.equal(end2026.carriedOverLeaveDays, 2);
+  assert.equal(end2026.totalLeaveFund, 14);
+  assert.equal(end2026.usedAnnualLeaveDays, 8);
+  assert.equal(end2026.remainingAnnualLeave, 6);
+
+  // Sang 01/01/2027:
+  // - Tồn năm trước = đúng Còn lại cuối 2026 = 6 (KHÔNG lấy nhầm 2 của 2025 hay bỏ sót openingUsedLeave=5)
+  // - Đã nghỉ reset sạch về 0 (openingUsedLeave=5 và đơn 2026 không bị cộng sang 2027)
+  // - Tích lũy năm nay (T1/2027) = 1 -> Tổng quỹ = 7, Còn lại = 7
+  const start2027 = calculateLeaveAccrualBreakdown(
+    empGoLive,
+    leaveRecords2026And2027,
+    2027,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    jan01_2027
+  );
+  assert.equal(start2027.accruedLeaveDays, 1);
+  assert.equal(start2027.carriedOverLeaveDays, 6);
+  assert.equal(start2027.totalLeaveFund, 7);
+  assert.equal(start2027.usedAnnualLeaveDays, 0);
+  assert.equal(start2027.remainingAnnualLeave, 7);
+
+  // Kiểm tra performRetroactiveLeaveScanAndSync cho năm 2027 cũng reset về 0
+  const synced2027 = performRetroactiveLeaveScanAndSync(
+    [empGoLive],
+    leaveRecords2026And2027,
+    2027
+  );
+  assert.equal(synced2027['NV_2027_1'], 0);
+
+  // Khi phát sinh đơn nghỉ phép năm mới trong năm 2027 (2 ngày), chỉ trừ vào 2027
+  const recordsWith2027Leave = [
+    ...leaveRecords2026And2027,
+    {
+      id: 'r-2027-jan',
+      employeeId: empGoLive.id,
+      type: 'annual_leave' as const,
+      startDate: '2027-01-15',
+      endDate: '2027-01-16',
+      amount: 2,
+      reason: 'Nghỉ phép đầu năm 2027',
+      createdAt: '2027-01-15',
+      approvedBy: 'HR',
+    },
+  ];
+  const afterJan2027Leave = calculateLeaveAccrualBreakdown(
+    empGoLive,
+    recordsWith2027Leave,
+    2027,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    jan01_2027
+  );
+  assert.equal(afterJan2027Leave.carriedOverLeaveDays, 6);
+  assert.equal(afterJan2027Leave.usedAnnualLeaveDays, 2);
+  assert.equal(afterJan2027Leave.remainingAnnualLeave, 5); // 7 - 2 = 5
+
+  // Khi tắt chuyển phép (allowCarryOver = false) -> Tồn năm trước = 0
+  const noCarry2027 = calculateLeaveAccrualBreakdown(
+    empGoLive,
+    recordsWith2027Leave,
+    2027,
+    undefined,
+    policyOff,
+    12,
+    undefined,
+    jan01_2027
+  );
+  assert.equal(noCarry2027.carriedOverLeaveDays, 0);
+  assert.equal(noCarry2027.totalLeaveFund, 1);
+  assert.equal(noCarry2027.usedAnnualLeaveDays, 2);
+  assert.equal(noCarry2027.remainingAnnualLeave, 0);
+
+  // 2. Nhân sự có LeaveBalanceRecord lưu cho năm 2026 trong localStorage -> năm 2027 tự động lấy Còn lại 2026 và reset Đã nghỉ
+  const empBal2026: Employee = {
+    ...INITIAL_EMPLOYEES[0],
+    id: 'emp-bal-2026',
+    employeeCode: 'NV_BAL_26',
+    fullName: 'Phạm Thị Lan',
+    joinDate: '2023-03-01',
+    join_date: '2023-03-01',
+    standardAnnualLeave: 12,
+  };
+  const balRecords = [
+    {
+      id: 'r-bal-2026-nov',
+      employeeId: empBal2026.id,
+      type: 'annual_leave' as const,
+      startDate: '2026-11-25',
+      endDate: '2026-11-25',
+      amount: 1,
+      reason: 'Phép T11',
+      createdAt: '2026-11-25',
+      approvedBy: 'HR',
+    },
+  ];
+  saveLeaveBalancesBatch(
+    [
+      {
+        employeeCode: 'NV_BAL_26',
+        employeeId: empBal2026.id,
+        fullName: 'Phạm Thị Lan',
+        carried_over: 3,
+        used_leave: 6,
+        cutoffDate: '2026-10-31',
+      },
+    ],
+    balRecords,
+    2026
+  );
+  // 2026: 12 + 3 - (6 + 1) = 8 còn lại -> sang 01/01/2027: Tồn năm trước = 8, Tích lũy = 1, Đã nghỉ = 0, Còn lại = 9
+  const balIn2027 = calculateLeaveAccrualBreakdown(
+    empBal2026,
+    balRecords,
+    2027,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    jan01_2027
+  );
+  assert.equal(balIn2027.carriedOverLeaveDays, 8);
+  assert.equal(balIn2027.accruedLeaveDays, 1);
+  assert.equal(balIn2027.usedAnnualLeaveDays, 0);
+  assert.equal(balIn2027.remainingAnnualLeave, 9);
+  clearLeaveBalancesStorage();
+
+  // 3. Nhân sự đang thử việc cuối năm 2026 (không có tích lũy 2026) -> Tồn 2026 chuyển sang 2027 phải = 0 (không phải 12)
+  const nov2026Hire: Employee = {
+    ...empGoLive,
+    id: 'emp-prob-nov26',
+    employeeCode: 'NV_PROB_NOV26',
+    joinDate: '2026-11-15',
+    join_date: '2026-11-15',
+    carriedOverLeave: undefined,
+    openingUsedLeave: undefined,
+  };
+  const novHireEnd2026 = calculateLeaveAccrualBreakdown(
+    nov2026Hire,
+    [],
+    2026,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    dec31_2026
+  );
+  assert.equal(novHireEnd2026.accruedLeaveDays, 0);
+  assert.equal(novHireEnd2026.remainingAnnualLeave, 0);
+
+  const novHireStart2027 = calculateLeaveAccrualBreakdown(
+    nov2026Hire,
+    [],
+    2027,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    jan01_2027
+  );
+  assert.equal(novHireStart2027.carriedOverLeaveDays, 0);
+  assert.equal(novHireStart2027.accruedLeaveDays, 1); // T11, T12/2026, T1/2027 = tháng thứ 3
+  assert.equal(novHireStart2027.remainingAnnualLeave, 1);
+
+  // Nhân sự vào tháng 12/2026: sang 01/01/2027 mới được 2 tháng (vẫn thử việc = 0), sang 01/02/2027 đủ 3 tháng hồi tố = 2 ngày
+  const dec2026Hire: Employee = {
+    ...nov2026Hire,
+    id: 'emp-prob-dec26',
+    employeeCode: 'NV_PROB_DEC26',
+    joinDate: '2026-12-05',
+    join_date: '2026-12-05',
+  };
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      dec2026Hire,
+      [],
+      2027,
+      undefined,
+      policyOn,
+      12,
+      undefined,
+      jan01_2027
+    ).accruedLeaveDays,
+    0
+  );
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      dec2026Hire,
+      [],
+      2027,
+      undefined,
+      policyOn,
+      12,
+      undefined,
+      feb01_2027
+    ).accruedLeaveDays,
+    2
+  );
+
+  // 4. Nhân sự mới vào trong năm 2027: áp dụng quy tắc 2 tháng thử việc, tháng thứ 3 hồi tố đủ
+  const jan2027Hire: Employee = {
+    ...nov2026Hire,
+    id: 'emp-hire-2027',
+    employeeCode: 'NV_2027_NEW',
+    joinDate: '2027-01-10',
+    join_date: '2027-01-10',
+  };
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      jan2027Hire,
+      [],
+      2027,
+      undefined,
+      policyOn,
+      12,
+      undefined,
+      jan01_2027
+    ).accruedLeaveDays,
+    0
+  );
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      jan2027Hire,
+      [],
+      2027,
+      undefined,
+      policyOn,
+      12,
+      undefined,
+      feb01_2027
+    ).accruedLeaveDays,
+    0
+  );
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      jan2027Hire,
+      [],
+      2027,
+      undefined,
+      policyOn,
+      12,
+      undefined,
+      mar01_2027
+    ).accruedLeaveDays,
+    3
+  );
+
+  // 5. Nhân sự tròn mốc 5 năm thâm niên đúng ngày 01/01/2027 -> tự cộng thêm +1 ngày phép thâm niên
+  const fiveYearMilestoneEmp: Employee = {
+    ...empGoLive,
+    id: 'emp-5y-2027',
+    employeeCode: 'NV_5Y_2027',
+    joinDate: '2022-01-01',
+    join_date: '2022-01-01',
+    carriedOverLeave: 0,
+    openingUsedLeave: 4,
+  };
+  const fiveYearEnd2026 = calculateLeaveAccrualBreakdown(
+    fiveYearMilestoneEmp,
+    [],
+    2026,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    dec31_2026
+  );
+  assert.equal(fiveYearEnd2026.bonusLeave, 0);
+  assert.equal(fiveYearEnd2026.annualQuota, 12);
+  assert.equal(fiveYearEnd2026.remainingAnnualLeave, 8); // 12 - 4
+
+  const fiveYearStart2027 = calculateLeaveAccrualBreakdown(
+    fiveYearMilestoneEmp,
+    [],
+    2027,
+    undefined,
+    policyOn,
+    12,
+    undefined,
+    jan01_2027
+  );
+  assert.equal(fiveYearStart2027.bonusLeave, 1);
+  assert.equal(fiveYearStart2027.annualQuota, 13);
+  assert.equal(fiveYearStart2027.accruedLeaveDays, 2); // 1 tháng (T1/2027) + 1 thâm niên
+  assert.equal(fiveYearStart2027.carriedOverLeaveDays, 8);
+  assert.equal(fiveYearStart2027.totalLeaveFund, 10);
+  assert.equal(fiveYearStart2027.usedAnnualLeaveDays, 0);
+  assert.equal(fiveYearStart2027.remainingAnnualLeave, 10);
+
+  // 6. Kiểm tra đồng bộ với calculateAnnualMatrixReport khi sang 01/01/2027
+  const matrix2027 = calculateAnnualMatrixReport(
+    [empGoLive, fiveYearMilestoneEmp],
+    recordsWith2027Leave,
+    2027,
+    'ALL',
+    policyOn,
+    undefined,
+    jan01_2027
+  );
+  assert.equal(matrix2027[0].accruedLeaveDays, 1);
+  assert.equal(matrix2027[0].carriedOverLeaveDays, 6);
+  assert.equal(matrix2027[0].totalAnnualUsed, 2);
+  assert.equal(matrix2027[0].remainingAnnualLeave, 5);
+
+  assert.equal(matrix2027[1].accruedLeaveDays, 2);
+  assert.equal(matrix2027[1].carriedOverLeaveDays, 8);
+  assert.equal(matrix2027[1].totalAnnualUsed, 0);
+  assert.equal(matrix2027[1].remainingAnnualLeave, 10);
+});
+
+
 
 
 
