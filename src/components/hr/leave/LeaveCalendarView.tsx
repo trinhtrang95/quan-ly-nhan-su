@@ -8,7 +8,6 @@ import {
   Copy,
   Eye,
   Pencil,
-  Plus,
   UserX,
   X,
 } from 'lucide-react';
@@ -264,7 +263,6 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
           const isLastRow = rowIdx === rowCount - 1;
           const hasEvents =
             cell.leaveEntries.length > 0 || cell.lateEntries.length > 0;
-          const isFullAttendance = cell.presentCount >= cell.totalActive;
           const isHovered = hoveredDateStr === cell.dateStr && hasEvents;
 
           // Smart tooltip placement to prevent clipping at viewport edges
@@ -276,6 +274,7 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
               key={cell.dateStr}
               data-testid={`calendar-day-${cell.dateStr}`}
               data-in-month={cell.inCurrentMonth ? 'true' : 'false'}
+              data-future={cell.isFuture ? 'true' : 'false'}
               data-search-match={cell.hasSearchMatch ? 'true' : 'false'}
               onMouseEnter={() => {
                 if (hasEvents) setHoveredDateStr(cell.dateStr);
@@ -283,31 +282,21 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
               onMouseLeave={() => {
                 if (hoveredDateStr === cell.dateStr) setHoveredDateStr(null);
               }}
-              onClick={() => onQuickAddForDate(cell.dateStr)}
-              role="button"
-              tabIndex={0}
-              aria-label={`Ngày ${formatDateVN(cell.dateStr)} — bấm để tạo đơn nghỉ hoặc đi muộn`}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onQuickAddForDate(cell.dateStr);
-                }
-              }}
-              className={`group relative flex flex-col p-1.5 sm:p-2 text-left transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#14539E] ${
+              className={`group relative flex flex-col p-1.5 sm:p-2 text-left transition-colors ${
                 !isLastCol ? 'border-r border-slate-200/80' : ''
               } ${!isLastRow ? 'border-b border-slate-200/80' : ''} ${
                 cell.hasSearchMatch
-                  ? 'bg-blue-50/70 ring-2 ring-inset ring-[#14539E]/70 hover:bg-blue-50/90'
+                  ? 'bg-blue-50/70 ring-2 ring-inset ring-[#14539E]/70'
                   : !cell.inCurrentMonth
-                    ? 'bg-slate-50/75 text-slate-400 hover:bg-slate-100/70'
+                    ? 'bg-slate-50/75 text-slate-400'
                     : cell.isToday
-                      ? 'bg-blue-50/40 hover:bg-blue-50/70'
+                      ? 'bg-blue-50/40'
                       : cell.isSunday
-                        ? 'bg-slate-50/45 hover:bg-slate-100/60'
-                        : 'bg-white hover:bg-slate-50/80'
+                        ? 'bg-slate-50/45'
+                        : 'bg-white'
               }`}
             >
-              {/* Day Header Row: Date Number + Copy + Quick Add icon */}
+              {/* Day Header Row: Date Number + 1-Touch Copy Button */}
               <div className="flex items-center justify-between gap-1 mb-1 shrink-0">
                 <span
                   data-testid={
@@ -329,52 +318,43 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                 </span>
 
                 {cell.showSummary && (
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      data-testid={`calendar-copy-btn-${cell.dateStr}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleCopyDayReport(cell);
-                      }}
-                      title={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
-                      aria-label={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
-                      className={`w-5 h-5 rounded-md inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-                        copiedDateStr === cell.dateStr
-                          ? 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 opacity-100'
-                          : 'text-slate-400 hover:bg-blue-50 hover:text-[#14539E] opacity-75 group-hover:opacity-100'
-                      }`}
-                    >
-                      {copiedDateStr === cell.dateStr ? (
-                        <Check className="w-3 h-3 stroke-[2.5]" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                    </button>
-
-                    <span
-                      title="Tạo đơn ngày này"
-                      className="opacity-0 group-hover:opacity-100 transition-opacity w-5 h-5 rounded-md bg-blue-50 text-[#14539E] inline-flex items-center justify-center shrink-0"
-                    >
-                      <Plus className="w-3 h-3" />
-                    </span>
-                  </div>
+                  <button
+                    type="button"
+                    data-testid={`calendar-copy-btn-${cell.dateStr}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void handleCopyDayReport(cell);
+                    }}
+                    title={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
+                    aria-label={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
+                    className={`w-5 h-5 rounded-md inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                      copiedDateStr === cell.dateStr
+                        ? 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 opacity-100'
+                        : 'text-slate-400 hover:bg-blue-50 hover:text-[#14539E] opacity-75 group-hover:opacity-100'
+                    }`}
+                  >
+                    {copiedDateStr === cell.dateStr ? (
+                      <Check className="w-3 h-3 stroke-[2.5]" />
+                    ) : (
+                      <Copy className="w-3 h-3" />
+                    )}
+                  </button>
                 )}
               </div>
 
-              {/* 3-Line Attendance Summary Content */}
+              {/* 3-Line Attendance Summary Block (click to open day detail popover/modal) */}
               {cell.showSummary && (
-                <div className="flex-1 min-h-0 flex flex-col gap-0.5 overflow-hidden">
+                <button
+                  type="button"
+                  data-testid={`calendar-status-btn-${cell.dateStr}`}
+                  onClick={() => setSelectedDetailDateStr(cell.dateStr)}
+                  aria-label={`Xem chi tiết hiện trạng ngày ${formatDateVN(cell.dateStr)}`}
+                  className="flex flex-col gap-0.5 text-left self-stretch cursor-pointer hover:bg-slate-50/90 rounded-md p-1 -m-1 transition-colors overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#14539E]"
+                >
                   {/* Line 1: Phòng kỹ thuật : presentCount/totalActive */}
                   <div
                     data-testid={`calendar-headcount-${cell.dateStr}`}
-                    className={`text-[11px] font-bold leading-tight truncate tabular-nums ${
-                      isFullAttendance
-                        ? 'text-emerald-700'
-                        : cell.leaveEntries.length >= 3
-                          ? 'text-amber-700'
-                          : 'text-[#14539E]'
-                    }`}
+                    className="text-[11px] font-bold leading-tight truncate tabular-nums text-[#14539E]"
                   >
                     {unitLabel} :{' '}
                     <span className="font-mono">
@@ -384,14 +364,9 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
 
                   {/* Line 2: Nghỉ : Mai, Thép (only if leaveEntries > 0) */}
                   {cell.leaveEntries.length > 0 && (
-                    <button
-                      type="button"
+                    <div
                       data-testid={`calendar-leave-line-${cell.dateStr}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedDetailDateStr(cell.dateStr);
-                      }}
-                      className="flex items-start gap-1 text-left rounded px-0.5 -mx-0.5 hover:bg-rose-50/90 transition-colors cursor-pointer"
+                      className="flex items-start gap-1 text-left"
                     >
                       <span
                         className="w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0 mt-[5px]"
@@ -401,33 +376,28 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                         Nghỉ :{' '}
                         {cell.leaveEntries.map((e) => e.shortName).join(', ')}
                       </span>
-                    </button>
+                    </div>
                   )}
 
-                  {/* Line 3: Đi muộn : Chiến (08:30), Bằng (09:00) (only if lateEntries > 0) */}
+                  {/* Line 3: Đi muộn : Chiến (08h30), Bằng (09h00) (only if lateEntries > 0) */}
                   {cell.lateEntries.length > 0 && (
-                    <button
-                      type="button"
+                    <div
                       data-testid={`calendar-late-line-${cell.dateStr}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedDetailDateStr(cell.dateStr);
-                      }}
-                      className="flex items-start gap-1 text-left rounded px-0.5 -mx-0.5 hover:bg-amber-50/90 transition-colors cursor-pointer"
+                      className="flex items-start gap-1 text-left"
                     >
                       <span
                         className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0 mt-[5px]"
                         aria-hidden="true"
                       />
-                      <span className="text-[11px] text-amber-700 font-medium leading-snug line-clamp-2">
+                      <span className="text-[11px] text-amber-600 font-medium leading-snug line-clamp-2">
                         Đi muộn :{' '}
                         {cell.lateEntries
                           .map((e) => `${e.shortName} (${e.checkInTime})`)
                           .join(', ')}
                       </span>
-                    </button>
+                    </div>
                   )}
-                </div>
+                </button>
               )}
 
               {/* Hover Tooltip showing full names, groups, leave types & reasons */}
@@ -568,6 +538,13 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
 
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
+              {selectedDetailCell.leaveEntries.length === 0 &&
+                selectedDetailCell.lateEntries.length === 0 && (
+                  <div className="py-6 text-center rounded-lg border border-slate-200 bg-slate-50/70 text-xs text-slate-600">
+                    Đủ quân số (<strong className="font-mono text-[#14539E]">{selectedDetailCell.presentCount}/{selectedDetailCell.totalActive}</strong>) — không có nhân sự nghỉ phép hay đi muộn trong ngày này.
+                  </div>
+                )}
+
               {selectedDetailCell.leaveEntries.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center gap-1.5 text-xs font-bold text-rose-700">

@@ -26,6 +26,7 @@ export interface LeaveCalendarCell {
   year: number;
   inCurrentMonth: boolean;
   isToday: boolean;
+  isFuture: boolean;
   isSunday: boolean;
   totalActive: number;
   presentCount: number;
@@ -277,6 +278,7 @@ export function buildLeaveCalendarGrid(params: {
     const dateStr = formatIsoDate(cellYear, cellMonth, cellDay);
     const inCurrentMonth = cellYear === year && cellMonth === month;
     const isToday = dateStr === todayIso;
+    const isFuture = dateStr > todayIso;
     const isSunday = d.getDay() === 0;
 
     const leaveEntries: LeaveCalendarEntry[] = [];
@@ -324,12 +326,10 @@ export function buildLeaveCalendarGrid(params: {
     }
 
     const presentCount = Math.max(0, totalActive - onLeaveEmpIds.size);
-    const hasSearchMatch =
-      Boolean(trimmedSearch) &&
-      (leaveEntries.length > 0 || lateEntries.length > 0);
+    const hasEvents = leaveEntries.length > 0 || lateEntries.length > 0;
+    const hasSearchMatch = Boolean(trimmedSearch) && hasEvents;
     const showSummary =
-      inCurrentMonth &&
-      (!isSunday || leaveEntries.length > 0 || lateEntries.length > 0);
+      inCurrentMonth && (isFuture ? hasEvents : !isSunday || hasEvents);
 
     cells.push({
       dateStr,
@@ -338,6 +338,7 @@ export function buildLeaveCalendarGrid(params: {
       year: cellYear,
       inCurrentMonth,
       isToday,
+      isFuture,
       isSunday,
       totalActive,
       presentCount,

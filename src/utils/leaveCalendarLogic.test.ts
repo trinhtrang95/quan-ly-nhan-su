@@ -152,15 +152,57 @@ test('buildLeaveCalendarGrid computes Monday-first grid, active headcount, multi
   assert.equal(dec1.showSummary, true);
 
   const dec2 = cells.find((c) => c.dateStr === '2026-12-02')!;
+  assert.equal(dec2.isFuture, true);
   assert.equal(dec2.presentCount, 2);
   assert.deepEqual(
     dec2.leaveEntries.map((e) => e.shortName),
     ['Mai']
   );
+  // Dec 2 is future, but has a pre-entered leave record -> summary stays visible
+  assert.equal(dec2.showSummary, true);
+
+  // Dec 3 is future with NO leave/late records -> completely blank (showSummary = false)
+  const dec3 = cells.find((c) => c.dateStr === '2026-12-03')!;
+  assert.equal(dec3.isFuture, true);
+  assert.equal(dec3.leaveEntries.length, 0);
+  assert.equal(dec3.lateEntries.length, 0);
+  assert.equal(dec3.showSummary, false);
 
   const dec6 = cells.find((c) => c.dateStr === '2026-12-06')!;
   assert.equal(dec6.isSunday, true);
   assert.equal(dec6.showSummary, false);
+});
+
+test('buildLeaveCalendarGrid shows past and today non-Sunday dates even when full attendance', () => {
+  const employees: Employee[] = [
+    makeEmployee('1', 'Nguyễn Thị Mai', 'Đang làm việc'),
+    makeEmployee('2', 'Đinh Nguyên Thép', 'Đang làm việc'),
+  ];
+
+  const cells = buildLeaveCalendarGrid({
+    year: 2026,
+    month: 12,
+    employees,
+    records: [],
+    todayIso: '2026-12-03',
+  });
+
+  // Past weekday with 0 leaves (2026-12-01) -> showSummary true
+  const dec1 = cells.find((c) => c.dateStr === '2026-12-01')!;
+  assert.equal(dec1.isFuture, false);
+  assert.equal(dec1.showSummary, true);
+  assert.equal(dec1.presentCount, 2);
+
+  // Today weekday with 0 leaves (2026-12-03) -> showSummary true
+  const dec3 = cells.find((c) => c.dateStr === '2026-12-03')!;
+  assert.equal(dec3.isToday, true);
+  assert.equal(dec3.isFuture, false);
+  assert.equal(dec3.showSummary, true);
+
+  // Future weekday with 0 leaves (2026-12-04) -> showSummary false
+  const dec4 = cells.find((c) => c.dateStr === '2026-12-04')!;
+  assert.equal(dec4.isFuture, true);
+  assert.equal(dec4.showSummary, false);
 });
 
 test('buildCalendarDayCopyText emits 3 base lines (Phòng kỹ thuật, Xưởng 1, Xưởng 2) and conditional Nghỉ / Đi muộn lines', () => {
