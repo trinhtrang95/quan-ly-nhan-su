@@ -115,6 +115,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const lastEditSeedRef = useRef<OvertimeGroupEditSeed | null>(null);
   const [activeEditSeed, setActiveEditSeed] =
     useState<OvertimeGroupEditSeed | null>(editSeed);
+  const [syncedPropEditSeed, setSyncedPropEditSeed] =
+    useState<OvertimeGroupEditSeed | null>(null);
   const isEditMode = Boolean(activeEditSeed);
 
   const [overtimeDate, setOvertimeDate] = useState(
@@ -205,6 +207,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     if (!isOpen) {
       wasOpenRef.current = false;
       lastEditSeedRef.current = null;
+      setSyncedPropEditSeed(null);
       setActiveEditSeed(null);
       return;
     }
@@ -217,6 +220,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
     wasOpenRef.current = true;
     lastEditSeedRef.current = editSeed;
+    setSyncedPropEditSeed(editSeed);
 
     const baseDate = defaultDate || getLocalTodayIsoDate();
     let initialGroup = 'ALL';
@@ -311,9 +315,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     workShifts,
   ]);
 
-  // Sync suggested start/end when schedule shifts and user hasn't manually overridden
+  // Sync suggested start/end when schedule shifts and user hasn't manually overridden (Create mode only)
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isEditMode || editSeed) return;
     if (!isStartManuallyEdited && dayEvaluation.suggestedStartTime) {
       setStartTime(dayEvaluation.suggestedStartTime);
     }
@@ -322,6 +326,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     }
   }, [
     isOpen,
+    isEditMode,
+    editSeed,
     dayEvaluation.suggestedStartTime,
     dayEvaluation.suggestedDefaultEndTime,
     isStartManuallyEdited,
@@ -347,15 +353,30 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   );
 
   const getAlreadyRecordedIdsForDate = (isoDate: string) => {
+    const target = (isoDate || '').trim().slice(0, 10);
+    const seedForExclusion = activeEditSeed ?? editSeed;
+    const seedSelectedSet =
+      seedForExclusion &&
+      (seedForExclusion.overtimeDate || '').trim().slice(0, 10) === target
+        ? new Set(seedForExclusion.selectedEmployeeIds)
+        : null;
+
     const set = new Set<string>();
     (existingBlocks || []).forEach((block, idx) => {
       if (editingBlockIndexSet.has(idx)) return;
-      if ((block.overtimeDate || '') === isoDate) {
+      const blockDate = (block.overtimeDate || baseShellDate || '')
+        .trim()
+        .slice(0, 10);
+      if (blockDate === target) {
         for (const p of block.participants || []) {
-          if (p.employeeId) set.add(p.employeeId);
+          if (p.employeeId && !seedSelectedSet?.has(p.employeeId)) {
+            set.add(p.employeeId);
+          }
         }
         for (const id of block.selectedEmployeeIds || []) {
-          if (id) set.add(id);
+          if (id && !seedSelectedSet?.has(id)) {
+            set.add(id);
+          }
         }
       }
     });
@@ -376,6 +397,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   }, [
     existingBlocks,
     editingBlockIndexSet,
+    activeEditSeed,
+    editSeed,
+    baseShellDate,
     overtimeDate,
     isPrevDayMode,
     includeTwoConsecutivePrevDays,
@@ -407,13 +431,33 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   // Drop selected employees who have an active leave or were already recorded on date change
   useEffect(() => {
     if (!isOpen) return;
+    if (editSeed !== syncedPropEditSeed) return;
+    if (
+      activeEditSeed &&
+      (overtimeDate || '').trim().slice(0, 10) !==
+        (activeEditSeed.overtimeDate || '').trim().slice(0, 10)
+    ) {
+      return;
+    }
+
+    const activeSeedSet = new Set(activeEditSeed?.selectedEmployeeIds || []);
     setSelectedEmployeeIds((prev) => {
-      const next = prev.filter(
-        (id) => !onLeaveMap.has(id) && !alreadyRecordedIds.has(id)
-      );
+      const next = prev.filter((id) => {
+        if (onLeaveMap.has(id)) return false;
+        if (activeEditSeed && activeSeedSet.has(id)) return true;
+        return !alreadyRecordedIds.has(id);
+      });
       return next.length === prev.length ? prev : next;
     });
-  }, [isOpen, onLeaveMap, alreadyRecordedIds]);
+  }, [
+    isOpen,
+    editSeed,
+    syncedPropEditSeed,
+    activeEditSeed,
+    overtimeDate,
+    onLeaveMap,
+    alreadyRecordedIds,
+  ]);
 
   const filteredEmployees = useMemo(() => {
     const normGroupKey = normalizeOvertimeGroupKey(selectedGroupFilter);
@@ -666,14 +710,119 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     };
   };
 
+  const isClearingGroupInEditMode =
+    isEditMode && selectedEmployeeIds.length === 0;
+
+  const handleSwitchPrevDayDate = (targetDate: string) => {
+    setIncludeTwoConsecutivePrevDays(false);
+    setErrorMessage(null);
+    setEmployeeSearchQuery('');
+    setEditingTimeEmpId(null);
+    setEditingReasonEmpId(null);
+
+    if (isEditMode) {
+      const nextSeed = onResolvePrevDayEditSeed?.(targetDate) || null;
+      if (nextSeed) {
+        setActiveEditSeed(nextSeed);
+        setOvertimeDate(nextSeed.overtimeDate);
+        setStartTime(nextSeed.startTime);
+        setEndTime(nextSeed.endTime);
+        setIsStartManuallyEdited(true);
+        setIsEndManuallyEdited(true);
+        setReasonVi(nextSeed.reasonVi);
+        setReasonKr(nextSeed.reasonKr);
+        setIsKrManuallyEdited(Boolean(nextSeed.reasonKr.trim()));
+        setSelectedEmployeeIds([...nextSeed.selectedEmployeeIds]);
+        setCustomTimes({ ...nextSeed.customTimes });
+        setCustomReasons({ ...nextSeed.customReasons });
+        return;
+      }
+
+      const evalTarget = evaluateOvertimeDaySchedule({
+        isoDate: targetDate,
+        holidays: companyHolidays,
+        shifts: workShifts,
+        departmentName: selectedGroupFilter,
+        employeeDepartments: [],
+      });
+      const defStart = evalTarget.suggestedStartTime || '16:10';
+      const defEnd = evalTarget.suggestedDefaultEndTime || '18:10';
+      setActiveEditSeed({
+        groupId: activeEditSeed?.groupId || 'prev_day',
+        editingBlockIndices: [],
+        overtimeDate: targetDate,
+        startTime: defStart,
+        endTime: defEnd,
+        reasonVi: '',
+        reasonKr: '',
+        selectedEmployeeIds: [],
+        customTimes: {},
+        customReasons: {},
+      });
+      setOvertimeDate(targetDate);
+      setStartTime(defStart);
+      setEndTime(defEnd);
+      setIsStartManuallyEdited(true);
+      setIsEndManuallyEdited(true);
+      setReasonVi('');
+      setReasonKr('');
+      setIsKrManuallyEdited(false);
+      setSelectedEmployeeIds([]);
+      setCustomTimes({});
+      setCustomReasons({});
+      return;
+    }
+
+    setOvertimeDate(targetDate);
+  };
+
   const handleSubmit = async () => {
     if (isConfirming) return;
     setErrorMessage(null);
 
-    if (selectedEmployeeIds.length === 0) {
+    if (!isEditMode && selectedEmployeeIds.length === 0) {
       setErrorMessage('Vui lòng chọn ít nhất 1 nhân sự tham gia nhóm.');
       return;
     }
+
+    if (isClearingGroupInEditMode && activeEditSeed && onConfirmEdit) {
+      setIsConfirming(true);
+      try {
+        const resolvedDate =
+          overtimeDate || defaultDate || getLocalTodayIsoDate();
+        const normStart = normalize24hTime(
+          startTime,
+          dayEvaluation.suggestedStartTime || '16:10'
+        );
+        const normEnd = normalize24hTime(
+          endTime,
+          dayEvaluation.suggestedDefaultEndTime || '18:10'
+        );
+        await onConfirmEdit(
+          {
+            overtimeDate: resolvedDate,
+            startTime: normStart,
+            endTime: normEnd,
+            reasonVi: reasonVi.trim(),
+            reasonKr: reasonKr.trim(),
+            selectedEmployeeIds: [],
+            customTimes: {},
+            customReasons: {},
+          },
+          activeEditSeed.editingBlockIndices
+        );
+      } catch (err) {
+        setErrorMessage(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Không thể đặt lại trạng thái không tăng ca cho nhóm.'
+        );
+      } finally {
+        setIsConfirming(false);
+      }
+      return;
+    }
+
     if (!reasonVi.trim()) {
       setErrorMessage('Vui lòng nhập Lý do tăng ca (Tiếng Việt).');
       return;
@@ -984,34 +1133,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                     <button
                       type="button"
                       data-testid="manual-prev-d1-btn"
-                      onClick={() => {
-                        setIncludeTwoConsecutivePrevDays(false);
-                        if (isEditMode && onResolvePrevDayEditSeed) {
-                          const nextSeed = onResolvePrevDayEditSeed(prevDayD1);
-                          if (nextSeed) {
-                            setActiveEditSeed(nextSeed);
-                            setOvertimeDate(nextSeed.overtimeDate);
-                            setStartTime(nextSeed.startTime);
-                            setEndTime(nextSeed.endTime);
-                            setIsStartManuallyEdited(true);
-                            setIsEndManuallyEdited(true);
-                            setReasonVi(nextSeed.reasonVi);
-                            setReasonKr(nextSeed.reasonKr);
-                            setIsKrManuallyEdited(
-                              Boolean(nextSeed.reasonKr.trim())
-                            );
-                            setSelectedEmployeeIds([
-                              ...nextSeed.selectedEmployeeIds,
-                            ]);
-                            setCustomTimes({ ...nextSeed.customTimes });
-                            setCustomReasons({ ...nextSeed.customReasons });
-                            setEditingTimeEmpId(null);
-                            setEditingReasonEmpId(null);
-                            return;
-                          }
-                        }
-                        setOvertimeDate(prevDayD1);
-                      }}
+                      onClick={() => handleSwitchPrevDayDate(prevDayD1)}
                       className={`px-2.5 py-1 rounded-lg font-mono font-semibold border cursor-pointer transition-colors ${
                         !includeTwoConsecutivePrevDays && overtimeDate === prevDayD1
                           ? 'bg-[#14539E] text-white border-[#14539E]'
@@ -1023,34 +1145,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                     <button
                       type="button"
                       data-testid="manual-prev-d2-btn"
-                      onClick={() => {
-                        setIncludeTwoConsecutivePrevDays(false);
-                        if (isEditMode && onResolvePrevDayEditSeed) {
-                          const nextSeed = onResolvePrevDayEditSeed(prevDayD2);
-                          if (nextSeed) {
-                            setActiveEditSeed(nextSeed);
-                            setOvertimeDate(nextSeed.overtimeDate);
-                            setStartTime(nextSeed.startTime);
-                            setEndTime(nextSeed.endTime);
-                            setIsStartManuallyEdited(true);
-                            setIsEndManuallyEdited(true);
-                            setReasonVi(nextSeed.reasonVi);
-                            setReasonKr(nextSeed.reasonKr);
-                            setIsKrManuallyEdited(
-                              Boolean(nextSeed.reasonKr.trim())
-                            );
-                            setSelectedEmployeeIds([
-                              ...nextSeed.selectedEmployeeIds,
-                            ]);
-                            setCustomTimes({ ...nextSeed.customTimes });
-                            setCustomReasons({ ...nextSeed.customReasons });
-                            setEditingTimeEmpId(null);
-                            setEditingReasonEmpId(null);
-                            return;
-                          }
-                        }
-                        setOvertimeDate(prevDayD2);
-                      }}
+                      onClick={() => handleSwitchPrevDayDate(prevDayD2)}
                       className={`px-2.5 py-1 rounded-lg font-mono font-semibold border cursor-pointer transition-colors ${
                         !includeTwoConsecutivePrevDays && overtimeDate === prevDayD2
                           ? 'bg-[#14539E] text-white border-[#14539E]'
@@ -1347,6 +1442,19 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                     )}
                 </div>
               </div>
+
+              {isClearingGroupInEditMode && (
+                <div
+                  role="status"
+                  data-testid="manual-edit-empty-reset-notice"
+                  className="rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-xs text-amber-800 flex items-center gap-2"
+                >
+                  <Info className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span className="font-medium">
+                    Đã bỏ chọn hết nhân sự — bấm Lưu để đặt lại nhóm này không tăng ca.
+                  </span>
+                </div>
+              )}
 
               {filteredEmployees.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
@@ -1687,10 +1795,12 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             </button>
             <button
               type="button"
-              disabled={isConfirming}
+              disabled={
+                isConfirming || (!isEditMode && selectedEmployeeIds.length === 0)
+              }
               data-testid="confirm-manual-overtime-group-btn"
               onClick={() => void handleSubmit()}
-              className="h-9 px-5 rounded-xl bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              className="h-9 px-5 rounded-xl bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             >
               {isConfirming ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1698,11 +1808,13 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />
               )}
               <span>
-                {isEditMode
-                  ? 'Cập nhật & Lưu nhóm'
-                  : isPrevDayMode && includeTwoConsecutivePrevDays
-                    ? 'Ghi nhận 2 ngày liên tiếp'
-                    : 'Xác nhận & Ghi nhận nhóm'}
+                {isClearingGroupInEditMode
+                  ? 'Lưu (Không tăng ca)'
+                  : isEditMode
+                    ? 'Cập nhật & Lưu nhóm'
+                    : isPrevDayMode && includeTwoConsecutivePrevDays
+                      ? 'Ghi nhận 2 ngày liên tiếp'
+                      : 'Xác nhận & Ghi nhận nhóm'}
               </span>
             </button>
           </div>

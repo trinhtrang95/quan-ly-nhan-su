@@ -132,3 +132,184 @@ test('parseOvertimeScheduleImage routes via /api/ai/vision-parse and returns pro
     globalThis.fetch = originalFetch;
   }
 });
+
+test('parseOvertimeScheduleImage falls back directly to Mistral browser CORS when /api/ai/vision-parse returns 404', async () => {
+  const originalFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calledUrls.push(url);
+
+    if (url.includes('/rest/v1/ai_settings')) {
+      if ((init?.method || 'GET').toUpperCase() === 'GET') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'default',
+              providers: {
+                mistral: { enabled: true, apiKey: 'mis-test-key' },
+              },
+              usage_stats: {},
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.includes('/api/ai/vision-parse')) {
+      return new Response('Not Found', { status: 404 });
+    }
+
+    if (url === 'https://api.mistral.ai/v1/chat/completions') {
+      return new Response(
+        JSON.stringify({
+          model: 'pixtral-12b-2409',
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  blocks: [
+                    {
+                      overtimeDate: '2026-11-28',
+                      reasonVi: 'Kiểm tra hàng gấp',
+                      reasonKr: '긴급 제품 검사',
+                      startTime: '16:10',
+                      endTime: '18:10',
+                      matchedParticipants: [
+                        {
+                          employeeId: 'emp-1',
+                          rawName: 'Nguyễn Văn An',
+                          startTime: '16:10',
+                          endTime: '18:10',
+                        },
+                      ],
+                      unmatchedNames: [],
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const result = await parseOvertimeScheduleImage({
+      imageBase64: 'ZmFrZQ==',
+      mimeType: 'image/png',
+      employees: MOCK_EMPLOYEES,
+      defaultDate: '2026-11-28',
+    });
+
+    assert.ok(calledUrls.some((u) => u.includes('/api/ai/vision-parse')));
+    assert.ok(calledUrls.includes('https://api.mistral.ai/v1/chat/completions'));
+    assert.equal(result.providerUsed, 'mistral');
+    assert.equal(result.modelUsed, 'Mistral (pixtral-12b-2409)');
+    assert.equal(result.blocks.length, 1);
+    assert.equal(result.blocks[0].reasonVi, 'Kiểm tra hàng gấp');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('parseOvertimeScheduleImage shows clear actionable message instead of raw (404) when backend API is missing and no CORS key exists', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/rest/v1/ai_settings')) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () =>
+        parseOvertimeScheduleImage({
+          imageBase64: 'ZmFrZQ==',
+          mimeType: 'image/png',
+          employees: MOCK_EMPLOYEES,
+          defaultDate: '2026-11-28',
+          apiKeyOverride: 'AIzaTestOnlyGeminiKey',
+        }),
+      /Máy chủ AI \(\/api\/ai\/vision-parse\) không phản hồi \(404\)/
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('translateLinesWithAiRouting falls back to Groq browser CORS when /api/ai/translate returns 404', async () => {
+  const { translateLinesWithAiRouting } = await import('./aiSettingsService');
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/rest/v1/ai_settings')) {
+      if ((init?.method || 'GET').toUpperCase() === 'GET') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'default',
+              providers: {
+                groq: { enabled: true, apiKey: 'gsk_test_key' },
+              },
+              usage_stats: {},
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.includes('/api/ai/translate')) {
+      return new Response('Not Found', { status: 404 });
+    }
+
+    if (url === 'https://api.groq.com/openai/v1/chat/completions') {
+      return new Response(
+        JSON.stringify({
+          model: 'llama-3.3-70b-versatile',
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ translations: ['설비 점검'] }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const res = await translateLinesWithAiRouting(['Kiểm tra thiết bị']);
+    assert.ok(res);
+    assert.equal(res.providerUsed, 'groq');
+    assert.deepEqual(res.translations, ['설비 점검']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

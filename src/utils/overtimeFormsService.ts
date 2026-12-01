@@ -985,57 +985,62 @@ export function applyEditedStandardGroupToBlocks(params: {
   const cleanReasonVi = (editedPayload.reasonVi || '').trim();
   const cleanReasonKr = (editedPayload.reasonKr || '').trim();
 
-  const rawParticipants: OvertimeParticipantInput[] =
-    editedPayload.selectedEmployeeIds.map((empId) => {
-      const custom = editedPayload.customTimes[empId];
-      const pStart = custom?.startTime
-        ? normalize24hTime(custom.startTime, normStart)
-        : normStart;
-      const pEnd = custom?.endTime
-        ? normalize24hTime(custom.endTime, normEnd)
-        : normEnd;
-      const customReason = editedPayload.customReasons?.[empId];
-      const customVi = (customReason?.reasonVi || '').trim();
-      const customKr = (customReason?.reasonKr || '').trim();
-      const hasCustom = Boolean(
-        (customVi && customVi !== cleanReasonVi) ||
-          (customKr && customKr !== cleanReasonKr)
-      );
+  const isClearingGroup = editedPayload.selectedEmployeeIds.length === 0;
+  let updatedBlock: OvertimeBlockInput | null = null;
 
-      return {
-        employeeId: empId,
-        startTime: pStart,
-        endTime: pEnd,
-        totalHours: computeHours
-          ? computeHours(resolvedDate, empId, pStart, pEnd)
-          : calculateHoursBetween(pStart, pEnd),
-        ...(hasCustom
-          ? {
-              reasonVi: customVi || cleanReasonVi,
-              reasonKr: customKr,
-            }
-          : {}),
-      };
-    });
+  if (!isClearingGroup) {
+    const rawParticipants: OvertimeParticipantInput[] =
+      editedPayload.selectedEmployeeIds.map((empId) => {
+        const custom = editedPayload.customTimes[empId];
+        const pStart = custom?.startTime
+          ? normalize24hTime(custom.startTime, normStart)
+          : normStart;
+        const pEnd = custom?.endTime
+          ? normalize24hTime(custom.endTime, normEnd)
+          : normEnd;
+        const customReason = editedPayload.customReasons?.[empId];
+        const customVi = (customReason?.reasonVi || '').trim();
+        const customKr = (customReason?.reasonKr || '').trim();
+        const hasCustom = Boolean(
+          (customVi && customVi !== cleanReasonVi) ||
+            (customKr && customKr !== cleanReasonKr)
+        );
 
-  const sortedParticipants = sortParticipantsByReasonScope(
-    rawParticipants,
-    cleanReasonVi,
-    cleanReasonKr
-  );
+        return {
+          employeeId: empId,
+          startTime: pStart,
+          endTime: pEnd,
+          totalHours: computeHours
+            ? computeHours(resolvedDate, empId, pStart, pEnd)
+            : calculateHoursBetween(pStart, pEnd),
+          ...(hasCustom
+            ? {
+                reasonVi: customVi || cleanReasonVi,
+                reasonKr: customKr,
+              }
+            : {}),
+        };
+      });
 
-  const updatedBlock: OvertimeBlockInput = {
-    id:
-      primaryOrigBlock?.id ||
-      `ot-block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    overtimeDate: resolvedDate,
-    reasonVi: cleanReasonVi,
-    reasonKr: cleanReasonKr,
-    startTime: normStart,
-    endTime: normEnd,
-    selectedEmployeeIds: sortedParticipants.map((p) => p.employeeId),
-    participants: sortedParticipants,
-  };
+    const sortedParticipants = sortParticipantsByReasonScope(
+      rawParticipants,
+      cleanReasonVi,
+      cleanReasonKr
+    );
+
+    updatedBlock = {
+      id:
+        primaryOrigBlock?.id ||
+        `ot-block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      overtimeDate: resolvedDate,
+      reasonVi: cleanReasonVi,
+      reasonKr: cleanReasonKr,
+      startTime: normStart,
+      endTime: normEnd,
+      selectedEmployeeIds: sortedParticipants.map((p) => p.employeeId),
+      participants: sortedParticipants,
+    };
+  }
 
   // Preserve participants from other departments if an edited block happened to be mixed
   const residualBlocks: OvertimeBlockInput[] = [];
@@ -1067,7 +1072,9 @@ export function applyEditedStandardGroupToBlocks(params: {
 
   existingBlocks.forEach((block, idx) => {
     if (idx === firstEditIndex) {
-      nextBlocks.push(updatedBlock);
+      if (updatedBlock) {
+        nextBlocks.push(updatedBlock);
+      }
       nextBlocks.push(...residualBlocks);
       inserted = true;
       return;
@@ -1079,7 +1086,9 @@ export function applyEditedStandardGroupToBlocks(params: {
   });
 
   if (!inserted) {
-    nextBlocks.push(updatedBlock);
+    if (updatedBlock) {
+      nextBlocks.push(updatedBlock);
+    }
     nextBlocks.push(...residualBlocks);
   }
 
@@ -1164,8 +1173,44 @@ export function buildOvertimeFormItemsFromBlocks(
  * preserving custom participant times and individual custom reasons.
  */
 export function reconstructBlocksFromItems(
-  items: OvertimeFormItemRecord[]
+  items: OvertimeFormItemRecord[],
+  employees?: Employee[]
 ): OvertimeBlockInput[] {
+  const byId = new Set<string>();
+  const byCode = new Map<string, string>();
+  const byName = new Map<string, string>();
+  if (Array.isArray(employees)) {
+    for (const emp of employees) {
+      if (!emp.id) continue;
+      byId.add(emp.id);
+      const codeKey = (emp.employeeCode || '').trim().toUpperCase();
+      if (codeKey && !byCode.has(codeKey)) {
+        byCode.set(codeKey, emp.id);
+      }
+      const nameKey = normalizeSearchText(emp.fullName);
+      if (nameKey && !byName.has(nameKey)) {
+        byName.set(nameKey, emp.id);
+      }
+    }
+  }
+
+  const resolveEmployeeId = (item: OvertimeFormItemRecord): string => {
+    if (employees && employees.length > 0) {
+      if (item.employee_id && byId.has(item.employee_id)) {
+        return item.employee_id;
+      }
+      const codeKey = (item.employee_code || '').trim().toUpperCase();
+      if (codeKey && byCode.has(codeKey)) {
+        return byCode.get(codeKey)!;
+      }
+      const nameKey = normalizeSearchText(item.employee_name);
+      if (nameKey && byName.has(nameKey)) {
+        return byName.get(nameKey)!;
+      }
+    }
+    return item.employee_id;
+  };
+
   const activeItems = items
     .filter((item) => !item.deleted_at)
     .slice()
@@ -1195,13 +1240,14 @@ export function reconstructBlocksFromItems(
       orderedKeys.push(key);
     }
 
+    const resolvedEmpId = resolveEmployeeId(item);
     const isCustomReason =
       (item.reason_vi || '').trim() !== (block.reasonVi || '').trim() ||
       (item.reason_kr || '').trim() !== (block.reasonKr || '').trim();
 
-    block.selectedEmployeeIds.push(item.employee_id);
+    block.selectedEmployeeIds.push(resolvedEmpId);
     block.participants.push({
-      employeeId: item.employee_id,
+      employeeId: resolvedEmpId,
       startTime: item.start_time,
       endTime: item.end_time,
       totalHours: item.total_hours,

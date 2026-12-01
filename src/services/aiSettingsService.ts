@@ -1160,6 +1160,315 @@ function notifyFallbackAndQuotaThresholds(
   }
 }
 
+const BROWSER_OPENAI_COMPAT_ENDPOINTS = {
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
+  mistral: 'https://api.mistral.ai/v1/chat/completions',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+} as const;
+
+type BrowserCompatProviderId = keyof typeof BROWSER_OPENAI_COMPAT_ENDPOINTS;
+
+function isBrowserCompatProvider(
+  provider: AiProviderId
+): provider is BrowserCompatProviderId {
+  return provider === 'groq' || provider === 'mistral' || provider === 'openrouter';
+}
+
+function sanitizeClientAiErrorMessage(raw: string): string {
+  return (raw || '')
+    .replace(/AIza[0-9A-Za-z_-]{15,}/g, '[REDACTED_KEY]')
+    .replace(/gsk_[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/sk-or-v1-[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]')
+    .replace(/DeepL-Auth-Key\s+[^\s"']+/gi, 'DeepL-Auth-Key [REDACTED]')
+    .slice(0, 220);
+}
+
+function stripJsonCodeFencesClient(raw: string): string {
+  const stripped = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const firstBrace = stripped.indexOf('{');
+  const lastBrace = stripped.lastIndexOf('}');
+  if (firstBrace > 0 && lastBrace > firstBrace) {
+    return stripped.slice(firstBrace, lastBrace + 1);
+  }
+  return stripped;
+}
+
+function cleanKoreanTranslationLineClient(raw: string): string {
+  return (raw || '')
+    .replace(/\s*\n\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/[.。!！]+$/, '')
+    .trim();
+}
+
+function buildVisionSchedulePromptClient(
+  employeeList: Array<{
+    id: string;
+    fullName: string;
+    employeeCode?: string;
+    department?: string;
+  }>,
+  defaultDate: string
+): string {
+  const serializedEmployees = employeeList
+    .slice(0, 400)
+    .map(
+      (emp) =>
+        `${emp.id} | ${emp.fullName}${emp.employeeCode ? ` (${emp.employeeCode})` : ''}${emp.department ? ` [${emp.department}]` : ''}`
+    )
+    .join('\n');
+
+  return [
+    'Bạn là trợ lý trích xuất dữ liệu lịch tăng ca từ ảnh chụp màn hình Excel / Zalo của nhà máy sản xuất tại Việt Nam.',
+    'Hãy đọc thật kỹ bảng trong ảnh (lưu ý các ô gộp merged cells theo cột Ngày, Lý do, hoặc Thời gian cho nhiều nhân sự) và trả về JSON theo đúng schema.',
+    '',
+    'QUY TẮC BẮT BUỘC:',
+    '1. BỎ QUA hoàn toàn các dòng/người không tăng ca: ghi "Full time", "Fulltime", "Nghỉ PN", "Nghỉ phép", "Nghỉ", "OFF", hoặc khung giờ hành chính "07:30 - 16:10" / "07:30-16:10" / "7h30 - 16h10".',
+    '2. Chuẩn hóa mọi giờ sang định dạng 24 giờ HH:MM (ví dụ: "16h10" -> "16:10", "18h10" -> "18:10", "20h40" -> "20:40", "8h" -> "08:00").',
+    '3. Giữ nguyên TOÀN BỘ nội dung đa dòng và các gạch đầu dòng ("- ...", "* ...", "• ...") của Lý do tăng ca trong reasonVi (dùng ký tự xuống dòng \\n giữa các dòng, không gộp hay cắt bớt ý).',
+    '4. Nếu các nhân sự có cùng ngày, cùng lý do tăng ca (kể cả từ ô merged cell), gom vào cùng 1 block trong mảng blocks. Nếu trong cùng block có 1-2 người giờ khác (ví dụ 16:10-20:10 thay vì 16:10-18:10), giữ giờ phổ biến nhất làm startTime/endTime chung của block và ghi đúng giờ riêng vào participant.startTime / participant.endTime.',
+    '5. Nếu có nhiều nhóm lý do hoặc nhiều ngày khác nhau, tách thành nhiều phần tử trong mảng blocks.',
+    `6. Ngày mặc định tham chiếu là ${defaultDate || 'hôm nay'}; nếu ảnh ghi ngày rõ ràng hãy chuyển sang YYYY-MM-DD, nếu không có ngày thì trả về "".`,
+    '7. Đối chiếu tên nhân sự với danh sách hệ thống dưới đây (chỉ điền employeeId khi khớp tên chắc chắn, không phân biệt hoa thường; nếu không tìm thấy trong danh sách hãy đưa tên gốc vào unmatchedNames):',
+    serializedEmployees || '(Không có danh sách nhân sự đính kèm)',
+    '8. Dịch toàn bộ các dòng trong reasonVi sang reasonKr tương ứng từng dòng (giữ xuống dòng \\n), ngắn gọn, đúng thuật ngữ sản xuất nhà máy Hàn Quốc.',
+    '',
+    'Chỉ trả về JSON thuần hợp lệ (không giải thích thêm) theo mẫu:',
+    '{"blocks":[{"overtimeDate":"","reasonVi":"","reasonKr":"","startTime":"16:10","endTime":"18:10","matchedParticipants":[{"employeeId":"","rawName":"","startTime":"16:10","endTime":"18:10"}],"unmatchedNames":[]}]}',
+  ].join('\n');
+}
+
+async function fallbackVisionViaOpenAiCompatBrowser(params: {
+  attempts: AiRoutingAttempt[];
+  imageBase64: string;
+  mimeType: string;
+  employeeList: Array<{
+    id: string;
+    fullName: string;
+    employeeCode?: string;
+    department?: string;
+  }>;
+  defaultDate: string;
+}): Promise<{
+  blocks?: ScannedScheduleBlock[];
+  providerUsed?: AiProviderId;
+  modelUsed?: string;
+  attemptLogs: AiAttemptLog[];
+}> {
+  const attemptLogs: AiAttemptLog[] = [];
+  const prompt = buildVisionSchedulePromptClient(
+    params.employeeList,
+    params.defaultDate
+  );
+
+  for (const attempt of params.attempts) {
+    if (!isBrowserCompatProvider(attempt.provider)) {
+      continue;
+    }
+    const apiKey = attempt.apiKeys.find((k) => Boolean(k && k.trim()))?.trim();
+    if (!apiKey) continue;
+
+    const endpoint = BROWSER_OPENAI_COMPAT_ENDPOINTS[attempt.provider];
+    const model =
+      attempt.model?.trim() ||
+      AI_PROVIDERS_META[attempt.provider].defaultVisionModel ||
+      AI_PROVIDERS_META[attempt.provider].defaultTextModel;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (attempt.provider === 'openrouter') {
+      headers['X-Title'] = 'HR Pro Overtime OCR';
+    }
+
+    const body: Record<string, unknown> = {
+      model,
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            {
+              type: 'image_url',
+              image_url: {
+                url: `data:${params.mimeType};base64,${params.imageBase64}`,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    if (attempt.provider === 'mistral' || attempt.provider === 'groq') {
+      body.response_format = { type: 'json_object' };
+    }
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        attemptLogs.push({
+          provider: attempt.provider,
+          status: res.status,
+          rateLimited: res.status === 429,
+          message: sanitizeClientAiErrorMessage(errText || res.statusText),
+        });
+        continue;
+      }
+
+      const json = (await res.json()) as {
+        model?: string;
+        choices?: Array<{
+          message?: { content?: string | Array<{ text?: string }> };
+        }>;
+      };
+      const content = json.choices?.[0]?.message?.content;
+      const rawContent = Array.isArray(content)
+        ? content.map((p) => p?.text || '').join('')
+        : typeof content === 'string'
+          ? content
+          : '';
+      const cleaned = stripJsonCodeFencesClient(rawContent);
+      if (!cleaned) {
+        attemptLogs.push({
+          provider: attempt.provider,
+          message: `${AI_PROVIDERS_META[attempt.provider].shortName} không trả về dữ liệu JSON.`,
+        });
+        continue;
+      }
+      const parsed = JSON.parse(cleaned) as { blocks?: ScannedScheduleBlock[] };
+      return {
+        blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
+        providerUsed: attempt.provider,
+        modelUsed: json.model || model,
+        attemptLogs,
+      };
+    } catch (err) {
+      attemptLogs.push({
+        provider: attempt.provider,
+        message: sanitizeClientAiErrorMessage(
+          err instanceof Error ? err.message : String(err || '')
+        ),
+      });
+    }
+  }
+
+  return { attemptLogs };
+}
+
+async function fallbackTranslateViaOpenAiCompatBrowser(params: {
+  attempts: AiRoutingAttempt[];
+  lines: string[];
+}): Promise<{
+  translations?: string[];
+  providerUsed?: AiProviderId;
+  modelUsed?: string;
+  attemptLogs: AiAttemptLog[];
+}> {
+  const attemptLogs: AiAttemptLog[] = [];
+  const prompt = [
+    'Translate the following Vietnamese factory overtime reasons into concise Korean manufacturing terminology (noun phrases suitable for Korean overtime request forms, without polite endings like 합니다/입니다).',
+    `Return ONLY valid JSON: {"translations": ["...", ...]} with EXACTLY ${params.lines.length} strings in the exact same order.`,
+    'Input JSON array:',
+    JSON.stringify(params.lines),
+  ].join('\n');
+
+  for (const attempt of params.attempts) {
+    if (!isBrowserCompatProvider(attempt.provider)) {
+      continue;
+    }
+    const apiKey = attempt.apiKeys.find((k) => Boolean(k && k.trim()))?.trim();
+    if (!apiKey) continue;
+
+    const endpoint = BROWSER_OPENAI_COMPAT_ENDPOINTS[attempt.provider];
+    const model =
+      attempt.model?.trim() || AI_PROVIDERS_META[attempt.provider].defaultTextModel;
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    };
+    if (attempt.provider === 'openrouter') {
+      headers['X-Title'] = 'HR Pro Overtime Translator';
+    }
+
+    const body: Record<string, unknown> = {
+      model,
+      temperature: 0.1,
+      messages: [{ role: 'user', content: prompt }],
+    };
+    if (attempt.provider === 'groq' || attempt.provider === 'mistral') {
+      body.response_format = { type: 'json_object' };
+    }
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        attemptLogs.push({
+          provider: attempt.provider,
+          status: res.status,
+          rateLimited: res.status === 429,
+          message: sanitizeClientAiErrorMessage(errText || res.statusText),
+        });
+        continue;
+      }
+
+      const json = (await res.json()) as {
+        model?: string;
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const raw = stripJsonCodeFencesClient(
+        json.choices?.[0]?.message?.content || ''
+      );
+      const parsed = JSON.parse(raw) as { translations?: string[] };
+      const out = Array.isArray(parsed.translations)
+        ? parsed.translations.map((s) =>
+            cleanKoreanTranslationLineClient(String(s || ''))
+          )
+        : [];
+      if (out.length !== params.lines.length || out.some((s) => !s)) {
+        attemptLogs.push({
+          provider: attempt.provider,
+          message: `${AI_PROVIDERS_META[attempt.provider].shortName} trả về thiếu số dòng dịch.`,
+        });
+        continue;
+      }
+      return {
+        translations: out,
+        providerUsed: attempt.provider,
+        modelUsed: json.model || model,
+        attemptLogs,
+      };
+    } catch (err) {
+      attemptLogs.push({
+        provider: attempt.provider,
+        message: sanitizeClientAiErrorMessage(
+          err instanceof Error ? err.message : String(err || '')
+        ),
+      });
+    }
+  }
+
+  return { attemptLogs };
+}
+
 export async function parseOvertimeScheduleImageWithRouting(params: {
   imageBase64: string;
   mimeType: string;
@@ -1225,6 +1534,108 @@ export async function parseOvertimeScheduleImageWithRouting(params: {
       attempts,
     }),
   });
+
+  // When hosted on static hosting or an un-updated server where /api/ai/vision-parse returns 404:
+  // 1) Try legacy /api/overtime/parse-schedule-image if Gemini server routing is enabled
+  // 2) Fallback directly in browser to CORS-compatible providers (Mistral / OpenRouter / Groq)
+  if (response.status === 404) {
+    if (attempts.some((a) => a.provider === 'gemini')) {
+      try {
+        const legacyRes = await fetch('/api/overtime/parse-schedule-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageBase64: params.imageBase64,
+            mimeType: params.mimeType,
+            employeeList,
+            defaultDate: params.defaultDate,
+          }),
+        });
+        if (legacyRes.ok) {
+          const legacyJson = (await legacyRes.json().catch(() => ({}))) as {
+            blocks?: ScannedScheduleBlock[];
+            modelUsed?: string;
+          };
+          const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+            providerUsed: 'gemini',
+          });
+          await saveAiSettings(updatedSettings);
+          notifyFallbackAndQuotaThresholds(
+            updatedSettings,
+            primaryProvider,
+            'gemini',
+            [],
+            hasServerGeminiKey
+          );
+          const modelLabel =
+            legacyJson.modelUsed ||
+            attempts.find((a) => a.provider === 'gemini')?.model ||
+            'gemini-4-hydrogen';
+          return {
+            blocks: Array.isArray(legacyJson.blocks) ? legacyJson.blocks : [],
+            modelUsed: `Gemini (${modelLabel})`,
+            providerUsed: 'gemini',
+          };
+        }
+      } catch {
+        // Ignore legacy endpoint errors and continue to browser-CORS fallback
+      }
+    }
+
+    const browserFallback = await fallbackVisionViaOpenAiCompatBrowser({
+      attempts,
+      imageBase64: params.imageBase64,
+      mimeType: params.mimeType,
+      employeeList,
+      defaultDate: params.defaultDate,
+    });
+
+    if (browserFallback.providerUsed && browserFallback.blocks) {
+      const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+        providerUsed: browserFallback.providerUsed,
+        attemptLogs: browserFallback.attemptLogs,
+      });
+      await saveAiSettings(updatedSettings);
+      notifyFallbackAndQuotaThresholds(
+        updatedSettings,
+        primaryProvider,
+        browserFallback.providerUsed,
+        browserFallback.attemptLogs,
+        hasServerGeminiKey
+      );
+      const used = browserFallback.providerUsed;
+      const modelLabel = browserFallback.modelUsed || attempts[0].model;
+      return {
+        blocks: browserFallback.blocks,
+        modelUsed: `${AI_PROVIDERS_META[used]?.shortName || used} (${modelLabel})`,
+        providerUsed: used,
+      };
+    }
+
+    if (browserFallback.attemptLogs.length > 0) {
+      const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+        attemptLogs: browserFallback.attemptLogs,
+      });
+      await saveAiSettings(updatedSettings);
+      notifyFallbackAndQuotaThresholds(
+        updatedSettings,
+        primaryProvider,
+        undefined,
+        browserFallback.attemptLogs,
+        hasServerGeminiKey
+      );
+      const last =
+        browserFallback.attemptLogs[browserFallback.attemptLogs.length - 1];
+      const pName = AI_PROVIDERS_META[last.provider]?.shortName || last.provider;
+      throw new Error(
+        `Không thể phân tích ảnh qua ${pName}${last.status ? ` (${last.status})` : ''}: ${last.message || 'Vui lòng kiểm tra lại API Key trong Cài đặt AI.'}`
+      );
+    }
+
+    throw new Error(
+      'Máy chủ AI (/api/ai/vision-parse) không phản hồi (404). Hãy khởi động lại server Node hoặc thêm API Key miễn phí của Mistral, OpenRouter hoặc Groq trong Hệ thống → Cài đặt AI.'
+    );
+  }
 
   const json = (await response.json().catch(() => ({}))) as {
     blocks?: ScannedScheduleBlock[];
@@ -1298,6 +1709,39 @@ export async function translateLinesWithAiRouting(
         attempts,
       }),
     });
+
+    if (response.status === 404) {
+      const browserFallback = await fallbackTranslateViaOpenAiCompatBrowser({
+        attempts,
+        lines: cleanLines,
+      });
+      if (browserFallback.providerUsed && browserFallback.translations) {
+        const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+          providerUsed: browserFallback.providerUsed,
+          attemptLogs: browserFallback.attemptLogs,
+        });
+        await saveAiSettings(updatedSettings);
+        notifyFallbackAndQuotaThresholds(
+          updatedSettings,
+          primaryProvider,
+          browserFallback.providerUsed,
+          browserFallback.attemptLogs,
+          hasServerGeminiKey
+        );
+        return {
+          translations: browserFallback.translations,
+          providerUsed: browserFallback.providerUsed,
+          modelUsed: browserFallback.modelUsed || '',
+        };
+      }
+      if (browserFallback.attemptLogs.length > 0) {
+        const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+          attemptLogs: browserFallback.attemptLogs,
+        });
+        await saveAiSettings(updatedSettings);
+      }
+      return null;
+    }
 
     const json = (await response.json().catch(() => ({}))) as {
       translations?: string[];

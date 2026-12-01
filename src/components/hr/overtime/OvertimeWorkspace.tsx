@@ -371,7 +371,10 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
       );
     }
 
-    const existingBlocks = reconstructBlocksFromItems(targetForm.items || []);
+    const existingBlocks = reconstructBlocksFromItems(
+      targetForm.items || [],
+      employees
+    );
 
     const newBlocks: OvertimeBlockInput[] = payloads.map((payload, idx) => {
       const resolvedBlockDate =

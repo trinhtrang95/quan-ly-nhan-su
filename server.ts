@@ -8,6 +8,7 @@ const PORT = Number(process.env.PORT || 3000);
 const GEMINI_VISION_MODELS = [
   'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
+  'gemini-2.5-flash',
 ] as const;
 let preferredGeminiModel: (typeof GEMINI_VISION_MODELS)[number] =
   GEMINI_VISION_MODELS[0];
@@ -211,6 +212,43 @@ function sanitizeUpstreamMessage(raw: string): string {
     .replace(/Bearer\s+[^\s"']+/gi, 'Bearer [REDACTED]')
     .replace(/DeepL-Auth-Key\s+[^\s"']+/gi, 'DeepL-Auth-Key [REDACTED]')
     .slice(0, 260);
+}
+
+const PROVIDER_DISPLAY_NAMES: Record<AiProviderId, string> = {
+  gemini: 'Google Gemini',
+  groq: 'Groq',
+  mistral: 'Mistral AI',
+  openrouter: 'OpenRouter',
+  deepl: 'DeepL Free',
+};
+
+function buildUpstreamFailureMessage(
+  actionLabel: string,
+  attemptLogs: AiAttemptLog[]
+): string {
+  if (attemptLogs.length === 0) {
+    return `${actionLabel} thất bại: Chưa có API Key hợp lệ cho nhà cung cấp AI đã bật.`;
+  }
+
+  const anyRateLimit = attemptLogs.some(
+    (l) => l.rateLimited || l.status === 429 || l.status === 456 || l.quotaExceeded
+  );
+  if (anyRateLimit && attemptLogs.every((l) => l.rateLimited || l.status === 429 || l.status === 456)) {
+    return `${actionLabel}: Các nhà cung cấp AI đều tạm hết lượt miễn phí (429). Vui lòng kiểm tra Cài đặt AI hoặc nhập thủ công.`;
+  }
+
+  const lastLog = attemptLogs[attemptLogs.length - 1];
+  const providerName = PROVIDER_DISPLAY_NAMES[lastLog.provider] || lastLog.provider;
+
+  if (lastLog.status === 401 || lastLog.status === 403) {
+    return `${actionLabel}: API Key của ${providerName} không hợp lệ hoặc chưa được kích hoạt (${lastLog.status}). Vui lòng kiểm tra lại API Key trong Hệ thống → Cài đặt AI.`;
+  }
+  if (lastLog.status === 404) {
+    return `${actionLabel}: Model hoặc endpoint của ${providerName} trả về 404 (không tìm thấy). Vui lòng kiểm tra tên Model trong Hệ thống → Cài đặt AI.`;
+  }
+
+  const statusTag = lastLog.status ? ` (${lastLog.status})` : '';
+  return `${actionLabel}: ${providerName} gặp lỗi${statusTag}. Vui lòng kiểm tra API Key hoặc chuyển nhà cung cấp dự phòng trong Hệ thống → Cài đặt AI.`;
 }
 
 function stripBase64DataPrefix(raw: string): string {
@@ -764,9 +802,10 @@ async function startServer() {
 
     const anyRateLimit = attemptLogs.some((l) => l.rateLimited || l.status === 429);
     res.status(anyRateLimit ? 429 : 502).json({
-      error: anyRateLimit
-        ? 'Các nhà cung cấp AI đọc ảnh đều tạm hết lượt miễn phí (429). Vui lòng kiểm tra Cài đặt AI hoặc nhập thủ công.'
-        : 'Không thể phân tích ảnh lịch tăng ca qua các nhà cung cấp AI đã cấu hình.',
+      error: buildUpstreamFailureMessage(
+        'Không thể phân tích ảnh lịch tăng ca',
+        attemptLogs
+      ),
       attemptLogs,
     });
   });
@@ -883,8 +922,12 @@ async function startServer() {
       }
     }
 
-    res.status(502).json({
-      error: 'Không có nhà cung cấp AI dịch thuật khả dụng.',
+    const anyRateLimit = attemptLogs.some((l) => l.rateLimited || l.status === 429);
+    res.status(anyRateLimit ? 429 : 502).json({
+      error: buildUpstreamFailureMessage(
+        'Không thể dịch lý do tăng ca',
+        attemptLogs
+      ),
       attemptLogs,
     });
   });

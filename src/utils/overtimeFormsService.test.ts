@@ -1455,6 +1455,267 @@ describe('overtimeFormsService pure logic', () => {
     assert.equal(nextStatus.bao_tri.count, 2);
     assert.equal(nextStatus.bao_tri.badgeText, '2 người');
   });
+
+  it('reconstructs canonical employeeIds from employee_code/fullName fallback when DB row lost UUID employee_id', () => {
+    const customEmps: Employee[] = [
+      { ...sampleEmployees[0], id: 'local-emp-a', employeeCode: '24010011', fullName: 'Phạm Văn An', department: 'Bảo trì' },
+      { ...sampleEmployees[0], id: 'local-emp-b', employeeCode: '24010012', fullName: 'Trần Thị Bình', department: 'ST' },
+    ];
+    const reconstructed = reconstructBlocksFromItems(
+      [
+        {
+          id: 'supabase-row-uuid-1',
+          form_id: 'form-1',
+          overtime_date: '2026-11-30',
+          block_order: 0,
+          item_order: 0,
+          employee_id: 'supabase-row-uuid-1',
+          employee_code: '24010011',
+          employee_name: 'Phạm Văn An',
+          reason_vi: 'Bảo dưỡng máy',
+          reason_kr: '설비 보수',
+          start_time: '16:10',
+          end_time: '19:10',
+          total_hours: 3,
+          deleted_at: null,
+        },
+        {
+          id: 'supabase-row-uuid-2',
+          form_id: 'form-1',
+          overtime_date: '2026-11-30',
+          block_order: 1,
+          item_order: 0,
+          employee_id: 'supabase-row-uuid-2',
+          employee_code: '',
+          employee_name: 'Trần Thị Bình',
+          reason_vi: 'Kiểm tra ST',
+          reason_kr: 'ST 점검',
+          start_time: '16:10',
+          end_time: '18:10',
+          total_hours: 2,
+          deleted_at: null,
+        },
+      ],
+      customEmps
+    );
+    assert.equal(reconstructed.length, 2);
+    assert.deepEqual(reconstructed[0].selectedEmployeeIds, ['local-emp-a']);
+    assert.equal(reconstructed[0].participants[0].employeeId, 'local-emp-a');
+    assert.deepEqual(reconstructed[1].selectedEmployeeIds, ['local-emp-b']);
+    assert.equal(reconstructed[1].participants[0].employeeId, 'local-emp-b');
+  });
+
+  it('clears a group block to "Không tăng ca" when saving 0 employees in Edit Mode, preserving residual/other blocks or resetting shell to Mới tạo', () => {
+    const emps: Employee[] = [
+      { ...sampleEmployees[0], id: 'e-bt-1', employeeCode: 'NV01', fullName: 'Bảo Trì 1', department: 'Bảo trì' },
+      { ...sampleEmployees[0], id: 'e-st-1', employeeCode: 'NV02', fullName: 'ST 1', department: 'ST' },
+      { ...sampleEmployees[0], id: 'e-pe-1', employeeCode: 'NV03', fullName: 'PE 1', department: 'PE' },
+    ];
+    const empMap = new Map(emps.map((e) => [e.id, e]));
+    const btDef = OVERTIME_STANDARD_GROUPS.find((g) => g.id === 'bao_tri')!;
+    const stDef = OVERTIME_STANDARD_GROUPS.find((g) => g.id === 'st')!;
+
+    // Case 1: Form has Bảo trì + ST; clearing Bảo trì keeps ST intact and clears Bảo trì check
+    const twoGroupBlocks: OvertimeBlockInput[] = [
+      {
+        id: 'blk-bt',
+        overtimeDate: '2026-11-30',
+        reasonVi: 'Bảo dưỡng máy',
+        reasonKr: '설비 보수',
+        startTime: '16:10',
+        endTime: '19:10',
+        selectedEmployeeIds: ['e-bt-1'],
+        participants: [{ employeeId: 'e-bt-1', startTime: '16:10', endTime: '19:10' }],
+      },
+      {
+        id: 'blk-st',
+        overtimeDate: '2026-11-30',
+        reasonVi: 'Kiểm tra ST',
+        reasonKr: 'ST 점검',
+        startTime: '16:10',
+        endTime: '18:10',
+        selectedEmployeeIds: ['e-st-1'],
+        participants: [{ employeeId: 'e-st-1', startTime: '16:10', endTime: '18:10' }],
+      },
+    ];
+
+    const afterClearBt = applyEditedStandardGroupToBlocks({
+      existingBlocks: twoGroupBlocks,
+      editingBlockIndices: [0],
+      groupDef: btDef,
+      editedPayload: {
+        overtimeDate: '2026-11-30',
+        startTime: '16:10',
+        endTime: '19:10',
+        reasonVi: '',
+        reasonKr: '',
+        selectedEmployeeIds: [],
+        customTimes: {},
+        customReasons: {},
+      },
+      shellOvertimeDate: '2026-11-30',
+      employeeMap: empMap,
+    });
+    assert.equal(afterClearBt.length, 1);
+    assert.equal(afterClearBt[0].id, 'blk-st');
+
+    const statusAfterClearBt = analyzeOvertimeFormGroupStatus(
+      afterClearBt,
+      '2026-11-30',
+      empMap
+    );
+    assert.equal(statusAfterClearBt.bao_tri.isRegistered, false);
+    assert.equal(statusAfterClearBt.bao_tri.count, 0);
+    assert.equal(statusAfterClearBt.st.isRegistered, true);
+    assert.equal(statusAfterClearBt.st.count, 1);
+
+    // Case 2: Mixed block containing Bảo trì + PE; clearing Bảo trì preserves PE residual participant
+    const mixedBlocks: OvertimeBlockInput[] = [
+      {
+        id: 'blk-mixed',
+        overtimeDate: '2026-11-30',
+        reasonVi: 'Hỗ trợ line',
+        reasonKr: '라인 지원',
+        startTime: '16:10',
+        endTime: '18:10',
+        selectedEmployeeIds: ['e-bt-1', 'e-pe-1'],
+        participants: [
+          { employeeId: 'e-bt-1', startTime: '16:10', endTime: '18:10' },
+          { employeeId: 'e-pe-1', startTime: '16:10', endTime: '18:10' },
+        ],
+      },
+    ];
+    const afterClearMixedBt = applyEditedStandardGroupToBlocks({
+      existingBlocks: mixedBlocks,
+      editingBlockIndices: [0],
+      groupDef: btDef,
+      editedPayload: {
+        overtimeDate: '2026-11-30',
+        startTime: '16:10',
+        endTime: '18:10',
+        reasonVi: '',
+        reasonKr: '',
+        selectedEmployeeIds: [],
+        customTimes: {},
+        customReasons: {},
+      },
+      shellOvertimeDate: '2026-11-30',
+      employeeMap: empMap,
+    });
+    assert.equal(afterClearMixedBt.length, 1);
+    assert.deepEqual(afterClearMixedBt[0].selectedEmployeeIds, ['e-pe-1']);
+
+    // Case 3: Clearing the last remaining group on the form keeps empty shell (0 participants, Mới tạo)
+    const emptyBlocks = applyEditedStandardGroupToBlocks({
+      existingBlocks: afterClearBt,
+      editingBlockIndices: [0],
+      groupDef: stDef,
+      editedPayload: {
+        overtimeDate: '2026-11-30',
+        startTime: '16:10',
+        endTime: '18:10',
+        reasonVi: '',
+        reasonKr: '',
+        selectedEmployeeIds: [],
+        customTimes: {},
+        customReasons: {},
+      },
+      shellOvertimeDate: '2026-11-30',
+      employeeMap: empMap,
+    });
+    assert.deepEqual(emptyBlocks, []);
+
+    const shellForm: OvertimeFormWithItems = {
+      id: 'form-shell-reset',
+      form_code: 'TC-20261130',
+      department: 'Bộ phận Kỹ thuật',
+      overtime_date: '2026-11-30',
+      overtime_dates: ['2026-11-30'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 2,
+      status: 'Đã lưu',
+      created_at: '2026-11-30T08:00:00.000Z',
+      deleted_at: null,
+      items: [],
+    };
+    const resetForm = buildUpdatedOvertimeForm(shellForm, {
+      department: 'Bộ phận Kỹ thuật',
+      overtimeDate: '2026-11-30',
+      blocks: emptyBlocks,
+      employees: emps,
+    });
+    assert.equal(resetForm.status, 'Mới tạo');
+    assert.equal(resetForm.total_blocks, 0);
+    assert.equal(resetForm.total_participants, 0);
+    assert.equal(resetForm.total_hours, 0);
+    assert.equal(resetForm.items.length, 0);
+  });
+
+  it('switches prev_day edit seeds accurately between D-1 and D-2 without mixing dates or custom overrides', () => {
+    const emps: Employee[] = [
+      { ...sampleEmployees[0], id: 'e-1', employeeCode: 'NV01', fullName: 'NV Một', department: 'ST' },
+      { ...sampleEmployees[0], id: 'e-2', employeeCode: 'NV02', fullName: 'NV Hai', department: 'PE' },
+    ];
+    const empMap = new Map(emps.map((e) => [e.id, e]));
+    const prevDef = OVERTIME_STANDARD_GROUPS.find((g) => g.id === 'prev_day')!;
+
+    const blocks: OvertimeBlockInput[] = [
+      {
+        id: 'blk-d2',
+        overtimeDate: '2026-11-28',
+        reasonVi: 'Phát sinh hôm kia',
+        reasonKr: '그저께 추가 잔업',
+        startTime: '16:10',
+        endTime: '19:10',
+        selectedEmployeeIds: ['e-2'],
+        participants: [
+          { employeeId: 'e-2', startTime: '16:10', endTime: '20:10' },
+        ],
+      },
+      {
+        id: 'blk-d1',
+        overtimeDate: '2026-11-29',
+        reasonVi: 'Phát sinh hôm qua',
+        reasonKr: '어제 추가 잔업',
+        startTime: '16:10',
+        endTime: '18:10',
+        selectedEmployeeIds: ['e-1'],
+        participants: [
+          { employeeId: 'e-1', startTime: '16:10', endTime: '18:10' },
+        ],
+      },
+    ];
+
+    const seedD1 = extractStandardGroupEditSeed({
+      blocks,
+      groupDef: prevDef,
+      shellOvertimeDate: '2026-11-30',
+      employeeMap: empMap,
+      preferredPriorDate: '2026-11-29',
+    });
+    assert.ok(seedD1);
+    assert.equal(seedD1.overtimeDate, '2026-11-29');
+    assert.deepEqual(seedD1.editingBlockIndices, [1]);
+    assert.deepEqual(seedD1.selectedEmployeeIds, ['e-1']);
+    assert.equal(seedD1.reasonVi, 'Phát sinh hôm qua');
+
+    const seedD2 = extractStandardGroupEditSeed({
+      blocks,
+      groupDef: prevDef,
+      shellOvertimeDate: '2026-11-30',
+      employeeMap: empMap,
+      preferredPriorDate: '2026-11-28',
+    });
+    assert.ok(seedD2);
+    assert.equal(seedD2.overtimeDate, '2026-11-28');
+    assert.deepEqual(seedD2.editingBlockIndices, [0]);
+    assert.deepEqual(seedD2.selectedEmployeeIds, ['e-2']);
+    assert.equal(seedD2.reasonVi, 'Phát sinh hôm kia');
+    assert.equal(seedD2.startTime, '16:10');
+    assert.equal(seedD2.endTime, '20:10');
+  });
 });
+
 
 

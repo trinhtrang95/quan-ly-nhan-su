@@ -299,9 +299,9 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   const activeBlocks = useMemo(
     () =>
       activePreviewForm
-        ? reconstructBlocksFromItems(activePreviewForm.items || [])
+        ? reconstructBlocksFromItems(activePreviewForm.items || [], employees)
         : [],
-    [activePreviewForm]
+    [activePreviewForm, employees]
   );
 
   const groupStatusMap = useMemo(
@@ -531,6 +531,15 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
     editingBlockIndices: number[]
   ) => {
     if (!activePreviewForm || !onUpdateFormBlocks) return;
+    if (
+      payload.selectedEmployeeIds.length === 0 &&
+      editingBlockIndices.length === 0
+    ) {
+      setActiveRegModalMode(null);
+      setEditingModalSeed(null);
+      return;
+    }
+
     const groupDef =
       (editingModalSeed
         ? OVERTIME_STANDARD_GROUPS.find((g) => g.id === editingModalSeed.groupId)
@@ -577,9 +586,13 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
       setActiveRegModalMode(null);
       setEditingModalSeed(null);
       onShowToast?.(
-        `Đã cập nhật nhóm ${groupDef.label} trên phiếu ${formatOvertimeFormCodeDisplay(
-          updated.form_code
-        )}.`
+        payload.selectedEmployeeIds.length === 0
+          ? `Đã đặt lại nhóm ${groupDef.label} về "Không tăng ca" trên phiếu ${formatOvertimeFormCodeDisplay(
+              updated.form_code
+            )}.`
+          : `Đã cập nhật nhóm ${groupDef.label} trên phiếu ${formatOvertimeFormCodeDisplay(
+              updated.form_code
+            )}.`
       );
     } catch (error) {
       handleSupabaseError(error);
@@ -648,7 +661,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
         return;
       }
 
-      const blocks = reconstructBlocksFromItems(freshForm.items);
+      const blocks = reconstructBlocksFromItems(freshForm.items, employees);
       if (blocks.length === 0) {
         onShowToast?.('Phiếu không có dữ liệu nhân sự để xuất Excel.');
         return;
