@@ -135,16 +135,16 @@ export const OvertimeA4PreviewSheet = React.forwardRef<
         <th className="border border-black px-2 py-0.5 font-normal">
           Lý do làm thêm
         </th>
-        <th className="w-[66px] border border-black px-0 py-0.5 text-[9px] font-normal whitespace-nowrap">
+        <th className="w-[70px] border border-black px-0.5 py-0.5 text-[9px] font-normal whitespace-nowrap">
           Giờ bắt đầu
         </th>
-        <th className="w-[66px] border border-black px-0 py-0.5 text-[9px] font-normal whitespace-nowrap">
+        <th className="w-[70px] border border-black px-0.5 py-0.5 text-[9px] font-normal whitespace-nowrap">
           Giờ kết thúc
         </th>
-        <th className="w-[88px] border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
+        <th className="w-[84px] border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
           Tổng thời gian
         </th>
-        <th className="w-[62px] border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
+        <th className="w-[58px] border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
           Ký nhận
         </th>
       </tr>
@@ -177,10 +177,10 @@ export const OvertimeA4PreviewSheet = React.forwardRef<
       <col className="w-[32px]" />
       <col className="w-[175px]" />
       <col />
-      <col className="w-[66px]" />
-      <col className="w-[66px]" />
-      <col className="w-[88px]" />
-      <col className="w-[62px]" />
+      <col className="w-[70px]" />
+      <col className="w-[70px]" />
+      <col className="w-[84px]" />
+      <col className="w-[58px]" />
     </colgroup>
   );
 
@@ -189,8 +189,7 @@ export const OvertimeA4PreviewSheet = React.forwardRef<
       ref={ref}
       id={isPrintableTarget ? 'printable-overtime-sheet' : undefined}
       style={{
-        fontFamily:
-          "'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', Arial, Helvetica, sans-serif",
+        fontFamily: "'Times New Roman', Times, serif",
       }}
       data-testid={
         variant === 'inline'
@@ -233,54 +232,54 @@ export const OvertimeA4PreviewSheet = React.forwardRef<
               <col className="w-[60px]" />
               <col className="w-[60px]" />
             </colgroup>
-            <thead>
+            <tbody>
+              {/* Tầng 1: Cột 1 gộp dọc 3 tầng (결/xác/nhận/재) + Tiêu đề tiếng Hàn có viền dưới nét đứt */}
               <tr>
-                <th className="border border-black px-1 py-0.5 font-normal">
-                  결
+                <th
+                  rowSpan={3}
+                  className="border border-black px-0.5 py-1 font-normal text-[11px] leading-[1.35] align-middle text-center"
+                >
+                  <div>결</div>
+                  <div>xác</div>
+                  <div>nhận</div>
+                  <div>재</div>
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal">
+                <th className="border-t border-l border-r border-b [border-bottom-style:dashed] border-black px-1 py-0.5 font-normal">
                   작성
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal">
+                <th className="border-t border-l border-r border-b [border-bottom-style:dashed] border-black px-1 py-0.5 font-normal">
                   검사
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal">
+                <th className="border-t border-l border-r border-b [border-bottom-style:dashed] border-black px-1 py-0.5 font-normal">
                   검사
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal">
+                <th className="border-t border-l border-r border-b [border-bottom-style:dashed] border-black px-1 py-0.5 font-normal">
                   검사
                 </th>
-                <th className="border border-black px-1 py-0.5 font-normal">
+                <th className="border-t border-l border-r border-b [border-bottom-style:dashed] border-black px-1 py-0.5 font-normal">
                   승인
                 </th>
               </tr>
-              <tr className="text-[10px]">
-                <th className="border border-black px-0.5 py-0.5 font-normal">
-                  xác
-                </th>
-                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
+              {/* Tầng 2: Tiêu đề tiếng Việt có viền dưới nét liền */}
+              <tr>
+                <th className="border-t-0 border-l border-r border-b border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Người lập
                 </th>
-                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
+                <th className="border-t-0 border-l border-r border-b border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Kiểm tra
                 </th>
-                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
+                <th className="border-t-0 border-l border-r border-b border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Kiểm tra
                 </th>
-                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
+                <th className="border-t-0 border-l border-r border-b border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Kiểm tra
                 </th>
-                <th className="border border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
+                <th className="border-t-0 border-l border-r border-b border-black px-0.5 py-0.5 font-normal whitespace-nowrap">
                   Phê duyệt
                 </th>
               </tr>
-            </thead>
-            <tbody>
-              <tr className={density.signatureRowHeightClass}>
-                <td className="border border-black px-1 align-bottom pb-1 text-[10px]">
-                  <div>nhận</div>
-                  <div className="border-t border-black mt-0.5 pt-0.5">재</div>
-                </td>
+              {/* Tầng 3: Ô ký tên trống cao đồng nhất 42px */}
+              <tr className="h-[42px]">
                 <td className="border border-black" />
                 <td className="border border-black" />
                 <td className="border border-black" />

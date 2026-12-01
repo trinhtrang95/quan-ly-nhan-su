@@ -14,7 +14,7 @@ import {
 } from './overtimeFormsService';
 
 export const OVERTIME_CANVAS_FONT_FAMILY =
-  "'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', Arial, Helvetica, sans-serif";
+  "'Times New Roman', Times, serif";
 
 export const OVERTIME_ZALO_COPY_SUCCESS_MESSAGE =
   'Đã copy ảnh phiếu tăng ca! Bạn chỉ cần mở Zalo và bấm Ctrl + V để gửi lên nhóm.';
@@ -287,10 +287,10 @@ export async function renderOvertimeFormToPngBlob(
   const TABLE_HEADER_ROW_H = 22;
   const SIG_COLS = [40, 60, 60, 60, 60, 60];
   const SIG_W = SIG_COLS.reduce((a, b) => a + b, 0); // 340px
-  const SIG_ROW_1_H = 22;
-  const SIG_ROW_2_H = 22;
-  const SIG_ROW_3_H = 48;
-  const SIG_TOTAL_H = SIG_ROW_1_H + SIG_ROW_2_H + SIG_ROW_3_H; // 92px
+  const SIG_ROW_1_H = 20;
+  const SIG_ROW_2_H = 20;
+  const SIG_ROW_3_H = 42;
+  const SIG_TOTAL_H = SIG_ROW_1_H + SIG_ROW_2_H + SIG_ROW_3_H; // 82px
 
   const model = buildOvertimeTvPsgc2022RenderModel(params);
 
@@ -418,7 +418,7 @@ export async function renderOvertimeFormToPngBlob(
   ctx.textAlign = 'left';
   ctx.fillText('Transon Viet nam Co., Ltd', PADDING_X, curY + 9);
 
-  ctx.font = makeCanvasFont('bold', 11);
+  ctx.font = makeCanvasFont('normal', 11);
   ctx.textAlign = 'right';
   ctx.fillText('Biểu mẫu số: TV-PSGC2022', PADDING_X + CONTENT_W - 20, curY + 9);
 
@@ -429,14 +429,16 @@ export async function renderOvertimeFormToPngBlob(
 
   ctx.textAlign = 'left';
   ctx.font = makeCanvasFont('bold', 20);
-  ctx.fillText('PHIẾU ĐỀ NGHỊ LÀM THÊM', PADDING_X, curY + 28);
+  ctx.fillText('PHIẾU ĐỀ NGHỊ LÀM THÊM', PADDING_X, curY + 26);
   ctx.font = makeCanvasFont('bold', 16);
-  ctx.fillText('잔업. 특근 신청서', PADDING_X, curY + 54);
+  ctx.fillText('잔업. 특근 신청서', PADDING_X, curY + 52);
 
   // Vẽ khung ngoài bảng ký duyệt
   drawCrispRect(ctx, sigStartX, curY, SIG_W, SIG_TOTAL_H);
 
-  // Đường kẻ ngang bảng ký duyệt
+  // Tầng 1 -> Tầng 2 (cột 2..6): đường kẻ ngang NÉT ĐỨT (1px dashed #000000)
+  ctx.save();
+  ctx.setLineDash([2, 2]);
   drawCrispLine(
     ctx,
     sigStartX + SIG_COLS[0],
@@ -444,40 +446,39 @@ export async function renderOvertimeFormToPngBlob(
     sigStartX + SIG_W,
     curY + SIG_ROW_1_H
   );
+  ctx.restore();
+  ctx.setLineDash([]);
+
+  // Tầng 2 -> Tầng 3 (cột 2..6): đường kẻ ngang NÉT LIỀN (1px solid #000000)
+  // Cột 1 (결/xác/nhận/재) gộp dọc nguyên khối 3 tầng nên tuyệt đối không vẽ đường ngang cắt qua
   drawCrispLine(
     ctx,
-    sigStartX,
+    sigStartX + SIG_COLS[0],
     curY + SIG_ROW_1_H + SIG_ROW_2_H,
     sigStartX + SIG_W,
     curY + SIG_ROW_1_H + SIG_ROW_2_H
   );
 
-  // Đường kẻ dọc bảng ký duyệt
+  // Đường kẻ dọc phân tách 6 cột bảng ký duyệt
   let sx = sigStartX;
   for (let c = 0; c < SIG_COLS.length - 1; c += 1) {
     sx += SIG_COLS[c];
     drawCrispLine(ctx, sx, curY, sx, curY + SIG_TOTAL_H);
   }
 
-  // Nội dung cột 0 ("결 / xác / nhận / 재")
+  // Nội dung Cột 1 ("결 / xác / nhận / 재" căn giữa ngang & dọc trong ô rowSpan=3)
   const col0CenterX = sigStartX + SIG_COLS[0] / 2;
+  const col0Lines = ['결', 'xác', 'nhận', '재'];
+  const col0LineH = 16;
+  const col0BlockH = col0Lines.length * col0LineH;
+  const col0FirstY = curY + (SIG_TOTAL_H - col0BlockH) / 2 + col0LineH / 2;
   ctx.textAlign = 'center';
   ctx.font = makeCanvasFont('normal', 11);
-  ctx.fillText('결', col0CenterX, curY + SIG_ROW_1_H / 2);
-  ctx.fillText('xác', col0CenterX, curY + SIG_ROW_1_H + SIG_ROW_2_H / 2);
+  for (let li = 0; li < col0Lines.length; li += 1) {
+    ctx.fillText(col0Lines[li], col0CenterX, col0FirstY + li * col0LineH);
+  }
 
-  const row3Top = curY + SIG_ROW_1_H + SIG_ROW_2_H;
-  ctx.fillText('nhận', col0CenterX, row3Top + SIG_ROW_3_H * 0.3);
-  drawCrispLine(
-    ctx,
-    sigStartX + 4,
-    row3Top + SIG_ROW_3_H * 0.56,
-    sigStartX + SIG_COLS[0] - 4,
-    row3Top + SIG_ROW_3_H * 0.56
-  );
-  ctx.fillText('재', col0CenterX, row3Top + SIG_ROW_3_H * 0.78);
-
-  // Nội dung 5 cột còn lại
+  // Nội dung 5 cột còn lại (Tầng 1 tiếng Hàn, Tầng 2 tiếng Việt, Tầng 3 ô ký 42px)
   const sigKrHeaders = ['작성', '검사', '검사', '검사', '승인'];
   const sigViHeaders = [
     'Người lập',
@@ -500,8 +501,8 @@ export async function renderOvertimeFormToPngBlob(
       sigViHeaders[i],
       'normal',
       11,
-      9,
-      w - 6
+      9.5,
+      w - 4
     );
     ctx.fillText(
       sigViHeaders[i],

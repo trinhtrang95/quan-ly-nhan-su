@@ -383,6 +383,7 @@ export class OvertimeExportService {
 
       worksheet.mergeCells(`${col}4:${col}6`);
       const cellSign = worksheet.getCell(`${col}4`);
+      cellSign.font = { name: FONT_NAME, size: 9.5 };
       cellSign.border = THIN_BLACK_BORDER;
     }
 
