@@ -345,3 +345,44 @@ export function buildDepartmentCodeFromName(name: string): string {
     .toUpperCase()
     .slice(0, 6);
 }
+
+function isIotGroup(group: Pick<DepartmentGroup, 'name' | 'code'>): boolean {
+  const nameKey = normalizeKey(group.name);
+  const codeKey = normalizeKey(group.code);
+  return nameKey === 'iot' || codeKey === 'iot';
+}
+
+function isOfficeGroup(group: Pick<DepartmentGroup, 'name' | 'code'>): boolean {
+  const nameKey = normalizeKey(group.name);
+  const codeKey = normalizeKey(group.code);
+  return (
+    nameKey === 'văn phòng' ||
+    nameKey === 'van phong' ||
+    codeKey === 'vp' ||
+    codeKey === 'office'
+  );
+}
+
+/**
+ * Sắp xếp các nhóm cấp 2 thành danh sách cột hiển thị 1 hàng ngang:
+ * - Các nhóm độc lập (VD: JIG/AUTO 2, AUTO 1, Bảo trì, PE, ST) mỗi nhóm 1 cột riêng.
+ * - Gộp 2 nhóm IOT (trên) và Văn Phòng (dưới) thành 1 cột đôi ngoài cùng bên phải.
+ */
+export function buildTier2OrgChartColumns(
+  tier2Groups: DepartmentGroup[]
+): DepartmentGroup[][] {
+  if (!tier2Groups || tier2Groups.length === 0) return [];
+
+  const iotGroups = tier2Groups.filter((g) => isIotGroup(g));
+  const officeGroups = tier2Groups.filter((g) => !isIotGroup(g) && isOfficeGroup(g));
+  const stackedRightGroups = [...iotGroups, ...officeGroups];
+  const independentGroups = tier2Groups.filter(
+    (g) => !isIotGroup(g) && !isOfficeGroup(g)
+  );
+
+  const columns: DepartmentGroup[][] = independentGroups.map((g) => [g]);
+  if (stackedRightGroups.length > 0) {
+    columns.push(stackedRightGroups);
+  }
+  return columns;
+}

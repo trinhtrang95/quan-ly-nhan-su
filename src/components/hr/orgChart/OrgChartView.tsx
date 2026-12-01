@@ -14,6 +14,7 @@ import {
 } from '../../../types/hr';
 import {
   buildDepartmentCodeFromName,
+  buildTier2OrgChartColumns,
   computeHeadcountStatus,
   isEmployeeNewHire,
   isEmployeeProbation,
@@ -83,6 +84,11 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
   } = useMemo(
     () => partitionOrgChartGroups(groups, employees),
     [groups, employees]
+  );
+
+  const tier2Columns = useMemo(
+    () => buildTier2OrgChartColumns(tier2Groups),
+    [tier2Groups]
   );
 
   const drawerEmployee = useMemo(
@@ -172,12 +178,13 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
     const isProbation = isEmployeeProbation(emp, nowRef);
     const isNew = isEmployeeNewHire(emp, nowRef);
     const isLeader = options.isTopTier || isPrimaryLeaderPosition(emp.position);
+    const avatarSize = options.isTopTier ? 'w-9 h-9' : 'w-8 h-8';
 
     const avatarWrapperClass = isProbation
-      ? 'w-9 h-9 rounded-full border-2 border-dashed border-emerald-600 p-0.5 shrink-0 bg-white'
+      ? `${avatarSize} rounded-full border-2 border-dashed border-emerald-600 p-0.5 shrink-0 bg-white`
       : isLeader
-        ? 'w-9 h-9 rounded-full ring-2 ring-amber-400 ring-offset-1 shrink-0 bg-white'
-        : 'w-9 h-9 rounded-full border border-slate-200 shrink-0 bg-white';
+        ? `${avatarSize} rounded-full ring-2 ring-amber-400 ring-offset-1 shrink-0 bg-white`
+        : `${avatarSize} rounded-full border border-slate-200 shrink-0 bg-white`;
 
     return (
       <button
@@ -185,7 +192,9 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
         type="button"
         data-testid={`org-employee-${emp.employeeCode || emp.id}`}
         onClick={() => setSelectedEmployeeId(emp.id)}
-        className="w-full flex items-center gap-3 px-3.5 py-2 rounded-lg hover:bg-slate-50/90 active:bg-slate-100/80 transition-colors text-left cursor-pointer group"
+        className={`w-full flex items-center rounded-lg hover:bg-slate-50/90 active:bg-slate-100/80 transition-colors text-left cursor-pointer group ${
+          options.isTopTier ? 'gap-3 px-3.5 py-2' : 'gap-2 px-2 py-1.5'
+        }`}
       >
         <div className={avatarWrapperClass}>
           <img
@@ -196,8 +205,12 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
           />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[13px] font-bold text-slate-900 truncate group-hover:text-[#14539E] transition-colors">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+            <span
+              className={`${
+                options.isTopTier ? 'text-[13px]' : 'text-[12px]'
+              } font-bold text-slate-900 leading-tight break-words group-hover:text-[#14539E] transition-colors`}
+            >
               {emp.fullName}
             </span>
             {isNew && (
@@ -206,11 +219,11 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
               </span>
             )}
           </div>
-          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+          <div className="text-[11px] text-slate-500 leading-snug mt-0.5 break-words">
             {emp.position || 'Nhân viên'}
           </div>
           {isProbation && (
-            <div className="text-[11px] font-bold text-[#3D6B35] mt-0.5">
+            <div className="text-[11px] font-bold text-[#3D6B35] leading-tight mt-0.5">
               Thử việc
             </div>
           )}
@@ -221,7 +234,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
 
   const renderGroupCard = (
     group: DepartmentGroup,
-    options: { isTopTier?: boolean } = {}
+    options: { isTopTier?: boolean; isStacked?: boolean } = {}
   ) => {
     const members = employeesByGroupId[group.id] || [];
     const targetHeadcount = resolveGroupTargetHeadcount(group, members.length);
@@ -239,12 +252,20 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
         key={group.id}
         data-testid={`org-card-${group.code || group.id}`}
         className={`flex flex-col bg-white rounded-xl shadow-xs overflow-hidden transition-colors ${cardBorderClass} ${
-          options.isTopTier ? 'w-full max-w-[310px] mx-auto' : 'h-full'
+          options.isTopTier
+            ? 'w-full max-w-[300px] mx-auto'
+            : options.isStacked
+              ? 'flex-1'
+              : 'h-full'
         }`}
       >
         {/* Header thẻ nhóm */}
-        <div className="px-4 pt-3.5 pb-3 border-b border-slate-100 text-center">
-          <h3 className="text-sm font-bold text-slate-900 truncate">
+        <div
+          className={`border-b border-slate-100 text-center ${
+            options.isTopTier ? 'px-4 pt-3.5 pb-3' : 'px-2.5 pt-3 pb-2.5'
+          }`}
+        >
+          <h3 className="text-[13px] sm:text-sm font-bold text-slate-900 truncate">
             {group.name}
           </h3>
 
@@ -329,7 +350,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
         </div>
 
         {/* Thân thẻ: Danh sách nhân sự & vị trí đang tuyển */}
-        <div className="flex-1 px-1.5 py-2 space-y-0.5">
+        <div className="flex-1 px-1.5 py-1.5 space-y-0.5">
           {members.map((emp) =>
             renderEmployeeRow(emp, { isTopTier: options.isTopTier })
           )}
@@ -348,21 +369,21 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
                   ? `Thêm nhân sự mới vào nhóm ${group.name}`
                   : 'Chỉ Quản trị viên mới có thể thêm nhân sự mới'
               }
-              className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg text-left transition-colors ${
+              className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${
                 isAdmin
                   ? 'hover:bg-[#EEF3EA]/60 cursor-pointer group'
                   : 'opacity-75 cursor-default'
               }`}
             >
-              <span className="w-9 h-9 rounded-full border-2 border-dashed border-slate-300 group-hover:border-[#4B7F38] flex items-center justify-center text-slate-400 group-hover:text-[#4B7F38] shrink-0 transition-colors">
-                <Plus className="w-4 h-4" />
+              <span className="w-8 h-8 rounded-full border-2 border-dashed border-slate-300 group-hover:border-[#4B7F38] flex items-center justify-center text-slate-400 group-hover:text-[#4B7F38] shrink-0 transition-colors">
+                <Plus className="w-3.5 h-3.5" />
               </span>
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-slate-500 group-hover:text-[#2F4F2F] transition-colors">
+                <div className="text-[11px] font-medium text-slate-500 group-hover:text-[#2F4F2F] leading-tight transition-colors">
                   + Còn trống / Đang tuyển
                 </div>
                 {stats.shortage > 1 && (
-                  <div className="text-[11px] text-slate-400 tabular-nums">
+                  <div className="text-[10px] text-slate-400 tabular-nums mt-0.5">
                     Còn {stats.shortage} vị trí chưa lấp đầy
                   </div>
                 )}
@@ -398,7 +419,20 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
     );
   };
 
-  const firstRowCount = Math.min(4, tier2Groups.length);
+  const colCount = tier2Columns.length;
+  const firstRowCount = Math.min(6, colCount);
+  const tier2GridColsClass =
+    firstRowCount === 1
+      ? 'grid-cols-1'
+      : firstRowCount === 2
+        ? 'grid-cols-2'
+        : firstRowCount === 3
+          ? 'grid-cols-3'
+          : firstRowCount === 4
+            ? 'grid-cols-4'
+            : firstRowCount === 5
+              ? 'grid-cols-5'
+              : 'grid-cols-6';
 
   return (
     <div className="space-y-6 pb-8">
@@ -434,8 +468,12 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
       </div>
 
       {/* Không gian Sơ đồ tổ chức */}
-      <div className="w-full overflow-x-auto pt-2">
-        <div className="min-w-0 flex flex-col items-center">
+      <div className="w-full overflow-x-auto pt-2 pb-2">
+        <div
+          className={`flex flex-col items-center ${
+            firstRowCount >= 6 ? 'min-w-[1060px] w-full' : 'min-w-0 w-full'
+          }`}
+        >
           {/* Nút gốc trên cùng (Root Node) */}
           <div
             data-testid="org-chart-root-node"
@@ -463,8 +501,8 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
             </>
           )}
 
-          {/* Đường kẻ nhánh phân tầng từ Khối Cấp 1 xuống Lưới Khối Cấp 2 */}
-          {tier2Groups.length > 0 && (
+          {/* Đường kẻ nhánh phân tầng từ Khối Cấp 1 xuống Lưới 6 cột trên 1 hàng ngang */}
+          {colCount > 0 && (
             <div className="w-full">
               {/* Thân dọc trung tâm */}
               <div
@@ -472,18 +510,10 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
                 className="w-[1.5px] h-6 bg-[#B8C7AE] mx-auto"
               />
 
-              {/* Thanh ngang phân nhánh desktop khớp chính xác tâm các cột */}
+              {/* Thanh ngang phân nhánh nối tâm cả 6 cột (gap-3 = 12px => nửa gap = 6px / 1.5) */}
               <div
                 aria-hidden="true"
-                className={`hidden lg:grid gap-5 ${
-                  firstRowCount === 1
-                    ? 'lg:grid-cols-1'
-                    : firstRowCount === 2
-                      ? 'lg:grid-cols-2'
-                      : firstRowCount === 3
-                        ? 'lg:grid-cols-3'
-                        : 'lg:grid-cols-4'
-                }`}
+                className={`grid gap-3 ${tier2GridColsClass}`}
               >
                 {Array.from({ length: firstRowCount }).map((_, idx) => {
                   const isOnly = firstRowCount === 1;
@@ -495,10 +525,10 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
                         <div
                           className={`absolute top-0 border-t-[1.5px] border-[#B8C7AE] ${
                             isFirst
-                              ? 'left-1/2 -right-2.5'
+                              ? 'left-1/2 -right-1.5'
                               : isLast
-                                ? '-left-2.5 right-1/2'
-                                : '-left-2.5 -right-2.5'
+                                ? '-left-1.5 right-1/2'
+                                : '-left-1.5 -right-1.5'
                           }`}
                         />
                       )}
@@ -508,9 +538,26 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
                 })}
               </div>
 
-              {/* Lưới thẻ Nhóm Khối Cấp 2 */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-                {tier2Groups.map((grp) => renderGroupCard(grp))}
+              {/* Lưới thẻ Nhóm Khối Cấp 2: đúng 6 cột trên 1 hàng ngang (IOT + Văn Phòng xếp dọc ở cột 6) */}
+              <div
+                data-testid="org-chart-tier2-grid"
+                className={`grid gap-3 items-stretch ${tier2GridColsClass}`}
+              >
+                {tier2Columns.map((colGroups, colIdx) =>
+                  colGroups.length > 1 ? (
+                    <div
+                      key={`org-col-stacked-${colIdx}`}
+                      data-testid="org-col-stacked-iot-office"
+                      className="flex flex-col gap-3 h-full"
+                    >
+                      {colGroups.map((grp) =>
+                        renderGroupCard(grp, { isStacked: true })
+                      )}
+                    </div>
+                  ) : (
+                    renderGroupCard(colGroups[0])
+                  )
+                )}
               </div>
             </div>
           )}

@@ -160,3 +160,27 @@ test('buildDepartmentCodeFromName generates concise uppercase department codes',
   assert.equal(buildDepartmentCodeFromName('Quản lý chất lượng'), 'QLCL');
   assert.equal(buildDepartmentCodeFromName('Logistics'), 'LOGIS');
 });
+
+test('buildTier2OrgChartColumns separates IOT and Văn Phòng into the 6th stacked column', async () => {
+  const { buildTier2OrgChartColumns } = await import('./orgChartLogic');
+  const groups: DepartmentGroup[] = [
+    { id: '1', name: 'JIG/AUTO 2', code: 'JIG2', color: '#0D9488', sortOrder: 1, headcount: 8 },
+    { id: '2', name: 'AUTO 1', code: 'AUTO1', color: '#0284C7', sortOrder: 2, headcount: 5 },
+    { id: '3', name: 'Bảo trì', code: 'ME', color: '#7C3AED', sortOrder: 3, headcount: 8 },
+    { id: '4', name: 'PE', code: 'PE', color: '#D97706', sortOrder: 4, headcount: 5 },
+    { id: '5', name: 'ST', code: 'ST', color: '#E11D48', sortOrder: 5, headcount: 3 },
+    { id: '6', name: 'IOT', code: 'IOT', color: '#16A34A', sortOrder: 6, headcount: 1 },
+    { id: '7', name: 'Văn Phòng', code: 'VP', color: '#64748B', sortOrder: 7, headcount: 2 },
+  ];
+
+  const cols = buildTier2OrgChartColumns(groups);
+  assert.equal(cols.length, 6);
+  assert.deepEqual(
+    cols.slice(0, 5).map((col) => col.map((g) => g.name)),
+    [['JIG/AUTO 2'], ['AUTO 1'], ['Bảo trì'], ['PE'], ['ST']]
+  );
+  assert.deepEqual(
+    cols[5].map((g) => g.name),
+    ['IOT', 'Văn Phòng']
+  );
+});
