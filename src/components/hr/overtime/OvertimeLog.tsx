@@ -2339,7 +2339,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
           data-testid="export-image-modal"
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-5 no-print"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-[880px] max-h-[92vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-[880px] max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="w-9 h-9 rounded-lg bg-blue-50 border border-[#14539E]/20 text-[#14539E] flex items-center justify-center shrink-0">
@@ -2377,7 +2377,10 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
               </button>
             </div>
 
-            <div className="bg-slate-100/90 p-4 flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-start gap-3">
+            <div
+              data-testid="export-image-scroll-body"
+              className="flex-1 min-h-0 overflow-y-auto p-4 bg-slate-100 flex justify-center items-start"
+            >
               {isCapturingImage && !capturedImageState ? (
                 <div className="py-16 flex flex-col items-center justify-center gap-3 text-slate-600">
                   <Loader2 className="w-7 h-7 animate-spin text-[#14539E]" />
@@ -2402,16 +2405,14 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
                   </button>
                 </div>
               ) : capturedImageState ? (
-                <div className="bg-white border border-slate-200 shadow-sm rounded-lg overflow-hidden max-w-full">
-                  <img
-                    src={capturedImageState.objectUrl}
-                    alt={`Ảnh phiếu tăng ca ${formatOvertimeFormCodeDisplay(
-                      imageExportTargetForm.form_code
-                    )}`}
-                    data-testid="export-image-preview-img"
-                    className="block w-full max-w-[794px] h-auto bg-white"
-                  />
-                </div>
+                <img
+                  src={capturedImageState.objectUrl}
+                  alt={`Ảnh phiếu tăng ca ${formatOvertimeFormCodeDisplay(
+                    imageExportTargetForm.form_code
+                  )}`}
+                  data-testid="export-image-preview-img"
+                  className="w-full max-w-[794px] h-auto shadow-md bg-white block shrink-0"
+                />
               ) : null}
             </div>
 
