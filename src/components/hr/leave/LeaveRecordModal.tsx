@@ -22,6 +22,7 @@ import {
 } from '../../../types/hr';
 import {
   calculateLeaveAccrualBreakdown,
+  getYearMonth,
   sortEmployees,
 } from '../../../utils/hrCalculations';
 import {
@@ -151,12 +152,15 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
   }, []);
 
   const targetYear =
-    defaultYear || new Date(startDate || Date.now()).getFullYear() || 2026;
+    defaultYear ||
+    (startDate ? getYearMonth(startDate).year : new Date().getFullYear());
 
   const remainingLeaveMap = useMemo(() => {
     const map = new Map<string, number>();
     if (employees.length === 0) return map;
-    const currentMonth = targetYear === 2026 ? 11 : new Date().getMonth() + 1;
+    const now = new Date();
+    const currentMonth =
+      targetYear === now.getFullYear() ? now.getMonth() + 1 : 12;
     for (const emp of employees) {
       const breakdown = calculateLeaveAccrualBreakdown(
         emp,
@@ -164,7 +168,9 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
         targetYear,
         currentMonth,
         undefined,
-        12
+        12,
+        undefined,
+        now
       );
       map.set(emp.id, breakdown.remainingAnnualLeave);
     }

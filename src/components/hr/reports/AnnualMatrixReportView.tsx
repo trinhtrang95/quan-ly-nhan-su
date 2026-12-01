@@ -62,33 +62,33 @@ interface AnnualMatrixReportViewProps {
   ) => void;
 }
 
-const MONTH_DROPDOWN_OPTIONS: { value: string; label: string }[] = [
-  { value: '2026-12', label: 'Tháng 12/2026' },
-  { value: '2026-11', label: 'Tháng 11/2026' },
-  { value: '2026-10', label: 'Tháng 10/2026' },
-  { value: '2026-09', label: 'Tháng 09/2026' },
-  { value: '2026-08', label: 'Tháng 08/2026' },
-  { value: '2026-07', label: 'Tháng 07/2026' },
-  { value: '2026-06', label: 'Tháng 06/2026' },
-  { value: '2026-05', label: 'Tháng 05/2026' },
-  { value: '2026-04', label: 'Tháng 04/2026' },
-  { value: '2026-03', label: 'Tháng 03/2026' },
-  { value: '2026-02', label: 'Tháng 02/2026' },
-  { value: '2026-01', label: 'Tháng 01/2026' },
-  { value: '2025-12', label: 'Tháng 12/2025' },
-  { value: '2025-11', label: 'Tháng 11/2025' },
-  { value: '2025-10', label: 'Tháng 10/2025' },
-];
+function buildMonthDropdownOptions(): { value: string; label: string }[] {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+  const options: { value: string; label: string }[] = [];
+  const startTotalMonths = Math.max(currentYear * 12 + (currentMonth - 1), 2026 * 12 + 11);
+  const endTotalMonths = 2025 * 12 + 9; // 2025-10
+  for (let tm = startTotalMonths; tm >= endTotalMonths; tm -= 1) {
+    const y = Math.floor(tm / 12);
+    const m = (tm % 12) + 1;
+    const mStr = String(m).padStart(2, '0');
+    options.push({
+      value: `${y}-${mStr}`,
+      label: `Tháng ${mStr}/${y}`,
+    });
+  }
+  return options;
+}
+
+const MONTH_DROPDOWN_OPTIONS: { value: string; label: string }[] =
+  buildMonthDropdownOptions();
 
 function getDefaultYearMonth(): string {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
-  const candidate = `${y}-${m}`;
-  if (MONTH_DROPDOWN_OPTIONS.some((opt) => opt.value === candidate)) {
-    return candidate;
-  }
-  return '2026-11';
+  return `${y}-${m}`;
 }
 
 export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
@@ -131,7 +131,9 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
   );
 
   // Annual Matrix filters
-  const [reportYear, setReportYear] = useState<number>(2026);
+  const [reportYear, setReportYear] = useState<number>(() =>
+    new Date().getFullYear()
+  );
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<MatrixViewMode>('all');
 
@@ -172,9 +174,10 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
   // Parse selectedYearMonth -> year & month
   const { parsedMonthYear, parsedMonthNum, formattedMonthTitle } =
     useMemo(() => {
-      const parts = (selectedYearMonth || '2026-11').split('-');
-      const y = Number(parts[0]) || 2026;
-      const m = Number(parts[1]) || 11;
+      const now = new Date();
+      const parts = (selectedYearMonth || getDefaultYearMonth()).split('-');
+      const y = Number(parts[0]) || now.getFullYear();
+      const m = Number(parts[1]) || now.getMonth() + 1;
       const mPadded = String(m).padStart(2, '0');
       return {
         parsedMonthYear: y,
@@ -930,9 +933,11 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
                     onChange={(e) => setReportYear(Number(e.target.value))}
                     className="w-full h-8 px-2.5 py-1 text-xs font-mono font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] focus:ring-2 focus:ring-[#14539E]/20 cursor-pointer"
                   >
-                    <option value={2026}>Năm 2026</option>
-                    <option value={2025}>Năm 2025</option>
-                    <option value={2027}>Năm 2027</option>
+                    {[reportYear, reportYear - 1, reportYear + 1].map((yr) => (
+                      <option key={yr} value={yr}>
+                        Năm {yr}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

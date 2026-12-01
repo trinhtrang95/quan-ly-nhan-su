@@ -51,8 +51,31 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
   onChangeDefaultAnnualLeaveQuota,
   onImportOpeningBalances,
 }) => {
-  const currentYear = 2026;
-  const currentMonth = 11;
+  const [now, setNow] = useState<Date>(() => new Date());
+  const currentYear = now.getFullYear();
+  const currentMonth = now.getMonth() + 1;
+
+  // Tự động cập nhật ngay khi đồng hồ hệ thống bước sang ngày/tháng/năm mới (kể cả từ 00:00 ngày mùng 1)
+  useEffect(() => {
+    const syncClockIfNeeded = () => {
+      const fresh = new Date();
+      setNow((prev) =>
+        prev.getFullYear() !== fresh.getFullYear() ||
+        prev.getMonth() !== fresh.getMonth() ||
+        prev.getDate() !== fresh.getDate()
+          ? fresh
+          : prev
+      );
+    };
+    const timer = window.setInterval(syncClockIfNeeded, 60_000);
+    window.addEventListener('focus', syncClockIfNeeded);
+    document.addEventListener('visibilitychange', syncClockIfNeeded);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncClockIfNeeded);
+      document.removeEventListener('visibilitychange', syncClockIfNeeded);
+    };
+  }, []);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
@@ -69,6 +92,7 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
 
   // Đồng bộ thời gian thực khi thay đổi quy định ở modal "Quy định phép năm" hoặc khi Chốt số dư đầu kỳ
   useEffect(() => {
+    setLeaveBalancesMap(loadLeaveBalancesMap(currentYear));
     const handlePolicyChange = (e: Event) => {
       const detail = (e as CustomEvent<LeavePolicyConfig>).detail;
       if (detail) {
@@ -155,14 +179,15 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
         currentMonth,
         leavePolicy,
         baseQuota,
-        leaveBalancesMap
+        leaveBalancesMap,
+        now
       );
 
       const joinDateFormatted = formatDateVN(effectiveJoinDate) || '-';
       const seniorityText =
-        breakdown.seniorityText || calculateSeniorityText(effectiveJoinDate);
+        breakdown.seniorityText || calculateSeniorityText(effectiveJoinDate, now);
       const totalQuota =
-        breakdown.annualQuota || calculateTotalQuota(effectiveJoinDate, baseQuota);
+        breakdown.annualQuota || calculateTotalQuota(effectiveJoinDate, baseQuota, now);
 
       return {
         employee: effectiveEmp,
@@ -189,6 +214,7 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
     defaultAnnualLeaveQuota,
     currentYear,
     currentMonth,
+    now,
   ]);
 
   const fmtZero = (val: number) => formatNumberVN(val, true);
@@ -204,6 +230,11 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
             Tổng số: <strong className="font-semibold text-slate-700">{formatNumberVN(fundRows.length)}</strong> nhân sự
+            {' · '}
+            Tích lũy đến tháng{' '}
+            <strong className="font-semibold text-[#14539E] font-mono">
+              {String(currentMonth).padStart(2, '0')}/{currentYear}
+            </strong>
           </p>
         </div>
 

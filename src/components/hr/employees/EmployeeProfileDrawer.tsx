@@ -63,7 +63,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
   onDeleteEmployee,
   onInspectAttachment,
 }) => {
-  const currentYear = 2026;
+  const currentYear = new Date().getFullYear();
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -119,7 +119,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
       },
       recentRecords: empRecords,
     };
-  }, [employee, records]);
+  }, [employee, records, currentYear]);
 
   if (!employee) return null;
 

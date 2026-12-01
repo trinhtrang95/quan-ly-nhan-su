@@ -35,8 +35,8 @@ export const OpeningBalanceImportModal: React.FC<
   employees,
   records = [],
   defaultAnnualLeaveQuota = 12,
-  currentMonth = 11,
-  currentYear = 2026,
+  currentMonth = new Date().getMonth() + 1,
+  currentYear = new Date().getFullYear(),
   onClose,
   onConfirmImport,
 }) => {
@@ -83,7 +83,7 @@ export const OpeningBalanceImportModal: React.FC<
   const handleLoadSamplePreview = () => {
     setErrorMsg(null);
     setUnmatchedCodes([]);
-    setSelectedFileName('Mau_Chot_So_Du_Phep_Dau_Ky_2026.csv');
+    setSelectedFileName(`Mau_Chot_So_Du_Phep_Dau_Ky_${currentYear}.csv`);
     const sampleRows: OpeningBalanceImportRow[] = employees.map((emp) => ({
       employee: emp,
       employeeCode: emp.employeeCode,

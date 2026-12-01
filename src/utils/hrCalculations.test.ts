@@ -532,7 +532,7 @@ test('Go-Live Tháng 11/2026: Chốt số dư phép đầu kỳ (Tồn 2025 = 2,
   clearLeaveBalancesStorage();
 });
 
-test('Kịch bản kiểm thử (Acceptance Criteria): Nguyễn Thị Mai (Tồn năm trước = 0, Tích lũy = 1 -> Tổng = 1). Tạo đơn nghỉ 1 ngày trong tháng 11 -> Đã nghỉ = 1, Còn lại = 0. Form Đơn nghỉ nhận giá trị Còn lại = 0', async () => {
+test('Kịch bản kiểm thử (Acceptance Criteria): Nguyễn Thị Mai (Tồn năm trước = 0, Tích lũy = 1 -> Tổng = 1). Tạo đơn nghỉ 1 ngày -> Đã nghỉ = 1, Còn lại = 0; NV mới tháng 11 thử việc = 0', async () => {
   const { calculateLeaveAccrualBreakdown } = await import('./hrCalculations');
 
   const maiEmp: Employee = {
@@ -540,12 +540,13 @@ test('Kịch bản kiểm thử (Acceptance Criteria): Nguyễn Thị Mai (Tồn
     id: 'emp-mai-test',
     employeeCode: 'NV999',
     fullName: 'Nguyễn Thị Mai',
-    joinDate: '2026-01-01',
+    joinDate: '2025-01-01',
+    join_date: '2025-01-01',
     standardAnnualLeave: 12,
     carriedOverLeave: 0,
   };
 
-  // Up to month 1 with upfront quota 1 (or monthly with quota=12 in month 1: 12/12 * 1 = 1)
+  // Tháng 1 với nhân sự đã qua thử việc (vào từ năm trước): 12/12 * 1 = 1 ngày tích lũy
   const breakdownBefore = calculateLeaveAccrualBreakdown(
     maiEmp,
     [],
@@ -561,40 +562,51 @@ test('Kịch bản kiểm thử (Acceptance Criteria): Nguyễn Thị Mai (Tồn
   assert.equal(breakdownBefore.usedAnnualLeaveDays, 0);
   assert.equal(breakdownBefore.remainingAnnualLeave, 1);
 
-  // Thao tác 1: HR tạo 1 đơn nghỉ phép năm (Số ngày = 1) cho Mai vào tháng 11
+  // Thao tác 1: HR tạo 1 đơn nghỉ phép năm (Số ngày = 1) cho Mai -> Còn lại = 0
   const recordsWithMaiLeave = [
     {
       id: 'rec-mai-1',
       employeeId: 'emp-mai-test',
       type: 'annual_leave' as const,
-      startDate: '2026-11-15',
-      endDate: '2026-11-15',
+      startDate: '2026-01-15',
+      endDate: '2026-01-15',
       amount: 1,
       reason: 'Nghỉ phép năm',
-      createdAt: '2026-11-15',
+      createdAt: '2026-01-15',
       approvedBy: 'Admin',
     },
   ];
 
+  const breakdownAfter = calculateLeaveAccrualBreakdown(
+    maiEmp,
+    recordsWithMaiLeave,
+    2026,
+    1,
+    { accrualMode: 'monthly', allowCarryOver: false },
+    12
+  );
+
+  assert.equal(breakdownAfter.carriedOverLeaveDays, 0);
+  assert.equal(breakdownAfter.accruedLeaveDays, 1);
+  assert.equal(breakdownAfter.totalLeaveFund, 1);
+  assert.equal(breakdownAfter.usedAnnualLeaveDays, 1);
+  assert.equal(breakdownAfter.remainingAnnualLeave, 0);
+
+  // Nhân sự mới vào ngày 01/11/2026 vẫn trong 2 tháng thử việc tại tháng 11 -> Tích lũy = 0
   const maiJoinNov: Employee = {
     ...maiEmp,
     joinDate: '2026-11-01',
+    join_date: '2026-11-01',
   };
-
-  const breakdownAfter = calculateLeaveAccrualBreakdown(
+  const probationNov = calculateLeaveAccrualBreakdown(
     maiJoinNov,
-    recordsWithMaiLeave,
+    [],
     2026,
     11,
     { accrualMode: 'monthly', allowCarryOver: true },
     12
   );
-
-  assert.equal(breakdownAfter.carriedOverLeaveDays, 0);
-  assert.equal(breakdownAfter.accruedLeaveDays, 1); // 12/12 * 1 tháng = 1
-  assert.equal(breakdownAfter.totalLeaveFund, 1); // 1 + 0 = 1
-  assert.equal(breakdownAfter.usedAnnualLeaveDays, 1); // Đã nghỉ = 1
-  assert.equal(breakdownAfter.remainingAnnualLeave, 0); // 1 - 1 = 0
+  assert.equal(probationNov.accruedLeaveDays, 0);
 });
 
 test('Kiểm thử Nguyễn Thị Mai: Chốt số đầu kỳ đã nghỉ 10 ngày (đến 31/10) + 1 ngày nghỉ ngày 16/11 (kể cả khi đơn 16/11 đã tồn tại trước khi import) -> Tổng đã nghỉ = 11', async () => {
@@ -760,6 +772,215 @@ test('calculateSeniorityText & calculateTotalQuota: Luật Lao động 5 năm + 
   assert.equal(monthlySenior.accruedLeaveDays, 13);
   assert.equal(monthlySenior.totalLeaveFund, 14); // 13 + 1 carried over
 });
+
+test('Quỹ phép năm tự động cập nhật ngay ngày mùng 1 sang tháng mới (30/11 -> 01/12/2026 nhảy lên 12 tháng tích lũy) và giữ nguyên thử việc / tồn / đã nghỉ', async () => {
+  const {
+    resolveEffectiveAccrualMonth,
+    calculateLeaveAccrualBreakdown,
+    calculateAnnualMatrixReport,
+  } = await import('./hrCalculations');
+
+  const nov30 = new Date(2026, 10, 30, 23, 59, 0);
+  const dec01 = new Date(2026, 11, 1, 0, 1, 0);
+  const jan01Next = new Date(2027, 0, 1, 0, 1, 0);
+
+  // 1. Tự động lấy tháng thực tế của hệ thống khi xem năm hiện tại
+  assert.equal(resolveEffectiveAccrualMonth(2026, undefined, nov30), 11);
+  assert.equal(resolveEffectiveAccrualMonth(2026, undefined, dec01), 12);
+  assert.equal(resolveEffectiveAccrualMonth(2027, undefined, jan01Next), 1);
+  assert.equal(resolveEffectiveAccrualMonth(2026, undefined, jan01Next), 12);
+
+  // 2. Nhân sự làm từ đầu năm (hoặc trước 2026): ngày 01/12/2026 nhảy lên 12 + thâm niên
+  const regularEmp: Employee = {
+    ...INITIAL_EMPLOYEES[0],
+    id: 'emp-dec-regular',
+    employeeCode: 'NV_DEC_1',
+    fullName: 'Trần Văn An',
+    joinDate: '2024-01-10',
+    standardAnnualLeave: 12,
+    carriedOverLeave: 2,
+  };
+  const seniorEmp10Y: Employee = {
+    ...INITIAL_EMPLOYEES[0],
+    id: 'emp-dec-senior',
+    employeeCode: 'NV_DEC_2',
+    fullName: 'Đoàn Văn Chiến',
+    joinDate: '2013-01-06',
+    standardAnnualLeave: 12,
+    carriedOverLeave: 1,
+  };
+
+  const mixedRecords = [
+    {
+      id: 'rec-dec-annual',
+      employeeId: regularEmp.id,
+      type: 'annual_leave' as const,
+      startDate: '2026-12-01',
+      endDate: '2026-12-01',
+      amount: 3,
+      reason: 'Nghỉ phép năm',
+      createdAt: '2026-12-01',
+      approvedBy: 'HR',
+    },
+    {
+      id: 'rec-dec-unpaid',
+      employeeId: regularEmp.id,
+      type: 'unpaid_leave' as const,
+      startDate: '2026-12-01',
+      endDate: '2026-12-01',
+      amount: 2,
+      reason: 'Nghỉ không lương',
+      createdAt: '2026-12-01',
+      approvedBy: 'HR',
+    },
+    {
+      id: 'rec-dec-regime',
+      employeeId: regularEmp.id,
+      type: 'regime_leave' as const,
+      startDate: '2026-11-10',
+      endDate: '2026-11-10',
+      amount: 1,
+      reason: 'Nghỉ chế độ',
+      createdAt: '2026-11-10',
+      approvedBy: 'HR',
+    },
+    {
+      id: 'rec-dec-late',
+      employeeId: regularEmp.id,
+      type: 'late_early' as const,
+      startDate: '2026-11-12',
+      endDate: '2026-11-12',
+      amount: 1.5,
+      reason: 'Đi muộn',
+      createdAt: '2026-11-12',
+      approvedBy: 'HR',
+    },
+  ];
+
+  const novBreakdown = calculateLeaveAccrualBreakdown(
+    regularEmp,
+    mixedRecords,
+    2026,
+    undefined,
+    { accrualMode: 'monthly', allowCarryOver: true },
+    12,
+    undefined,
+    nov30
+  );
+  assert.equal(novBreakdown.accruedLeaveDays, 11);
+
+  const decBreakdown = calculateLeaveAccrualBreakdown(
+    regularEmp,
+    mixedRecords,
+    2026,
+    undefined,
+    { accrualMode: 'monthly', allowCarryOver: true },
+    12,
+    undefined,
+    dec01
+  );
+  assert.equal(decBreakdown.accruedLeaveDays, 12);
+  assert.equal(decBreakdown.carriedOverLeaveDays, 2);
+  assert.equal(decBreakdown.totalLeaveFund, 14); // 2 + 12 = 14
+  assert.equal(decBreakdown.usedAnnualLeaveDays, 3); // Chỉ tính annual_leave
+  assert.equal(decBreakdown.remainingAnnualLeave, 11); // 14 - 3 = 11
+
+  const seniorDecBreakdown = calculateLeaveAccrualBreakdown(
+    seniorEmp10Y,
+    [],
+    2026,
+    undefined,
+    { accrualMode: 'monthly', allowCarryOver: true },
+    12,
+    undefined,
+    dec01
+  );
+  assert.equal(seniorDecBreakdown.bonusLeave, 2);
+  assert.equal(seniorDecBreakdown.accruedLeaveDays, 14); // 12 + 2 thâm niên
+  assert.equal(seniorDecBreakdown.totalLeaveFund, 15); // 14 + 1 tồn cũ
+
+  // 3. Nhân sự mới vào trong năm (quy tắc 2 tháng thử việc -> tháng thứ 3 hồi tố đủ số tháng)
+  const octHire: Employee = {
+    ...regularEmp,
+    id: 'emp-oct-hire',
+    employeeCode: 'NV_OCT',
+    joinDate: '2026-10-15',
+    carriedOverLeave: 0,
+  };
+  const novHire: Employee = {
+    ...regularEmp,
+    id: 'emp-nov-hire',
+    employeeCode: 'NV_NOV',
+    joinDate: '2026-11-01',
+    carriedOverLeave: 0,
+  };
+
+  // Tháng 11: NV vào tháng 10 mới có 2 tháng làm việc -> Tích lũy = 0
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      octHire,
+      [],
+      2026,
+      undefined,
+      { accrualMode: 'monthly', allowCarryOver: true },
+      12,
+      undefined,
+      nov30
+    ).accruedLeaveDays,
+    0
+  );
+  // Ngày 01/12/2026: bước sang tháng thứ 3 -> hồi tố đủ 3 ngày phép
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      octHire,
+      [],
+      2026,
+      undefined,
+      { accrualMode: 'monthly', allowCarryOver: true },
+      12,
+      undefined,
+      dec01
+    ).accruedLeaveDays,
+    3
+  );
+  // Ngày 01/12/2026: NV vào tháng 11 mới có 2 tháng -> vẫn = 0
+  assert.equal(
+    calculateLeaveAccrualBreakdown(
+      novHire,
+      [],
+      2026,
+      undefined,
+      { accrualMode: 'monthly', allowCarryOver: true },
+      12,
+      undefined,
+      dec01
+    ).accruedLeaveDays,
+    0
+  );
+
+  // 4. Báo cáo ma trận năm cũng tự cập nhật lên 12 khi không truyền upToMonth cứng
+  const matrixNov = calculateAnnualMatrixReport(
+    [regularEmp],
+    mixedRecords,
+    2026,
+    'ALL',
+    { accrualMode: 'monthly', allowCarryOver: true },
+    undefined,
+    nov30
+  );
+  const matrixDec = calculateAnnualMatrixReport(
+    [regularEmp],
+    mixedRecords,
+    2026,
+    'ALL',
+    { accrualMode: 'monthly', allowCarryOver: true },
+    undefined,
+    dec01
+  );
+  assert.equal(matrixNov[0].accruedLeaveDays, 11);
+  assert.equal(matrixDec[0].accruedLeaveDays, 12);
+});
+
 
 
 

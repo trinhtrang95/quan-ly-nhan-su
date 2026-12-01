@@ -762,12 +762,31 @@ function parseDatePartsYMD(
   return null;
 }
 
+export function resolveEffectiveAccrualMonth(
+  targetYear: number,
+  explicitUpToMonth?: number,
+  referenceNow: Date = new Date()
+): number {
+  if (
+    typeof explicitUpToMonth === 'number' &&
+    Number.isFinite(explicitUpToMonth)
+  ) {
+    return Math.max(1, Math.min(12, Math.trunc(explicitUpToMonth)));
+  }
+  const nowYear = referenceNow.getFullYear();
+  const nowMonth = referenceNow.getMonth() + 1;
+  if (targetYear === nowYear) {
+    return Math.max(1, Math.min(12, nowMonth));
+  }
+  return 12;
+}
+
 /**
-- Tính số năm và số tháng thâm niên làm việc trọn vẹn tính từ `join_date` đến `referenceDate` (mặc định 16/11/2026).
+- Tính số năm và số tháng thâm niên làm việc trọn vẹn tính từ `join_date` đến `referenceDate` (mặc định thời gian thực hệ thống).
  */
 export function calculateSeniorityBreakdown(
   join_date?: string | Date | null,
-  referenceDate: string | Date = '2026-11-16'
+  referenceDate: string | Date = new Date()
 ): {
   years: number;
   months: number;
@@ -775,10 +794,11 @@ export function calculateSeniorityBreakdown(
   isValid: boolean;
 } {
   const joinParts = parseDatePartsYMD(join_date);
+  const now = new Date();
   const refParts = parseDatePartsYMD(referenceDate) || {
-    year: 2026,
-    month: 11,
-    day: 16,
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
   };
 
   if (!joinParts) {
@@ -808,7 +828,7 @@ export function calculateSeniorityBreakdown(
  */
 export function calculateSeniorityText(
   join_date?: string | Date | null,
-  referenceDate: string | Date = '2026-11-16'
+  referenceDate: string | Date = new Date()
 ): string {
   const { years, months, isValid } = calculateSeniorityBreakdown(
     join_date,
@@ -835,7 +855,7 @@ export function calculateSeniorityText(
 export function calculateTotalQuota(
   join_date?: string | Date | null,
   base_quota: number = 12,
-  referenceDate: string | Date = '2026-11-16'
+  referenceDate: string | Date = new Date()
 ): number {
   const { years, isValid } = calculateSeniorityBreakdown(
     join_date,
@@ -854,10 +874,11 @@ export function calculateLeaveAccrualBreakdown(
   employee: Employee,
   records: LeaveRecord[],
   year: number,
-  upToMonth: number = 12,
+  upToMonth?: number,
   policyOverride?: LeavePolicyConfig,
   defaultQuotaFallback: number = 12,
-  balancesMapOverride?: Record<string, LeaveBalanceRecord>
+  balancesMapOverride?: Record<string, LeaveBalanceRecord>,
+  referenceNow: Date = new Date()
 ): {
   baseQuota: number;
   bonusLeave: number;
@@ -871,7 +892,11 @@ export function calculateLeaveAccrualBreakdown(
   hasOpeningBalance?: boolean;
 } {
   const policy = policyOverride || loadLeavePolicyConfig();
-  const clampedMonth = Math.max(1, Math.min(12, upToMonth || 12));
+  const clampedMonth = resolveEffectiveAccrualMonth(
+    year,
+    upToMonth,
+    referenceNow
+  );
   const balancesMap = balancesMapOverride || loadLeaveBalancesMap(year);
   const empCodeKey = (employee.employeeCode || '').trim().toUpperCase();
   const empIdKey = (employee.id || '').trim();
@@ -890,16 +915,21 @@ export function calculateLeaveAccrualBreakdown(
 
   const rawJoinDate =
     employee.join_date || employee.joinDate || balanceRec?.join_date || '';
-  const referenceDateStr = `${year}-${String(clampedMonth).padStart(2, '0')}-16`;
+  const isCurrentRealTimeMonth =
+    year === referenceNow.getFullYear() &&
+    clampedMonth === referenceNow.getMonth() + 1;
+  const referenceDateObj: Date = isCurrentRealTimeMonth
+    ? referenceNow
+    : new Date(year, clampedMonth, 0);
   const seniorityInfo = calculateSeniorityBreakdown(
     rawJoinDate,
-    referenceDateStr
+    referenceDateObj
   );
   const bonusLeave = seniorityInfo.isValid
     ? Math.floor(Math.max(0, seniorityInfo.years) / 5)
     : 0;
-  const quota = calculateTotalQuota(rawJoinDate, baseQuota, referenceDateStr);
-  const seniorityText = calculateSeniorityText(rawJoinDate, referenceDateStr);
+  const quota = calculateTotalQuota(rawJoinDate, baseQuota, referenceDateObj);
+  const seniorityText = calculateSeniorityText(rawJoinDate, referenceDateObj);
 
   // 1. Tính Phép tích lũy năm nay (Theo tháng & Áp dụng Quy tắc 2 tháng thử việc)
   let accruedLeaveDays = quota;
@@ -1039,9 +1069,15 @@ export function calculateAnnualMatrixReport(
   year: number,
   departmentFilter: string = 'ALL',
   policyOverride?: LeavePolicyConfig,
-  upToMonth: number = year === 2026 ? 11 : 12
+  upToMonth?: number,
+  referenceNow: Date = new Date()
 ): EmployeeAnnualMatrixRow[] {
   const policy = policyOverride || loadLeavePolicyConfig();
+  const effectiveUpToMonth = resolveEffectiveAccrualMonth(
+    year,
+    upToMonth,
+    referenceNow
+  );
   const filteredEmployees =
     departmentFilter === 'ALL'
       ? employees
@@ -1101,8 +1137,11 @@ export function calculateAnnualMatrixReport(
       employee,
       records,
       year,
-      upToMonth,
-      policy
+      effectiveUpToMonth,
+      policy,
+      12,
+      undefined,
+      referenceNow
     );
 
     return {
@@ -1467,10 +1506,17 @@ export function calculateMonthlyAttendanceMatrix(
 export function calculateDashboardKPIs(
   employees: Employee[],
   records: LeaveRecord[],
-  todayDateStr: string = '2026-11-12',
-  currentMonth: number = 11,
-  currentYear: number = 2026
+  todayDateStr?: string,
+  currentMonth?: number,
+  currentYear?: number
 ): DashboardKPIs {
+  const now = new Date();
+  const resolvedYear = currentYear ?? now.getFullYear();
+  const resolvedMonth = currentMonth ?? now.getMonth() + 1;
+  const resolvedTodayStr =
+    todayDateStr ||
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
   const totalEmployees = employees.length;
   const activeEmployees = employees.filter(
     (e) => e.status === 'Đang làm việc' || e.status === 'Đang thử việc'
@@ -1481,7 +1527,7 @@ export function calculateDashboardKPIs(
   for (const rec of records) {
     if (
       rec.type !== 'late_early' &&
-      isDateInRange(todayDateStr, rec.startDate, rec.endDate)
+      isDateInRange(resolvedTodayStr, rec.startDate, rec.endDate)
     ) {
       onLeaveTodayEmpIds.add(rec.employeeId);
     }
@@ -1490,21 +1536,28 @@ export function calculateDashboardKPIs(
     .filter((e) => onLeaveTodayEmpIds.has(e.id))
     .map((e) => e.fullName);
 
-  // Late count & total hours in currentMonth / currentYear
+  // Late count & total hours in resolvedMonth / resolvedYear
   let lateCountInMonth = 0;
   let lateHoursInMonth = 0;
   for (const rec of records) {
     if (rec.type === 'late_early') {
       const { year, month } = getYearMonth(rec.startDate);
-      if (year === currentYear && month === currentMonth) {
+      if (year === resolvedYear && month === resolvedMonth) {
         lateCountInMonth += 1;
         lateHoursInMonth = Number((lateHoursInMonth + rec.amount).toFixed(2));
       }
     }
   }
 
-  // Employees with remaining annual leave <= 2 days in currentYear
-  const matrixRows = calculateAnnualMatrixReport(employees, records, currentYear, 'ALL');
+  // Employees with remaining annual leave <= 2 days in resolvedYear
+  const matrixRows = calculateAnnualMatrixReport(
+    employees,
+    records,
+    resolvedYear,
+    'ALL',
+    undefined,
+    resolvedMonth
+  );
   const lowLeaveRows = matrixRows.filter((row) => row.remainingAnnualLeave <= 2);
 
   return {

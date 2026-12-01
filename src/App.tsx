@@ -692,12 +692,20 @@ function AppContent() {
   const effectiveGroups: DepartmentGroup[] = companyGroups;
 
   // Derived Real-time Dashboard & Matrix Calculations
+  const appNow = new Date();
+  const realCurrentYear = appNow.getFullYear();
+  const realCurrentMonth = appNow.getMonth() + 1;
+  const realTodayIso = `${realCurrentYear}-${String(realCurrentMonth).padStart(
+    2,
+    '0'
+  )}-${String(appNow.getDate()).padStart(2, '0')}`;
+
   const kpis = calculateDashboardKPIs(
     companyEmployees,
     companyRecords,
-    '2026-11-12',
-    11,
-    2026
+    realTodayIso,
+    realCurrentMonth,
+    realCurrentYear
   );
   const departmentDist = calculateDepartmentDistribution(
     companyEmployees,
@@ -705,14 +713,17 @@ function AppContent() {
   );
   const leaveTypeDist = calculateMonthlyLeaveTypeDistribution(
     companyRecords,
-    11,
-    2026
+    realCurrentMonth,
+    realCurrentYear
   );
   const matrixRows2026 = calculateAnnualMatrixReport(
     companyEmployees,
     companyRecords,
-    2026,
-    'ALL'
+    realCurrentYear,
+    'ALL',
+    undefined,
+    undefined,
+    appNow
   );
   const sortedRecords = [...companyRecords].sort((a, b) =>
     b.startDate.localeCompare(a.startDate)
@@ -1696,7 +1707,7 @@ function AppContent() {
                     employees: filteredList,
                     visibleColumns: visibleCols,
                     matrixRows: [],
-                    year: 2026,
+                    year: realCurrentYear,
                     viewMode: 'all',
                   })
                 }
@@ -1706,7 +1717,7 @@ function AppContent() {
                     reportType: 'employees_sign',
                     employees: filteredList,
                     matrixRows: [],
-                    year: 2026,
+                    year: realCurrentYear,
                     viewMode: 'all',
                   })
                 }

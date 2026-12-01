@@ -499,8 +499,8 @@ export function calculateAgeFromDob(dob?: string, refYear = 2026): string {
  */
 export function calculateSeniorityLabel(
   joinDate?: string,
-  refYear = 2026,
-  refMonth = 11
+  refYear = new Date().getFullYear(),
+  refMonth = new Date().getMonth() + 1
 ): string {
   if (!joinDate) return '';
   const parts = joinDate.trim().split('-');
