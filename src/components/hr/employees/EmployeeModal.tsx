@@ -33,6 +33,7 @@ interface EmployeeModalProps {
   existingCodes: string[];
   nextSuggestedCode: string;
   defaultAnnualLeaveQuota?: number;
+  defaultDepartment?: string;
   onClose: () => void;
   onSave: (employeeData: Omit<Employee, 'id'>, existingId?: string) => void;
   onDelete?: (emp: Employee) => void;
@@ -46,6 +47,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   existingCodes,
   nextSuggestedCode,
   defaultAnnualLeaveQuota = 12,
+  defaultDepartment,
   onClose,
   onSave,
   onDelete,
@@ -156,13 +158,18 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       setAddressProvince('');
       setAddressCommune('');
       setAddressDetail('');
-      setDepartment('');
+      const prefilledDept =
+        defaultDepartment &&
+        groups.some((g) => g.name === defaultDepartment)
+          ? defaultDepartment
+          : '';
+      setDepartment(prefilledDept);
       setPosition('');
       setJoinDate('');
       setStatus('Đang làm việc');
       setAvatarUrl('');
     }
-  }, [isOpen, editingEmployee, nextSuggestedCode, groups]);
+  }, [isOpen, editingEmployee, nextSuggestedCode, groups, defaultDepartment]);
 
   // Nạp danh sách Xã/Phường gợi ý khi chọn hoặc gõ Tỉnh/Thành phố
   useEffect(() => {

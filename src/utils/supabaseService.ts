@@ -121,6 +121,7 @@ export interface SupabaseDepartmentRow {
   company_id: string | null;
   name: string;
   description: string | null;
+  headcount?: number | null;
   created_at?: string;
 }
 
@@ -305,11 +306,18 @@ export function mapSupabaseRowToDepartment(
   let color = DEPT_PALETTE[index % DEPT_PALETTE.length];
   let description = rawDesc;
   let sortOrder: number | undefined = undefined;
+  let fallbackHeadcount: number | undefined = undefined;
 
   const sortMatch = description.match(/<!--SORT:(\d+)-->/);
   if (sortMatch) {
     sortOrder = Number(sortMatch[1]);
     description = description.replace(/<!--SORT:\d+-->/g, '').trim();
+  }
+
+  const hcMatch = description.match(/<!--HEADCOUNT:(\d+)-->/);
+  if (hcMatch) {
+    fallbackHeadcount = Number(hcMatch[1]);
+    description = description.replace(/<!--HEADCOUNT:\d+-->/g, '').trim();
   }
 
   if (description.includes('|')) {
@@ -336,6 +344,13 @@ export function mapSupabaseRowToDepartment(
         : (row.name || 'PB').slice(0, 4).toUpperCase();
   }
 
+  const headcount =
+    row.headcount !== null &&
+    row.headcount !== undefined &&
+    Number.isFinite(Number(row.headcount))
+      ? Math.max(0, Math.round(Number(row.headcount)))
+      : fallbackHeadcount;
+
   return {
     id: String(row.id),
     companyId: row.company_id || null,
@@ -344,6 +359,7 @@ export function mapSupabaseRowToDepartment(
     color,
     description,
     sortOrder,
+    ...(headcount !== undefined ? { headcount } : {}),
   };
 }
 
@@ -1249,20 +1265,47 @@ export async function createDepartmentInSupabase(
 ): Promise<DepartmentGroup> {
   const sortSuffix =
     grp.sortOrder !== undefined ? `<!--SORT:${grp.sortOrder}-->` : '';
-  const payload = {
+  const hasHeadcount =
+    typeof grp.headcount === 'number' && Number.isFinite(grp.headcount);
+  const normalizedHeadcount = hasHeadcount
+    ? Math.max(0, Math.round(Number(grp.headcount)))
+    : undefined;
+  const baseDescription = `${grp.code || ''}|${grp.color || '#0D9488'}|${grp.description || ''}${sortSuffix}`;
+  const payload: Record<string, unknown> = {
     company_id: grp.companyId || companyId || null,
     name: grp.name,
-    description: `${grp.code || ''}|${grp.color || '#0D9488'}|${grp.description || ''}${sortSuffix}`,
+    description: baseDescription,
+    ...(normalizedHeadcount !== undefined
+      ? { headcount: normalizedHeadcount }
+      : {}),
   };
 
-  const rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
-    'departments?select=*',
-    {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify([payload]),
-    }
-  );
+  let rows: SupabaseDepartmentRow[];
+  try {
+    rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
+      'departments?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([payload]),
+      }
+    );
+  } catch (err) {
+    if (normalizedHeadcount === undefined) throw err;
+    const fallbackPayload = {
+      company_id: grp.companyId || companyId || null,
+      name: grp.name,
+      description: `${baseDescription}<!--HEADCOUNT:${normalizedHeadcount}-->`,
+    };
+    rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
+      'departments?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([fallbackPayload]),
+      }
+    );
+  }
 
   if (!rows || rows.length === 0) {
     throw new Error('Failed to create department in Supabase');
@@ -1278,26 +1321,72 @@ export async function updateDepartmentInSupabase(
 ): Promise<DepartmentGroup> {
   const sortSuffix =
     grp.sortOrder !== undefined ? `<!--SORT:${grp.sortOrder}-->` : '';
-  const payload = {
+  const hasHeadcount =
+    typeof grp.headcount === 'number' && Number.isFinite(grp.headcount);
+  const normalizedHeadcount = hasHeadcount
+    ? Math.max(0, Math.round(Number(grp.headcount)))
+    : undefined;
+  const baseDescription = `${grp.code || ''}|${grp.color || '#0D9488'}|${grp.description || ''}${sortSuffix}`;
+  const payload: Record<string, unknown> = {
     company_id: grp.companyId || companyId || null,
     name: grp.name,
-    description: `${grp.code || ''}|${grp.color || '#0D9488'}|${grp.description || ''}${sortSuffix}`,
+    description: baseDescription,
+    ...(normalizedHeadcount !== undefined
+      ? { headcount: normalizedHeadcount }
+      : {}),
   };
 
-  const rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
-    `departments?id=eq.${encodeURIComponent(id)}&select=*`,
-    {
-      method: 'PATCH',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify(payload),
-    }
-  );
+  let rows: SupabaseDepartmentRow[];
+  try {
+    rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
+      `departments?id=eq.${encodeURIComponent(id)}&select=*`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(payload),
+      }
+    );
+  } catch (err) {
+    if (normalizedHeadcount === undefined) throw err;
+    const fallbackPayload = {
+      company_id: grp.companyId || companyId || null,
+      name: grp.name,
+      description: `${baseDescription}<!--HEADCOUNT:${normalizedHeadcount}-->`,
+    };
+    rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
+      `departments?id=eq.${encodeURIComponent(id)}&select=*`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(fallbackPayload),
+      }
+    );
+  }
 
   if (!rows || rows.length === 0) {
     throw new Error('Failed to update department in Supabase');
   }
 
   return mapSupabaseRowToDepartment(rows[0], 0);
+}
+
+export async function fetchDepartmentsAndEmployeesFromSupabase(): Promise<{
+  departments: DepartmentGroup[];
+  employees: Employee[];
+}> {
+  const [deptRows, empRows] = await Promise.all([
+    supabaseRestFetch<SupabaseDepartmentRow[]>(
+      'departments?select=*&order=created_at.asc'
+    ),
+    supabaseRestFetch<SupabaseEmployeeRow[]>(
+      'employees?select=*&order=employee_code.asc'
+    ),
+  ]);
+
+  return {
+    departments: (deptRows || []).map((r, i) => mapSupabaseRowToDepartment(r, i)),
+    employees: (empRows || []).map(mapSupabaseRowToEmployee),
+  };
 }
 
 export async function reorderDepartmentsInSupabase(

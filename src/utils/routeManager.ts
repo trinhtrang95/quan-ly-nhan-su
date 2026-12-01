@@ -19,6 +19,14 @@ export interface RouteState {
 export class HRRouteManager {
   static resolveFromPathname(pathname: string): RouteState {
     const clean = (pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+    if (clean === '/so-do-to-chuc') {
+      return {
+        module: 'org_chart',
+        leaveSubTab: 'leave_requests',
+        reportSubTab: 'monthly_summary',
+        stWorkSubTab: 'overview',
+      };
+    }
     if (clean === '/danh-sach-nhan-su' || clean === '/nhan-su') {
       return {
         module: 'employees',
@@ -153,6 +161,7 @@ export class HRRouteManager {
     reportSubTab?: ReportSubTab,
     stWorkSubTab?: StWorkSubTab
   ): string {
+    if (module === 'org_chart') return '/so-do-to-chuc';
     if (module === 'employees') return '/danh-sach-nhan-su';
     if (module === 'leave_logs') return '/don-nghi';
     if (module === 'annual_report') {

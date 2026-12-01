@@ -45,7 +45,9 @@ import {
   createLeaveLogInSupabase,
   deleteEmployeesFromSupabase,
   deleteLeaveLogFromSupabase,
+  fetchDepartmentsAndEmployeesFromSupabase,
   loadOrSeedSupabaseData,
+  subscribeToOrgChartRealtime,
   syncLocalLeaveLogsToSupabase,
   updateEmployeeInSupabase,
   updateLeaveLogInSupabase,
@@ -71,6 +73,7 @@ import { LoginView } from './components/LoginView';
 import { Sidebar, LeaveSubTab, ReportSubTab } from './components/Sidebar';
 import { TopBannerHeader } from './components/TopBannerHeader';
 import { DashboardView } from './components/hr/reports/DashboardView';
+import { OrgChartView } from './components/hr/orgChart/OrgChartView';
 import { EmployeeDirectoryView } from './components/hr/employees/EmployeeDirectoryView';
 import { EmployeeModal } from './components/hr/employees/EmployeeModal';
 import { GroupManageModal } from './components/hr/employees/GroupManageModal';
@@ -416,6 +419,9 @@ function AppContent() {
   // Modals State
   const [isEmpModalOpen, setIsEmpModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [empModalDefaultDept, setEmpModalDefaultDept] = useState<string | undefined>(
+    undefined
+  );
 
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
 
@@ -601,6 +607,63 @@ function AppContent() {
 
   useEffect(() => {
     syncFromSupabase(true);
+  }, []);
+
+  // Supabase Realtime sync for `departments`, `employees`, `companies`
+  useEffect(() => {
+    let active = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const refreshOrgData = async () => {
+      try {
+        const { departments: freshDepts, employees: freshEmps } =
+          await fetchDepartmentsAndEmployeesFromSupabase();
+        if (!active) return;
+
+        const hasSavedSortOrder = freshDepts.some(
+          (d) => d.sortOrder !== undefined
+        );
+        const sortedDepts = [...freshDepts].sort((a, b) => {
+          if (
+            a.sortOrder !== undefined &&
+            b.sortOrder !== undefined &&
+            a.sortOrder !== b.sortOrder
+          ) {
+            return a.sortOrder - b.sortOrder;
+          }
+          const rA = getDepartmentPriorityRank(a.name);
+          const rB = getDepartmentPriorityRank(b.name);
+          if (rA !== rB) return rA - rB;
+          return (a.name || '').localeCompare(b.name || '', 'vi', {
+            numeric: true,
+            sensitivity: 'base',
+          });
+        });
+        if (hasSavedSortOrder) {
+          setCustomDepartmentPriorityOrder(sortedDepts.map((d) => d.name));
+        }
+
+        setGroups(sortedDepts);
+        setEmployees(freshEmps);
+        setIsCloudConnected(true);
+      } catch {
+        // Keep current local state if network fails
+      }
+    };
+
+    const unsubscribe = subscribeToOrgChartRealtime(() => {
+      if (!active) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshOrgData();
+      }, 250);
+    });
+
+    return () => {
+      active = false;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+    };
   }, []);
 
   const isAdmin = currentUser?.role === 'admin';
@@ -939,7 +1002,14 @@ function AppContent() {
     const oldGroup = groups.find((g) => g.id === id);
     setGroups((prev) =>
       prev.map((g) =>
-        g.id === id ? { ...data, id, companyId: activeCompany.id } : g
+        g.id === id
+          ? {
+              ...data,
+              id,
+              companyId: activeCompany.id,
+              headcount: data.headcount ?? g.headcount,
+            }
+          : g
       )
     );
     if (oldGroup && oldGroup.name !== data.name) {
@@ -962,6 +1032,46 @@ function AppContent() {
       showToast(`Đã cập nhật nhóm "${updated.name}" trên Supabase.`);
     } catch {
       showToast(`Đã cập nhật thông tin nhóm: ${data.name}.`);
+    }
+  };
+
+  const handleUpdateGroupHeadcount = async (
+    group: DepartmentGroup,
+    nextHeadcount: number
+  ) => {
+    const cleanHeadcount = Math.max(0, Math.round(nextHeadcount));
+    const updatedPayload: Omit<DepartmentGroup, 'id'> = {
+      companyId: group.companyId ?? activeCompany.id,
+      name: group.name,
+      code: group.code,
+      color: group.color,
+      description: group.description,
+      sortOrder: group.sortOrder,
+      headcount: cleanHeadcount,
+    };
+
+    setGroups((prev) =>
+      prev.map((g) =>
+        g.id === group.id ? { ...g, headcount: cleanHeadcount } : g
+      )
+    );
+
+    try {
+      const updated = await updateDepartmentInSupabase(
+        group.id,
+        updatedPayload,
+        activeCompany.id
+      );
+      setGroups((prev) =>
+        prev.map((g) => (g.id === group.id ? updated : g))
+      );
+      showToast(
+        `Đã lưu định biên nhóm "${updated.name}" (${cleanHeadcount} người) lên Supabase.`
+      );
+    } catch {
+      showToast(
+        `Đã cập nhật định biên nhóm "${group.name}" thành ${cleanHeadcount} người.`
+      );
     }
   };
 
@@ -1668,8 +1778,37 @@ function AppContent() {
                 }}
                 onOpenAddEmployee={() => {
                   setEditingEmployee(null);
+                  setEmpModalDefaultDept(undefined);
                   setIsEmpModalOpen(true);
                 }}
+                onInspectAttachment={(url, title) =>
+                  setLightboxImage({ url, title })
+                }
+              />
+            )}
+
+            {activeModule === 'org_chart' && (
+              <OrgChartView
+                activeCompany={activeCompany}
+                groups={companyGroups}
+                employees={companyEmployees}
+                records={companyRecords}
+                isAdmin={isAdmin}
+                onUpdateGroupHeadcount={handleUpdateGroupHeadcount}
+                onAddGroup={handleAddGroup}
+                onOpenAddEmployeeForGroup={(departmentName) => {
+                  if (!isAdmin) return;
+                  setEditingEmployee(null);
+                  setEmpModalDefaultDept(departmentName);
+                  setIsEmpModalOpen(true);
+                }}
+                onOpenEditEmployee={(emp) => {
+                  if (!isAdmin) return;
+                  setEditingEmployee(emp);
+                  setEmpModalDefaultDept(undefined);
+                  setIsEmpModalOpen(true);
+                }}
+                onDeleteEmployee={isAdmin ? handleDeleteSingleEmployee : undefined}
                 onInspectAttachment={(url, title) =>
                   setLightboxImage({ url, title })
                 }
@@ -1693,11 +1832,13 @@ function AppContent() {
                 onOpenAddEmployee={() => {
                   if (!isAdmin) return;
                   setEditingEmployee(null);
+                  setEmpModalDefaultDept(undefined);
                   setIsEmpModalOpen(true);
                 }}
                 onOpenEditEmployee={(emp) => {
                   if (!isAdmin) return;
                   setEditingEmployee(emp);
+                  setEmpModalDefaultDept(undefined);
                   setIsEmpModalOpen(true);
                 }}
                 onExportPDF={(filteredList, visibleCols) =>
@@ -2027,7 +2168,11 @@ function AppContent() {
         defaultAnnualLeaveQuota={
           activeCompany.defaultLeaveQuota ?? defaultAnnualLeaveQuota
         }
-        onClose={() => setIsEmpModalOpen(false)}
+        defaultDepartment={empModalDefaultDept}
+        onClose={() => {
+          setIsEmpModalOpen(false);
+          setEmpModalDefaultDept(undefined);
+        }}
         onSave={handleSaveEmployee}
         onDelete={isAdmin ? handleDeleteSingleEmployee : undefined}
       />

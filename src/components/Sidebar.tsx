@@ -22,6 +22,7 @@ import {
   ClipboardList,
   FileSpreadsheet,
   BarChart3,
+  Network,
 } from 'lucide-react';
 import { ActiveModule as BaseActiveModule, CompanyUnit, UserAccount } from '../types/hr';
 import { StWorkSubTab } from '../utils/stWorkLogic';
@@ -36,6 +37,7 @@ export type ReportSubTab =
   | 'overtime_hours';
 
 export type HrChildMenuId =
+  | 'org_chart'
   | 'employees_list'
   | 'leave_requests'
   | 'overtime'
@@ -85,6 +87,14 @@ export const NAVIGATION_DATA: NavParentItem[] = [
     shortLabel: 'Nhân sự',
     icon: Users,
     children: [
+      {
+        id: 'org_chart',
+        label: 'Sơ đồ tổ chức',
+        shortLabel: 'Sơ đồ',
+        path: '/so-do-to-chuc',
+        icon: Network,
+        testId: 'sidebar-subnav-org-chart',
+      },
       {
         id: 'employees_list',
         label: 'Danh sách nhân sự',
@@ -246,6 +256,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Kiểm tra xem người dùng có đang đứng ở một trong các menu con của Module "Nhân sự" hay không
   const isInsideHrModule =
+    activeModule === 'org_chart' ||
     activeModule === 'employees' ||
     activeModule === 'leave_logs' ||
     activeModule === 'overtime' ||
@@ -318,6 +329,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isChildActive = (childId: NavChildMenuId): boolean => {
     switch (childId) {
+      case 'org_chart':
+        return activeModule === 'org_chart';
       case 'employees_list':
         return activeModule === 'employees';
       case 'leave_requests':
@@ -357,6 +370,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
 
     switch (childId) {
+      case 'org_chart':
+        onSelectModule('org_chart');
+        break;
       case 'employees_list':
         onSelectModule('employees');
         break;
@@ -494,7 +510,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setIsAllExpanded(true);
                         if (!isParentHighlighted) {
                           if (isHrParent) {
-                            onSelectModule('employees');
+                            onSelectModule('org_chart');
                           } else {
                             onSelectModule('st_work');
                             onSelectStWorkSubTab?.(stWorkSubTab);

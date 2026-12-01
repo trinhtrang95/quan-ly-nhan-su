@@ -17,6 +17,7 @@ interface TopBannerHeaderProps {
 
 const MODULE_TITLES: Record<ActiveModule, string> = {
   dashboard: 'Bảng điều khiển Tổng quan',
+  org_chart: 'Sơ đồ tổ chức',
   employees: 'Nhân sự',
   leave_logs: 'Nhật ký Nghỉ phép & Đi muộn',
   annual_report: 'Báo cáo tổng hợp',

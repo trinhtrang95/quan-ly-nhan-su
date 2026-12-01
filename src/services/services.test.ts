@@ -13,6 +13,8 @@ test('services layer exposes HR, Settings, and ST Work CRUD & Realtime APIs', ()
   assert.equal(typeof hrService.subscribeToOvertimeRealtime, 'function');
   assert.equal(typeof hrService.fetchOvertimeGlossary, 'function');
   assert.equal(typeof hrService.subscribeToOvertimeGlossaryRealtime, 'function');
+  assert.equal(typeof hrService.fetchDepartmentsAndEmployeesFromSupabase, 'function');
+  assert.equal(typeof hrService.subscribeToOrgChartRealtime, 'function');
 
   assert.equal(typeof settingsService.fetchWorkShifts, 'function');
   assert.equal(typeof settingsService.subscribeToWorkShiftsRealtime, 'function');

@@ -31,6 +31,7 @@ export interface DepartmentGroup {
   color: string;
   description?: string;
   sortOrder?: number;
+  headcount?: number | null;
 }
 
 export interface PositionItem {
@@ -150,6 +151,7 @@ export type MatrixViewMode = 'all' | 'annual_leave' | 'unpaid_leave' | 'late_ear
 
 export type ActiveModule =
   | 'dashboard'
+  | 'org_chart'
   | 'employees'
   | 'leave_logs'
   | 'annual_report'

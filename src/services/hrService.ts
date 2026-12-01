@@ -19,6 +19,7 @@ export {
   deleteEmployeesFromSupabase,
   deleteImageFromHrBucket,
   deleteLeaveLogFromSupabase,
+  fetchDepartmentsAndEmployeesFromSupabase,
   flattenOvertimeBlocksToRecords,
   insertOvertimeRecords,
   loadOrSeedSupabaseData,
@@ -31,6 +32,8 @@ export {
   updateLeaveLogInSupabase,
   uploadImageToHrBucket,
 } from '../utils/supabaseService';
+export { subscribeToOrgChartRealtime } from '../utils/orgChartSupabase';
+export type { OrgChartRealtimeEvent } from '../utils/orgChartSupabase';
 export type {
   OvertimeBlockForFlatten,
   OvertimeParticipantForFlatten,
