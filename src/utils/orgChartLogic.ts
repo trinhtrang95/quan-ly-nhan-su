@@ -366,7 +366,7 @@ function isOfficeGroup(group: Pick<DepartmentGroup, 'name' | 'code'>): boolean {
 /**
  * Sắp xếp các nhóm cấp 2 thành danh sách cột hiển thị 1 hàng ngang:
  * - Các nhóm độc lập (VD: JIG/AUTO 2, AUTO 1, Bảo trì, PE, ST) mỗi nhóm 1 cột riêng.
- * - Gộp 2 nhóm IOT (trên) và Văn Phòng (dưới) thành 1 cột đôi ngoài cùng bên phải.
+ * - Gộp 2 nhóm Văn Phòng (trên) và IOT (dưới) thành 1 cột đôi ngoài cùng bên phải.
  */
 export function buildTier2OrgChartColumns(
   tier2Groups: DepartmentGroup[]
@@ -375,7 +375,7 @@ export function buildTier2OrgChartColumns(
 
   const iotGroups = tier2Groups.filter((g) => isIotGroup(g));
   const officeGroups = tier2Groups.filter((g) => !isIotGroup(g) && isOfficeGroup(g));
-  const stackedRightGroups = [...iotGroups, ...officeGroups];
+  const stackedRightGroups = [...officeGroups, ...iotGroups];
   const independentGroups = tier2Groups.filter(
     (g) => !isIotGroup(g) && !isOfficeGroup(g)
   );

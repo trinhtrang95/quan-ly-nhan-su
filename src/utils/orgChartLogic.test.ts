@@ -161,7 +161,7 @@ test('buildDepartmentCodeFromName generates concise uppercase department codes',
   assert.equal(buildDepartmentCodeFromName('Logistics'), 'LOGIS');
 });
 
-test('buildTier2OrgChartColumns separates IOT and Văn Phòng into the 6th stacked column', async () => {
+test('buildTier2OrgChartColumns separates Văn Phòng (top) and IOT (bottom) into the 6th stacked column', async () => {
   const { buildTier2OrgChartColumns } = await import('./orgChartLogic');
   const groups: DepartmentGroup[] = [
     { id: '1', name: 'JIG/AUTO 2', code: 'JIG2', color: '#0D9488', sortOrder: 1, headcount: 8 },
@@ -181,6 +181,6 @@ test('buildTier2OrgChartColumns separates IOT and Văn Phòng into the 6th stack
   );
   assert.deepEqual(
     cols[5].map((g) => g.name),
-    ['IOT', 'Văn Phòng']
+    ['Văn Phòng', 'IOT']
   );
 });
