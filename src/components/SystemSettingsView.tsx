@@ -30,6 +30,10 @@ import { CompanyOrgStructureTab } from './settings/CompanyOrgStructureTab';
 import { AiSettingsTab } from './settings/AiSettingsTab';
 import { StGeneralSetupTab } from './stWork/StGeneralSetupTab';
 import {
+  ViewModeSwitcherBar,
+  ViewModeSwitcherItem,
+} from './common/ViewModeSwitcherBar';
+import {
   CompanyUnit,
   DepartmentGroup,
   Employee,
@@ -484,70 +488,41 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
     }
   };
 
+  const switcherItems: ViewModeSwitcherItem<SettingsSubTab>[] = [
+    ...SUB_TABS.map((tab) => {
+      const Icon = tab.icon;
+      return {
+        id: tab.id,
+        label: tab.label,
+        icon: <Icon className="w-3.5 h-3.5" />,
+        testId: `settings-subtab-${tab.id}`,
+      };
+    }),
+    ...ST_SETTINGS_TABS.map((tab, idx) => {
+      const Icon = tab.icon;
+      return {
+        id: tab.id,
+        label: tab.label,
+        icon: <Icon className="w-3.5 h-3.5" />,
+        testId: `settings-subtab-${tab.id}`,
+        dividerBefore: idx === 0,
+      };
+    }),
+  ];
+
   return (
-    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
-      {/* Slim h-10 Sub-tabs Navigation Bar */}
-      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 h-10 flex items-center gap-1.5 shrink-0 overflow-x-auto">
-        <div
-          role="tablist"
-          aria-label="Các mục cài đặt hệ thống"
-          className="inline-flex items-center gap-1.5 min-w-0"
-        >
-          {SUB_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeSubTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                data-testid={`settings-subtab-${tab.id}`}
-                onClick={() => setActiveSubTab(tab.id)}
-                className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? 'bg-[#14539E] text-white border-[#14539E] shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-
-          <span
-            aria-hidden="true"
-            className="w-px h-5 bg-slate-300 mx-0.5 shrink-0"
-          />
-
-          {ST_SETTINGS_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeSubTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                data-testid={`settings-subtab-${tab.id}`}
-                onClick={() => setActiveSubTab(tab.id)}
-                className={`h-8 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-bold border transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  isActive
-                    ? 'bg-[#14539E] text-white border-[#14539E] shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+    <div className="p-3 flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
+      {/* Standalone ViewModeSwitcherBar */}
+      <ViewModeSwitcherBar
+        items={switcherItems}
+        activeId={activeSubTab}
+        onChange={setActiveSubTab}
+        ariaLabel="Các mục cài đặt hệ thống"
+        dataTestId="settings-subtabs-switcher"
+      />
 
       {/* Scrollable Settings Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
         {/* Thẻ Cấu hình Ứng dụng Desktop / Mobile (PWA), Màu giao diện & Công cụ Đồng bộ Cloud */}
         <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4">
           <div className="space-y-3">
@@ -1792,7 +1767,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       {activeSubTab === 'st_lines' && (
         <section
           aria-label="Quản lý Line sản xuất ST"
-          className="min-h-[480px] flex flex-col"
+          className="h-[calc(100vh-140px)] min-h-[420px] flex flex-col"
         >
           <StGeneralSetupTab forcedMode="lines" />
         </section>
@@ -1801,7 +1776,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       {activeSubTab === 'st_customers' && (
         <section
           aria-label="Quản lý Khách hàng ST"
-          className="min-h-[480px] flex flex-col"
+          className="h-[calc(100vh-140px)] min-h-[420px] flex flex-col"
         >
           <StGeneralSetupTab forcedMode="customers" />
         </section>

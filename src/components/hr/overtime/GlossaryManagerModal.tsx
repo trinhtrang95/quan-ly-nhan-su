@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -8,6 +7,7 @@ import {
   Languages,
   Loader2,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Trash2,
@@ -28,6 +28,11 @@ import {
   suggestFactoryKoreanTranslation,
   updateGlossaryEntry,
 } from '../../../services/hrService';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+  PRIMARY_ADD_BTN_CLASS,
+} from '../../common/DataTableCardShell';
 
 export interface GlossaryManagerModalProps {
   isActive?: boolean;
@@ -87,6 +92,7 @@ export const GlossaryManagerModal: React.FC<GlossaryManagerModalProps> = ({
 
   const newGroupPopoverRef = useRef<HTMLDivElement | null>(null);
   const rowPopoverRef = useRef<HTMLDivElement | null>(null);
+  const tableBodyRef = useRef<HTMLDivElement | null>(null);
   const prevEntriesRef = useRef<OvertimeGlossaryEntry[]>([]);
 
   const applyEntriesUpdate = useCallback(
@@ -602,40 +608,21 @@ export const GlossaryManagerModal: React.FC<GlossaryManagerModalProps> = ({
     );
   }, [groupOptions, activeRowPopoverDraftGroups]);
 
+  useEffect(() => {
+    const el = tableBodyRef.current;
+    if (!el || !rowPopover) return;
+    const handleScroll = () => setRowPopover(null);
+    el.addEventListener('scroll', handleScroll, { passive: true });
+    return () => el.removeEventListener('scroll', handleScroll);
+  }, [rowPopover]);
+
   return (
-    <div className="w-full h-full flex-1 min-h-0 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
-      {/* Header */}
-      <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-4 bg-white shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-8 h-8 rounded-lg bg-[#14539E]/10 text-[#14539E] flex items-center justify-center shrink-0">
-            <BookOpen className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <h2 className="text-sm font-bold text-slate-900 truncate">
-              Quản lý Từ điển Tăng ca (Việt - Hàn)
-            </h2>
-            <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
-              <span>{formatNumberVN(counts.total)} thuật ngữ</span>
-              <span aria-hidden="true">·</span>
-              <span className="text-emerald-700 font-medium">
-                {formatNumberVN(counts.verified)} đã duyệt
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-700 font-medium">
-                {formatNumberVN(counts.pending)} chờ duyệt
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <span className="hidden md:block text-[11px] text-slate-500 shrink-0">
-          Sửa trực tiếp trên dòng, chọn nhóm áp dụng và nhấn Duyệt / Cập nhật để lưu.
-        </span>
-      </div>
-
-      {/* Filter & Search Toolbar */}
-      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+    <DataTableCardShell
+      dataTestId="glossary-manager-card"
+      bodyRef={tableBodyRef}
+      bodyClassName="flex-1 min-h-0 overflow-y-auto"
+      leftControls={
+        <>
           <div className="relative flex-1 min-w-[200px] max-w-sm">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -672,95 +659,108 @@ export const GlossaryManagerModal: React.FC<GlossaryManagerModalProps> = ({
               </option>
             ))}
           </select>
-        </div>
 
-        <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg shrink-0">
+          <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg h-8 shrink-0">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('pending')}
+              className={`h-full px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                statusFilter === 'pending'
+                  ? 'bg-[#14539E] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Chờ duyệt ({formatNumberVN(counts.pending)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('verified')}
+              className={`h-full px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                statusFilter === 'verified'
+                  ? 'bg-[#14539E] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Đã duyệt ({formatNumberVN(counts.verified)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className={`h-full px-2 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                statusFilter === 'all'
+                  ? 'bg-[#14539E] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Tất cả ({formatNumberVN(counts.total)})
+            </button>
+          </div>
+        </>
+      }
+      rightActions={
+        onRefreshGlossary ? (
           <button
             type="button"
-            onClick={() => setStatusFilter('pending')}
-            className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'pending'
-                ? 'bg-[#14539E] text-white shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            disabled={isLoading}
+            onClick={() => void onRefreshGlossary()}
+            title="Làm mới từ điển"
+            aria-label="Làm mới từ điển"
+            className={ICON_ACTION_BTN_CLASS}
           >
-            Chờ duyệt ({formatNumberVN(counts.pending)})
+            <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('verified')}
-            className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'verified'
-                ? 'bg-[#14539E] text-white shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Đã duyệt ({formatNumberVN(counts.verified)})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('all')}
-            className={`h-7 px-2.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'all'
-                ? 'bg-[#14539E] text-white shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tất cả ({formatNumberVN(counts.total)})
-          </button>
-        </div>
-      </div>
-
-      {/* Compact Quick-Add Manual Entry Bar */}
-      <div className="px-4 py-2 border-b border-slate-200 bg-white shrink-0">
-        <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
-          <input
-            type="text"
-            value={newReasonVi}
-            disabled={isAddingManual}
-            onChange={(e) => setNewReasonVi(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !isAddingManual) {
-                e.preventDefault();
-                void handleAddManualEntry();
-              }
-            }}
-            placeholder="Thêm lý do Tiếng Việt mới..."
-            aria-label="Thêm lý do Tiếng Việt mới"
-            className="flex-1 min-w-[180px] h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-          />
-
-          <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+        ) : undefined
+      }
+      subHeader={
+        <div className="px-3 py-2 bg-white">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
             <input
               type="text"
-              value={newReasonKr}
+              value={newReasonVi}
               disabled={isAddingManual}
-              onChange={(e) => setNewReasonKr(e.target.value)}
+              onChange={(e) => setNewReasonVi(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !isAddingManual) {
                   e.preventDefault();
                   void handleAddManualEntry();
                 }
               }}
-              placeholder="Bản dịch Tiếng Hàn..."
-              aria-label="Bản dịch Tiếng Hàn mới"
-              className="flex-1 min-w-0 h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+              placeholder="Thêm lý do Tiếng Việt mới..."
+              aria-label="Thêm lý do Tiếng Việt mới"
+              className="flex-1 min-w-[180px] h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
             />
-            <button
-              type="button"
-              disabled={isTranslatingNew || isAddingManual}
-              onClick={() => void handleSuggestNewKorean()}
-              title="Dịch gợi ý tiếng Hàn bằng AI"
-              aria-label="Dịch gợi ý tiếng Hàn"
-              className="h-8 w-8 rounded-lg border border-slate-300 bg-white text-slate-600 hover:border-[#14539E] hover:text-[#14539E] inline-flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-            >
-              {isTranslatingNew ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#14539E]" />
-              ) : (
-                <Languages className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
+
+            <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+              <input
+                type="text"
+                value={newReasonKr}
+                disabled={isAddingManual}
+                onChange={(e) => setNewReasonKr(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !isAddingManual) {
+                    e.preventDefault();
+                    void handleAddManualEntry();
+                  }
+                }}
+                placeholder="Bản dịch Tiếng Hàn..."
+                aria-label="Bản dịch Tiếng Hàn mới"
+                className="flex-1 min-w-0 h-8 px-2.5 text-xs text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+              />
+              <button
+                type="button"
+                disabled={isTranslatingNew || isAddingManual}
+                onClick={() => void handleSuggestNewKorean()}
+                title="Dịch gợi ý tiếng Hàn bằng AI"
+                aria-label="Dịch gợi ý tiếng Hàn"
+                className={ICON_ACTION_BTN_CLASS}
+              >
+                {isTranslatingNew ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#14539E]" />
+                ) : (
+                  <Languages className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
 
           {/* Multi-select Target Department Popover Button */}
           <div ref={newGroupPopoverRef} className="relative shrink-0">
@@ -876,7 +876,8 @@ export const GlossaryManagerModal: React.FC<GlossaryManagerModalProps> = ({
             type="button"
             disabled={isAddingManual}
             onClick={() => void handleAddManualEntry()}
-            className="h-8 px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 shadow-2xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            title="Thêm từ vựng mới vào từ điển"
+            className={PRIMARY_ADD_BTN_CLASS}
           >
             {isAddingManual ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -887,14 +888,29 @@ export const GlossaryManagerModal: React.FC<GlossaryManagerModalProps> = ({
           </button>
         </div>
       </div>
-
+      }
+      footer={
+        <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums">
+            <span>
+              Hiển thị: <strong className="text-[#14539E]">{formatNumberVN(filteredEntries.length)}</strong> / {formatNumberVN(counts.total)} thuật ngữ
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="text-emerald-700">
+              Đã duyệt: <strong>{formatNumberVN(counts.verified)}</strong>
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="text-amber-700">
+              Chờ duyệt: <strong>{formatNumberVN(counts.pending)}</strong>
+            </span>
+          </div>
+          <span className="hidden md:inline text-slate-500">
+            Sửa trực tiếp trên dòng, chọn nhóm áp dụng và nhấn Duyệt / Cập nhật để lưu.
+          </span>
+        </div>
+      }
+    >
       {/* High-Density Scrollable Table */}
-      <div
-        className="flex-1 min-h-0 overflow-y-auto"
-        onScroll={() => {
-          if (rowPopover) setRowPopover(null);
-        }}
-      >
         {isLoading && entries.length === 0 ? (
           <div className="p-8 flex items-center justify-center gap-2 text-xs text-slate-500">
             <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
@@ -1169,7 +1185,6 @@ export const GlossaryManagerModal: React.FC<GlossaryManagerModalProps> = ({
             </tbody>
           </table>
         )}
-      </div>
 
       {/* Floating Fixed Popover for Row Department Assignment */}
       {rowPopover && activeRowPopoverEntry && (
@@ -1280,7 +1295,7 @@ export const GlossaryManagerModal: React.FC<GlossaryManagerModalProps> = ({
           </div>
         </div>
       )}
-    </div>
+    </DataTableCardShell>
   );
 };
 

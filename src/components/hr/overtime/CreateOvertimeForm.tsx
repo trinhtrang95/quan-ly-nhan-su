@@ -1502,7 +1502,7 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
   }, [previewData, employeeMap, blockOvertimeDate, shellOvertimeDate, currentSelectedEmployeeIds, customTimes, customReasons, currentReasonVi, currentReasonKr, currentStartTime, currentEndTime]);
 
   return (
-    <div className="flex flex-col lg:flex-row w-full lg:h-full flex-1 min-h-0 lg:overflow-hidden p-3 sm:p-4 gap-4 bg-slate-50 text-slate-800">
+    <div className="flex flex-col lg:flex-row w-full lg:h-full flex-1 min-h-0 lg:overflow-hidden gap-3 bg-slate-50 text-slate-800 print:p-0">
       
       {/* CỘT TRÁI (1/3) */}
       <div className="w-full lg:w-1/3 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col lg:h-full min-h-0 overflow-hidden">

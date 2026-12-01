@@ -49,6 +49,7 @@ interface LeaveRecordModalProps {
   defaultEmployeeId?: string;
   defaultMonth?: number;
   defaultYear?: number;
+  defaultDate?: string;
   onClose: () => void;
   onSave: (recordData: Omit<LeaveRecord, 'id'>, existingId?: string) => void;
 }
@@ -85,6 +86,7 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
   defaultEmployeeId,
   defaultMonth,
   defaultYear,
+  defaultDate,
   onClose,
   onSave,
 }) => {
@@ -229,7 +231,10 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
       setSelectedSymbolCode(defaultSym?.code || (rem > 0 ? 'PN' : 'KL'));
       setRegimeSubtype('Ốm đau / Viện phí');
 
-      const todayIso = getTodayDateString(defaultMonth, defaultYear);
+      const todayIso =
+        defaultDate && /^\d{4}-\d{2}-\d{2}$/.test(defaultDate)
+          ? defaultDate
+          : getTodayDateString(defaultMonth, defaultYear);
       setStartDate(todayIso);
       setEndDate(todayIso);
       setLeaveDays(1);
@@ -246,6 +251,7 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
     defaultEmployeeId,
     defaultMonth,
     defaultYear,
+    defaultDate,
     employees,
     sortedEmployees,
   ]);

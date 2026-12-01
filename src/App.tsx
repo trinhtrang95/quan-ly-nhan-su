@@ -447,6 +447,9 @@ function AppContent() {
   const [leaveDefaultYear, setLeaveDefaultYear] = useState<number | undefined>(
     undefined
   );
+  const [leaveDefaultDate, setLeaveDefaultDate] = useState<string | undefined>(
+    undefined
+  );
 
   // Lightbox State
   const [lightboxImage, setLightboxImage] = useState<{
@@ -1779,18 +1782,18 @@ function AppContent() {
           }}
         />
 
-        <div className="flex-1 min-h-0 flex flex-col overflow-y-auto lg:overflow-hidden pb-20 md:pb-8 lg:pb-0">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden pb-16 md:pb-0">
           <div
-            className={`w-full max-w-[1600px] mx-auto flex-1 min-h-0 flex flex-col ${
+            className={`w-full max-w-[1600px] mx-auto flex-1 min-h-0 flex flex-col overflow-hidden ${
               activeModule === 'employees' || activeModule === 'leave_logs'
-                ? 'p-3 lg:overflow-hidden'
-                : 'p-0 lg:overflow-hidden'
+                ? 'p-3'
+                : 'p-0'
             }`}
           >
             {/* Main Active Module Content */}
             <main
               aria-label="Nội dung phân hệ chính"
-              className="flex-1 h-full min-h-0 flex flex-col lg:overflow-hidden"
+              className="flex-1 h-full min-h-0 flex flex-col overflow-hidden"
             >
             {activeModule === 'dashboard' && (
               <DashboardView
@@ -1940,6 +1943,15 @@ function AppContent() {
                   setLeaveDefaultEmpId(undefined);
                   setLeaveDefaultMonth(undefined);
                   setLeaveDefaultYear(undefined);
+                  setLeaveDefaultDate(undefined);
+                  setIsLeaveModalOpen(true);
+                }}
+                onOpenAddRecordForDate={(dateStr) => {
+                  setEditingRecord(null);
+                  setLeaveDefaultEmpId(undefined);
+                  setLeaveDefaultMonth(undefined);
+                  setLeaveDefaultYear(undefined);
+                  setLeaveDefaultDate(dateStr);
                   setIsLeaveModalOpen(true);
                 }}
                 onOpenBulkRecord={() => {
@@ -1947,6 +1959,7 @@ function AppContent() {
                 }}
                 onOpenEditRecord={(rec) => {
                   if (!isAdmin) return;
+                  setLeaveDefaultDate(undefined);
                   setEditingRecord(rec);
                   setIsLeaveModalOpen(true);
                 }}
@@ -1964,6 +1977,7 @@ function AppContent() {
                     `Đã xuất tệp Excel nhật ký (${filteredList.length} bản ghi).`
                   );
                 }}
+                onShowToast={showToast}
               />
             )}
 
@@ -2244,7 +2258,11 @@ function AppContent() {
         defaultEmployeeId={leaveDefaultEmpId}
         defaultMonth={leaveDefaultMonth}
         defaultYear={leaveDefaultYear}
-        onClose={() => setIsLeaveModalOpen(false)}
+        defaultDate={leaveDefaultDate}
+        onClose={() => {
+          setIsLeaveModalOpen(false);
+          setLeaveDefaultDate(undefined);
+        }}
         onSave={handleSaveLeaveRecord}
       />
 

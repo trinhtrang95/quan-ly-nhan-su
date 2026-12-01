@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Clock,
   Download,
   FileSpreadsheet,
   FileText,
@@ -8,7 +7,6 @@ import {
   Printer,
   RefreshCw,
   Search,
-  Users,
   X,
 } from 'lucide-react';
 import { DepartmentGroup, Employee } from '../../../types/hr';
@@ -25,6 +23,14 @@ import {
   parseIsoDateParts,
 } from '../../../utils/overtimeReportService';
 import { exportMonthlyOvertimeReportToExcel } from '../../../utils/overtimeReportExport';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+} from '../../common/DataTableCardShell';
+import {
+  DEFAULT_PAGE_SIZE,
+  paginateItems,
+} from '../../../utils/paginationLogic';
 
 export interface OvertimeHoursReportViewProps {
   employees: Employee[];
@@ -62,6 +68,8 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const loadForms = useCallback(
     async (notify = false) => {
@@ -129,6 +137,15 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
     [employees, forms, selectedYear, selectedMonth, departmentFilter, searchQuery]
   );
 
+  useEffect(() => {
+    setPage(1);
+  }, [selectedYear, selectedMonth, departmentFilter, searchQuery]);
+
+  const { slice: pagedRows, meta: paginationMeta } = useMemo(
+    () => paginateItems(report.rows, page, pageSize),
+    [report.rows, page, pageSize]
+  );
+
   const dayColumns = useMemo(
     () => Array.from({ length: report.daysInMonth }, (_, i) => i + 1),
     [report.daysInMonth]
@@ -193,65 +210,49 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
   };
 
   return (
-    <div className="space-y-4 text-slate-800">
-      {/* Thanh bộ lọc & nút xuất báo cáo */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Chọn Tháng */}
-            <div className="flex items-center gap-1.5">
-              <label
-                htmlFor="ot-report-month-select"
-                className="text-xs font-semibold text-slate-600 whitespace-nowrap"
-              >
-                Tháng
-              </label>
-              <select
-                id="ot-report-month-select"
-                data-testid="ot-report-month-select"
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                className="h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer"
-              >
-                {MONTH_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    Tháng {String(m).padStart(2, '0')}
-                  </option>
-                ))}
-              </select>
-            </div>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden text-slate-800">
+      {/* Tầng 2 + 3 + 4: Khung thẻ bảng thống nhất */}
+      <DataTableCardShell
+        toolbarTestId="overtime-hours-toolbar"
+        leftControls={
+          <>
+            <select
+              id="ot-report-month-select"
+              data-testid="ot-report-month-select"
+              aria-label="Tháng"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(Number(e.target.value))}
+              className="h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  Tháng {String(m).padStart(2, '0')}
+                </option>
+              ))}
+            </select>
 
-            {/* Chọn Năm */}
-            <div className="flex items-center gap-1.5">
-              <label
-                htmlFor="ot-report-year-select"
-                className="text-xs font-semibold text-slate-600 whitespace-nowrap"
-              >
-                Năm
-              </label>
-              <select
-                id="ot-report-year-select"
-                data-testid="ot-report-year-select"
-                value={selectedYear}
-                onChange={(e) => setSelectedYear(Number(e.target.value))}
-                className="h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer"
-              >
-                {yearOptions.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <select
+              id="ot-report-year-select"
+              data-testid="ot-report-year-select"
+              aria-label="Năm"
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              className="h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
 
-            {/* Lọc Nhóm */}
             <select
               id="ot-report-dept-select"
               data-testid="ot-report-dept-select"
               aria-label="Lọc theo Nhóm"
               value={departmentFilter}
               onChange={(e) => setDepartmentFilter(e.target.value)}
-              className="h-8 px-2.5 text-xs font-medium text-slate-700 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[165px]"
+              className="h-8 px-2.5 text-xs font-medium text-slate-700 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[155px] shrink-0"
             >
               <option value="ALL">Tất cả Nhóm</option>
               {departmentOptions.map((dept) => (
@@ -261,8 +262,7 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
               ))}
             </select>
 
-            {/* Ô tìm nhanh thành viên */}
-            <div className="relative w-52">
+            <div className="relative w-48 sm:w-52">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
@@ -283,18 +283,19 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
                 </button>
               )}
             </div>
-          </div>
-
-          {/* Cụm nút hành động */}
-          <div className="flex flex-wrap items-center gap-2">
+          </>
+        }
+        rightActions={
+          <>
             <button
               type="button"
               onClick={() => void loadForms(true)}
               disabled={isLoading}
-              className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              title="Làm mới dữ liệu"
+              aria-label="Làm mới dữ liệu"
+              className={ICON_ACTION_BTN_CLASS}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span>Làm mới</span>
+              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
 
             <button
@@ -302,14 +303,15 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
               onClick={() => void handleExportExcel()}
               disabled={isExportingExcel || isLoading}
               data-testid="ot-report-export-excel-btn"
-              className="h-8 px-3.5 rounded-lg bg-[#107C41] hover:bg-[#0D6534] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Xuất Excel giờ tăng ca"
+              aria-label="Xuất Excel giờ tăng ca"
+              className={ICON_ACTION_BTN_CLASS}
             >
               {isExportingExcel ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
               ) : (
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
               )}
-              <span>Xuất Excel</span>
             </button>
 
             <button
@@ -317,56 +319,49 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
               onClick={() => setIsPrintModalOpen(true)}
               disabled={isLoading}
               data-testid="ot-report-export-pdf-btn"
-              className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#10427F] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+              title="Xuất PDF / In khổ ngang A4"
+              aria-label="Xuất PDF / In khổ ngang A4"
+              className={ICON_ACTION_BTN_CLASS}
             >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Xuất PDF</span>
+              <FileText className="w-4 h-4 text-rose-500" />
             </button>
-          </div>
-        </div>
-
-        {/* Thanh tóm tắt gọn số liệu tháng */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100 text-xs text-slate-600">
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="inline-flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-[#14539E]" />
-              <span>
-                Nhân sự hiển thị:{' '}
-                <strong className="text-slate-800">{formatNumberVN(report.rows.length)}</strong>
+          </>
+        }
+        footerProps={{
+          dataTestId: 'overtime-hours-table-footer',
+          totalItems: report.rows.length,
+          currentPage: paginationMeta.currentPage,
+          pageSize,
+          onPageChange: setPage,
+          onPageSizeChange: (sz) => {
+            setPageSize(sz);
+            setPage(1);
+          },
+          itemLabel: 'nhân sự',
+          summaryItems: (
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <span className="font-mono text-[#14539E]">
+                Có tăng ca: <strong>{formatNumberVN(report.activeMemberCount)} người</strong>
               </span>
-            </span>
-            <span>
-              Có phát sinh tăng ca:{' '}
-              <strong className="text-[#14539E]">
-                {formatNumberVN(report.activeMemberCount)}
-              </strong>{' '}
-              người
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#14539E]" />
-              <span>
-                Tổng giờ tăng ca tháng {monthLabelStr}/{selectedYear}:{' '}
-                <strong className="text-[#14539E]">
-                  {formatOvertimeHoursVN(report.grandTotalHours, true)} giờ
-                </strong>
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-emerald-700">
+                Tổng giờ T{monthLabelStr}/{selectedYear}:{' '}
+                <strong>{formatOvertimeHoursVN(report.grandTotalHours, true)} giờ</strong>
               </span>
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-500">
-            Chỉ tổng hợp phiếu <strong className="text-[#14539E]">Đã chốt</strong> ({formatNumberVN(lockedFormsCount)} phiếu) • Số ngày trong tháng: {report.daysInMonth} ngày
-          </span>
-        </div>
-      </div>
-
-      {/* Bảng ma trận thống kê giờ tăng ca theo từng ngày trong tháng */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-slate-600">
+                Phiếu đã chốt: <strong>{formatNumberVN(lockedFormsCount)} phiếu</strong>
+              </span>
+            </div>
+          ),
+        }}
+      >
         {isLoading ? (
-          <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
+          <div className="flex-1 py-16 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
             <Loader2 className="w-6 h-6 text-[#14539E] animate-spin" />
             <span>Đang tổng hợp dữ liệu giờ tăng ca...</span>
           </div>
         ) : (
-          <div className="overflow-auto max-h-[calc(100vh-280px)] min-h-[260px]">
             <table
               data-testid="overtime-hours-matrix-table"
               className="w-full border-collapse text-xs whitespace-nowrap"
@@ -414,7 +409,7 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
                     </td>
                   </tr>
                 ) : (
-                  report.rows.map((row, idx) => {
+                  pagedRows.map((row, idx) => {
                     const rowBg = idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white';
                     return (
                       <tr
@@ -507,9 +502,8 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
                 </tr>
               </tfoot>
             </table>
-          </div>
         )}
-      </div>
+      </DataTableCardShell>
 
       {/* Modal Xem trước & In PDF khổ ngang A4 Landscape */}
       {isPrintModalOpen && (

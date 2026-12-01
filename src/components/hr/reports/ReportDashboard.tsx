@@ -12,6 +12,7 @@ import { AnnualMatrixReportView } from './AnnualMatrixReportView';
 import { AnnualLeaveFundView } from '../leave/AnnualLeaveFundView';
 import { OvertimeHoursReportView } from '../overtime/OvertimeHoursReportView';
 import { ReportSubTab } from '../../Sidebar';
+import { ViewModeSwitcherBar } from '../../common/ViewModeSwitcherBar';
 
 interface ReportDashboardProps {
   employees: Employee[];
@@ -85,39 +86,22 @@ export const ReportDashboard: React.FC<ReportDashboardProps> = ({
   };
 
   return (
-    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50 text-slate-800">
-      {/* Slim h-10 Sub-Tab Navigation Header */}
-      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 h-10 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
-        <div
-          role="tablist"
-          aria-label="Chọn chế độ báo cáo"
-          className="inline-flex items-center gap-1.5 min-w-0"
-        >
-          {REPORT_TABS.map((tab) => {
-            const isActive = currentTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                data-testid={tab.testId}
-                onClick={() => handleSelectTab(tab.id)}
-                className={
-                  isActive
-                    ? 'h-8 px-3 rounded-lg text-xs font-bold bg-[#14539E] text-white border border-[#14539E] shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0'
-                    : 'h-8 px-3 rounded-lg text-xs font-bold bg-white text-slate-700 border border-slate-300 hover:border-[#14539E] hover:text-[#14539E] transition-all cursor-pointer whitespace-nowrap shrink-0'
-                }
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50 text-slate-800 p-3">
+      {/* Tầng 2: Thanh chuyển chế độ xem tách riêng */}
+      <ViewModeSwitcherBar
+        ariaLabel="Chọn chế độ báo cáo"
+        dataTestId="report-subtab-switcher"
+        activeId={currentTab}
+        onChange={handleSelectTab}
+        items={REPORT_TABS.map((tab) => ({
+          id: tab.id,
+          label: tab.label,
+          testId: tab.testId,
+        }))}
+      />
 
       {/* Khu vực hiển thị nội dung theo tab đang chọn */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         {currentTab === 'monthly_summary' && (
           <AnnualMatrixReportView
             employees={employees}

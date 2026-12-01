@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   FileSpreadsheet,
@@ -30,6 +30,11 @@ import {
   updateStProduct,
   uploadImageToHrBucket,
 } from '../../services/stWorkService';
+import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+} from '../common/DataTableCardShell';
 
 export interface StProductCatalogTabProps {
   lines: StLine[];
@@ -52,6 +57,8 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [lineFilter, setLineFilter] = useState<string>('ALL');
   const [customerFilter, setCustomerFilter] = useState<string>('ALL');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   // Registration bar state
   const [newProdLine, setNewProdLine] = useState<string>('');
@@ -142,6 +149,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
       return true;
     });
   }, [products, lineFilter, customerFilter, searchQuery]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, lineFilter, customerFilter]);
+
+  const { slice: paginatedProducts, meta: paginationMeta } = useMemo(
+    () => paginateItems(filteredProducts, page, pageSize),
+    [filteredProducts, page, pageSize]
+  );
 
   const handleUploadImage = async (file: File, mode: 'new' | 'edit') => {
     if (mode === 'new') setIsUploadingNewImg(true);
@@ -333,90 +349,78 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden">
-      {/* 1. Filter Bar */}
-      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:w-64 lg:w-72">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tìm mã hàng, tên hàng, quy cách..."
-              aria-label="Tìm kiếm trong danh mục sản phẩm"
-              className="w-full h-8 pl-8 pr-7 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Xóa từ khóa tìm kiếm"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <DataTableCardShell
+        dataTestId="st-catalog-card"
+        toolbarTestId="st-catalog-toolbar"
+        leftControls={
+          <>
+            <div className="relative w-full sm:w-64 lg:w-72">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm mã hàng, tên hàng, quy cách..."
+                aria-label="Tìm kiếm trong danh mục sản phẩm"
+                className="w-full h-8 pl-8 pr-7 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
 
-          <select
-            value={lineFilter}
-            onChange={(e) => setLineFilter(e.target.value)}
-            aria-label="Lọc danh mục sản phẩm theo Line"
-            className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-          >
-            <option value="ALL">Tất cả Line</option>
-            {lineNames.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+            <select
+              value={lineFilter}
+              onChange={(e) => setLineFilter(e.target.value)}
+              aria-label="Lọc danh mục sản phẩm theo Line"
+              className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+            >
+              <option value="ALL">Tất cả Line</option>
+              {lineNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
 
-          <select
-            value={customerFilter}
-            onChange={(e) => setCustomerFilter(e.target.value)}
-            aria-label="Lọc danh mục sản phẩm theo Khách hàng"
-            className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-          >
-            <option value="ALL">Tất cả Khách hàng</option>
-            {customerNames.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs text-slate-600 font-mono tabular-nums">
-            <span>Tổng:</span>
-            <strong className="text-[#14539E]">
-              {formatNumberVN(filteredProducts.length)}
-            </strong>
-            {filteredProducts.length !== products.length && (
-              <span className="text-slate-400">
-                / {formatNumberVN(products.length)}
-              </span>
-            )}
-            <span>sản phẩm</span>
-          </div>
-
+            <select
+              value={customerFilter}
+              onChange={(e) => setCustomerFilter(e.target.value)}
+              aria-label="Lọc danh mục sản phẩm theo Khách hàng"
+              className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+            >
+              <option value="ALL">Tất cả Khách hàng</option>
+              {customerNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </>
+        }
+        rightActions={
           <button
             type="button"
             data-testid="st-catalog-import-btn"
             onClick={() => setIsImportModalOpen(true)}
-            className="h-8 px-3 rounded-lg border border-[#14539E]/35 bg-white hover:bg-[#14539E] text-[#14539E] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+            title="Nhập danh mục từ file Excel"
+            aria-label="Nhập danh mục từ file Excel"
+            className={ICON_ACTION_BTN_CLASS}
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Nhập từ file</span>
           </button>
-        </div>
-      </div>
-
-      {/* 2. Always-Visible Product Registration Bar (st_products) */}
-      <div className="px-4 py-2.5 border-b border-slate-200 bg-white shrink-0">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center p-2 rounded-xl bg-slate-50 border border-slate-200">
+        }
+        subHeader={
+          <div className="px-3 py-2 bg-white">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center p-2 rounded-xl bg-slate-50 border border-slate-200">
           {/* Line + quick "+" */}
           <div className="lg:col-span-2 flex items-center gap-1">
             <select
@@ -583,11 +587,44 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
               <span>Thêm</span>
             </button>
           </div>
-        </div>
-      </div>
-
-      {/* 3. Product Catalog Table (st_products) */}
-      <div className="flex-1 min-h-0 overflow-auto">
+            </div>
+          </div>
+        }
+        footerProps={{
+          dataTestId: 'st-catalog-table-footer',
+          totalItems: filteredProducts.length,
+          currentPage: paginationMeta.currentPage,
+          pageSize,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          itemLabel: 'sản phẩm',
+          summaryItems: (
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <span className="font-mono text-slate-700">
+                Tổng sản phẩm:{' '}
+                <strong className="text-[#14539E]">
+                  {formatNumberVN(filteredProducts.length)}
+                </strong>
+                {filteredProducts.length !== products.length && (
+                  <span className="text-slate-400">
+                    {' '}
+                    / {formatNumberVN(products.length)}
+                  </span>
+                )}
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-slate-600">
+                Line: <strong>{lineNames.length}</strong> • Khách hàng:{' '}
+                <strong>{customerNames.length}</strong>
+              </span>
+            </div>
+          ),
+        }}
+      >
+        {/* 3. Product Catalog Table (st_products) */}
         {isLoading && products.length === 0 ? (
           <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
             <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
@@ -640,7 +677,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-xs">
-              {filteredProducts.map((p, idx) => {
+              {paginatedProducts.map((p, idx) => {
                 const imgBroken = Boolean(brokenImages[p.id]);
                 return (
                   <tr
@@ -648,7 +685,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
                     className="group bg-white hover:bg-[#F3F8FF] transition-colors"
                   >
                     <td className="sticky left-0 z-[5] bg-white group-hover:bg-[#F3F8FF] px-2 py-2.5 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-200/80 transition-colors">
-                      {formatNumberVN(idx + 1)}
+                      {formatNumberVN(paginationMeta.startIndex + idx + 1)}
                     </td>
                     <td className="px-2.5 py-2.5 border-r border-slate-100 text-slate-700 font-medium whitespace-nowrap">
                       {p.line_name || '—'}
@@ -736,7 +773,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
             </tbody>
           </table>
         )}
-      </div>
+      </DataTableCardShell>
 
       {/* Quick-Add Line Modal */}
       {quickLineModalOpen && (

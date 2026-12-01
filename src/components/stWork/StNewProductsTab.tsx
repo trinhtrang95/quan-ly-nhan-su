@@ -66,6 +66,12 @@ import {
 import { upsertStNewProductStatus } from '../../services/stWorkService';
 import { StNewProductProgressImportModal } from './StNewProductProgressImportModal';
 import { StNewProductQuickCreateModal } from './StNewProductQuickCreateModal';
+import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+  PRIMARY_ADD_BTN_CLASS,
+} from '../common/DataTableCardShell';
 
 export interface StNewProductsTabProps {
   lines: StLine[];
@@ -161,6 +167,8 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   const [sortMode, setSortMode] =
     useState<StNewProductSortMode>('process_erp_desc');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState<boolean>(false);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Modal A: Compact Mini Progress Modal (st_new_product_status)
@@ -297,6 +305,23 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
           );
     return sortNewProductsList(statusMatched, sortMode);
   }, [preStatusFilteredItems, statusFilter, sortMode]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [
+    searchQuery,
+    lineFilter,
+    customerFilter,
+    yearFilter,
+    monthFilter,
+    statusFilter,
+    sortMode,
+  ]);
+
+  const { slice: paginatedItems, meta: paginationMeta } = useMemo(
+    () => paginateItems(filteredItems, page, pageSize),
+    [filteredItems, page, pageSize]
+  );
 
   // Live preview inside Mini Progress Modal
   const miniLivePreview = useMemo(() => {
@@ -497,206 +522,240 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   );
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-xl font-sans">
-      {/* Unified Single Horizontal Toolbar: Search -> Năm -> Tháng -> Line -> Khách hàng -> Hiện trạng -> Sort Icon -> + Thêm mã hàng mới */}
-      <div className="px-2.5 py-2 border-b border-slate-200 bg-slate-50/70 rounded-t-xl flex items-center gap-1.5 flex-nowrap overflow-x-auto xl:overflow-visible shrink-0">
-        {/* 1. Search Input */}
-        <div className="relative w-44 xl:w-48 2xl:w-56 shrink-0">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm mã hàng, quy cách..."
-            aria-label="Tìm kiếm đơn giá mới"
-            className="w-full h-9 pl-8 pr-7 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-          />
-          {searchQuery && (
+    <div className="flex-1 min-h-0 flex flex-col font-sans overflow-hidden">
+      <DataTableCardShell
+        dataTestId="st-new-products-card"
+        toolbarTestId="st-new-products-toolbar"
+        bodyTestId="st-new-products-table-wrapper"
+        leftControls={
+          <>
+            {/* 1. Search Input */}
+            <div className="relative w-44 xl:w-48 2xl:w-56 shrink-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm mã hàng, quy cách..."
+                aria-label="Tìm kiếm đơn giá mới"
+                className="w-full h-8 pl-8 pr-7 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* 2. Năm */}
+            <select
+              data-testid="st-new-products-year-filter"
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value)}
+              aria-label="Lọc theo Năm"
+              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Tất cả Năm</option>
+              {availableYears.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  Năm {yr}
+                </option>
+              ))}
+            </select>
+
+            {/* 3. Tháng */}
+            <select
+              data-testid="st-new-products-month-filter"
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              aria-label="Lọc theo Tháng"
+              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Tất cả Tháng</option>
+              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                <option key={m} value={String(m)}>
+                  Tháng {m}
+                </option>
+              ))}
+            </select>
+
+            {/* 4. Line */}
+            <select
+              value={lineFilter}
+              onChange={(e) => setLineFilter(e.target.value)}
+              aria-label="Lọc theo Line"
+              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[104px] shrink-0"
+            >
+              <option value="ALL">Tất cả Line</option>
+              {lineNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+
+            {/* 5. Khách hàng */}
+            <select
+              value={customerFilter}
+              onChange={(e) => setCustomerFilter(e.target.value)}
+              aria-label="Lọc theo Khách hàng"
+              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[96px] max-w-[114px] shrink-0"
+            >
+              <option value="ALL">Tất cả KH</option>
+              {customerNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+
+            {/* 6. Hiện trạng */}
+            <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
+              <button
+                type="button"
+                data-testid="st-status-filter-all"
+                onClick={() => setStatusFilter('all')}
+                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusFilter === 'all'
+                    ? 'bg-[#14539E] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tất cả ({formatNumberVN(summaryCounts.total)})
+              </button>
+              <button
+                type="button"
+                data-testid="st-status-filter-completed"
+                onClick={() => setStatusFilter('completed')}
+                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusFilter === 'completed'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Hoàn thành ({formatNumberVN(summaryCounts.completed)})
+              </button>
+              <button
+                type="button"
+                data-testid="st-status-filter-in_progress"
+                onClick={() => setStatusFilter('in_progress')}
+                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusFilter === 'in_progress'
+                    ? 'bg-amber-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Đang làm ({formatNumberVN(summaryCounts.inProgress)})
+              </button>
+            </div>
+          </>
+        }
+        rightActions={
+          <>
+            {/* 7. Icon-only Sắp xếp theo */}
+            <div className="relative shrink-0" ref={sortMenuRef}>
+              <button
+                type="button"
+                data-testid="st-new-products-sort-btn"
+                onClick={() => setIsSortMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={isSortMenuOpen}
+                aria-label="Sắp xếp theo"
+                title={`Sắp xếp theo (${activeSortOption.label})`}
+                className={`${ICON_ACTION_BTN_CLASS} ${
+                  isSortMenuOpen
+                    ? 'border-[#14539E] bg-blue-50 text-[#14539E]'
+                    : ''
+                }`}
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" />
+              </button>
+
+              {isSortMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="st-new-products-sort-menu"
+                  className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30"
+                >
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Sắp xếp danh sách
+                  </div>
+                  {ST_NEW_PRODUCT_SORT_OPTIONS.map((opt) => {
+                    const active = sortMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        data-testid={`st-sort-option-${opt.value}`}
+                        onClick={() => {
+                          setSortMode(opt.value);
+                          setIsSortMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-blue-50/80 text-[#14539E] font-semibold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 8. + Thêm */}
             <button
               type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Xóa từ khóa tìm kiếm"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              data-testid="st-new-products-add-btn"
+              onClick={() => setIsQuickCreateOpen(true)}
+              title="Thêm mã hàng mới"
+              className={PRIMARY_ADD_BTN_CLASS}
             >
-              <X className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm</span>
             </button>
-          )}
-        </div>
-
-        {/* 2. Năm */}
-        <select
-          data-testid="st-new-products-year-filter"
-          value={yearFilter}
-          onChange={(e) => setYearFilter(e.target.value)}
-          aria-label="Lọc theo Năm"
-          className="h-9 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-        >
-          <option value="ALL">Tất cả Năm</option>
-          {availableYears.map((yr) => (
-            <option key={yr} value={String(yr)}>
-              Năm {yr}
-            </option>
-          ))}
-        </select>
-
-        {/* 3. Tháng */}
-        <select
-          data-testid="st-new-products-month-filter"
-          value={monthFilter}
-          onChange={(e) => setMonthFilter(e.target.value)}
-          aria-label="Lọc theo Tháng"
-          className="h-9 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-        >
-          <option value="ALL">Tất cả Tháng</option>
-          {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
-            <option key={m} value={String(m)}>
-              Tháng {m}
-            </option>
-          ))}
-        </select>
-
-        {/* 4. Line */}
-        <select
-          value={lineFilter}
-          onChange={(e) => setLineFilter(e.target.value)}
-          aria-label="Lọc theo Line"
-          className="h-9 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[104px] shrink-0"
-        >
-          <option value="ALL">Tất cả Line</option>
-          {lineNames.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-
-        {/* 5. Khách hàng */}
-        <select
-          value={customerFilter}
-          onChange={(e) => setCustomerFilter(e.target.value)}
-          aria-label="Lọc theo Khách hàng"
-          className="h-9 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[96px] max-w-[114px] shrink-0"
-        >
-          <option value="ALL">Tất cả KH</option>
-          {customerNames.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
-
-        {/* 6. Hiện trạng */}
-        <div className="h-9 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
-          <button
-            type="button"
-            data-testid="st-status-filter-all"
-            onClick={() => setStatusFilter('all')}
-            className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'all'
-                ? 'bg-[#14539E] text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tất cả ({formatNumberVN(summaryCounts.total)})
-          </button>
-          <button
-            type="button"
-            data-testid="st-status-filter-completed"
-            onClick={() => setStatusFilter('completed')}
-            className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'completed'
-                ? 'bg-emerald-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Hoàn thành ({formatNumberVN(summaryCounts.completed)})
-          </button>
-          <button
-            type="button"
-            data-testid="st-status-filter-in_progress"
-            onClick={() => setStatusFilter('in_progress')}
-            className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'in_progress'
-                ? 'bg-amber-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Đang làm ({formatNumberVN(summaryCounts.inProgress)})
-          </button>
-        </div>
-
-        {/* 7. Icon-only Sắp xếp theo */}
-        <div className="relative shrink-0" ref={sortMenuRef}>
-          <button
-            type="button"
-            data-testid="st-new-products-sort-btn"
-            onClick={() => setIsSortMenuOpen((prev) => !prev)}
-            aria-haspopup="menu"
-            aria-expanded={isSortMenuOpen}
-            aria-label="Sắp xếp theo"
-            title={`Sắp xếp theo (${activeSortOption.label})`}
-            className={`w-9 h-9 rounded-lg border text-xs font-medium inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
-              isSortMenuOpen
-                ? 'border-[#14539E] bg-blue-50 text-[#14539E]'
-                : 'border-slate-300 bg-white hover:border-[#14539E] text-slate-700 hover:text-[#14539E]'
-            }`}
-          >
-            <ArrowUpDown className="w-4 h-4" />
-          </button>
-
-          {isSortMenuOpen && (
-            <div
-              role="menu"
-              data-testid="st-new-products-sort-menu"
-              className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30"
-            >
-              <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Sắp xếp danh sách
-              </div>
-              {ST_NEW_PRODUCT_SORT_OPTIONS.map((opt) => {
-                const active = sortMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    data-testid={`st-sort-option-${opt.value}`}
-                    onClick={() => {
-                      setSortMode(opt.value);
-                      setIsSortMenuOpen(false);
-                    }}
-                    className={`w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-blue-50/80 text-[#14539E] font-semibold'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                  </button>
-                );
-              })}
+          </>
+        }
+        footerProps={{
+          dataTestId: 'st-new-products-table-footer',
+          totalItems: filteredItems.length,
+          currentPage: paginationMeta.currentPage,
+          pageSize,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          itemLabel: 'mã hàng',
+          summaryItems: (
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <span className="font-mono text-slate-700">
+                Tổng mã hàng:{' '}
+                <strong className="text-[#14539E]">
+                  {formatNumberVN(summaryCounts.total)}
+                </strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-emerald-700">
+                Hoàn thành: <strong>{formatNumberVN(summaryCounts.completed)}</strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-amber-700">
+                Đang làm: <strong>{formatNumberVN(summaryCounts.inProgress)}</strong>
+              </span>
             </div>
-          )}
-        </div>
-
-        {/* 8. + Thêm mã hàng mới (far right) */}
-        <button
-          type="button"
-          data-testid="st-new-products-add-btn"
-          onClick={() => setIsQuickCreateOpen(true)}
-          className="ml-auto h-9 px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Thêm mã hàng mới</span>
-        </button>
-      </div>
-
-      {/* 3. Read-Only 13-Column Table (`st_new_product_status` joined with `st_products`) */}
-      <div
-        data-testid="st-new-products-table-wrapper"
-        className="flex-1 min-h-0 overflow-auto rounded-b-xl"
+          ),
+        }}
       >
         {isLoading && productsWithStatus.length === 0 ? (
           <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
@@ -785,7 +844,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-xs">
-              {filteredItems.map((item, rowIdx) => {
+              {paginatedItems.map((item, rowIdx) => {
                 const p = item.product;
                 const st = item.status;
                 const hasProcessErp = Boolean(st?.has_process_erp);
@@ -813,7 +872,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                     <td
                       className={`sticky left-0 z-[5] px-1 py-2 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
                     >
-                      {rowIdx + 1}
+                      {paginationMeta.startIndex + rowIdx + 1}
                     </td>
 
                     {/* 2. LINE (từ st_products) */}
@@ -1057,7 +1116,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             </tbody>
           </table>
         )}
-      </div>
+      </DataTableCardShell>
 
       {/* MODAL A: Compact Mini Progress Modal (st_new_product_status) */}
       {progressModalItem && (() => {

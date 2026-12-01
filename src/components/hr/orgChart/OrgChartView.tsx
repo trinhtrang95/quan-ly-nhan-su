@@ -457,7 +457,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
           </span>
         </div>
         <span aria-hidden="true" className="text-slate-300">
-          ·
+          •
         </span>
         <span>
           <strong className="font-bold text-slate-900">{groups.length}</strong> nhóm

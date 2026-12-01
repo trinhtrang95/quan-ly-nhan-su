@@ -73,6 +73,10 @@ import {
 import { GlossaryManagerModal } from './GlossaryManagerModal';
 import { OvertimeLog } from './OvertimeLog';
 import { ConfirmableOvertimeBlockPayload } from './ZaloScheduleScanModal';
+import {
+  ViewModeSwitcherBar,
+  ViewModeSwitcherItem,
+} from '../../common/ViewModeSwitcherBar';
 
 export type OvertimeTabId = 'create' | 'log' | 'glossary';
 
@@ -627,89 +631,58 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
   };
 
   const activeFormsCount = forms.filter((f) => !f.deleted_at).length;
-  const tabBaseClass =
-    'h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-all cursor-pointer whitespace-nowrap shrink-0';
-  const tabActiveClass = 'bg-[#14539E] text-white border-[#14539E] shadow-xs';
-  const tabInactiveClass =
-    'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]';
+
+  const overtimeTabs: ViewModeSwitcherItem<OvertimeTabId>[] = useMemo(
+    () => [
+      {
+        id: 'log',
+        label: 'Nhật ký phiếu tăng ca',
+        icon: <ClipboardList className="w-3.5 h-3.5" />,
+        count: activeFormsCount,
+      },
+      {
+        id: 'create',
+        label: editingForm
+          ? `Biên tập: ${formatOvertimeFormCodeDisplay(
+              editingForm.form_code
+            )} (${formatDateToFormStyle(editingForm.overtime_date)})`
+          : 'Biên tập chi tiết phiếu',
+        icon: editingForm ? (
+          <Pencil className="w-3.5 h-3.5" />
+        ) : (
+          <FilePlus2 className="w-3.5 h-3.5" />
+        ),
+      },
+      {
+        id: 'glossary',
+        label: 'Quản lý từ điển (Việt - Hàn)',
+        icon: <BookOpen className="w-3.5 h-3.5" />,
+      },
+    ],
+    [activeFormsCount, editingForm]
+  );
 
   return (
-    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
-      {/* Slim h-10 3-Tab Navigation Header */}
-      <div className="bg-white border-b border-slate-200 px-3 h-10 flex items-center justify-between gap-2 shrink-0 no-print overflow-x-auto">
-        <div
-          role="tablist"
-          aria-label="Phân hệ Tăng ca"
-          className="inline-flex items-center gap-1.5 min-w-0"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'log'}
-            onClick={() => handleSelectTab('log')}
-            className={`${tabBaseClass} ${
-              activeTab === 'log' ? tabActiveClass : tabInactiveClass
-            }`}
-          >
-            <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-            <span>Nhật ký phiếu tăng ca</span>
-            <span
-              className={`font-mono text-[11px] tabular-nums ${
-                activeTab === 'log' ? 'text-blue-100' : 'text-slate-400'
-              }`}
-            >
-              ({formatNumberVN(activeFormsCount)})
+    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50 p-3 print:p-0">
+      <ViewModeSwitcherBar
+        items={overtimeTabs}
+        activeId={activeTab}
+        onChange={handleSelectTab}
+        ariaLabel="Phân hệ Tăng ca"
+        className="no-print"
+        rightSlot={
+          <div className="text-xs text-slate-500 shrink-0 whitespace-nowrap pr-1">
+            Biểu mẫu chuẩn:{' '}
+            <span className="font-mono font-semibold text-slate-700">
+              TV-PSGC2022
             </span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'create'}
-            onClick={() => handleSelectTab('create')}
-            className={`${tabBaseClass} ${
-              activeTab === 'create' ? tabActiveClass : tabInactiveClass
-            }`}
-          >
-            {editingForm ? (
-              <Pencil className="w-3.5 h-3.5 shrink-0" />
-            ) : (
-              <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>
-              {editingForm
-                ? `Biên tập: ${formatOvertimeFormCodeDisplay(
-                    editingForm.form_code
-                  )} (${formatDateToFormStyle(editingForm.overtime_date)})`
-                : 'Biên tập chi tiết phiếu'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'glossary'}
-            onClick={() => handleSelectTab('glossary')}
-            className={`${tabBaseClass} ${
-              activeTab === 'glossary' ? tabActiveClass : tabInactiveClass
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 shrink-0" />
-            <span>Quản lý từ điển (Việt - Hàn)</span>
-          </button>
-        </div>
-
-        <div className="text-xs text-slate-500 shrink-0 whitespace-nowrap pr-1">
-          Biểu mẫu chuẩn:{' '}
-          <span className="font-mono font-semibold text-slate-700">
-            TV-PSGC2022
-          </span>
-        </div>
-      </div>
+          </div>
+        }
+      />
 
       {/* Tab 1: Nhật ký phiếu tăng ca */}
       {activeTab === 'log' && (
-        <div className="flex-1 min-h-0 h-full overflow-y-auto lg:overflow-hidden p-3 flex flex-col print:h-auto print:overflow-visible print:p-0">
+        <div className="flex-1 min-h-0 h-full overflow-y-auto lg:overflow-hidden flex flex-col print:h-auto print:overflow-visible print:p-0">
           <OvertimeLog
             forms={forms}
             employees={employees}
@@ -840,7 +813,7 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
 
       {/* Tab 3: Quản lý từ điển (Việt - Hàn) toàn màn hình */}
       {activeTab === 'glossary' && (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-4">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <GlossaryManagerModal
             isActive={activeTab === 'glossary'}
             groups={groups}

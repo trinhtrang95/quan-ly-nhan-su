@@ -19,6 +19,10 @@ import {
   normalizeSymbolCode,
   validateAttendanceSymbolInput,
 } from '../../utils/attendanceSymbolsLogic';
+import {
+  DataTableCardShell,
+  PRIMARY_ADD_BTN_CLASS,
+} from '../common/DataTableCardShell';
 
 export interface AttendanceSymbolsTabProps {
   symbols: AttendanceSymbol[];
@@ -238,12 +242,12 @@ export const AttendanceSymbolsTab: React.FC<AttendanceSymbolsTabProps> = ({
   const newCodeDisplay = normalizeSymbolCode(newForm.code) || 'MÃ';
 
   return (
-    <div className="space-y-4 max-w-[1400px] mx-auto">
+    <div className="flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
       {/* 1. Thanh dải xem trước trực quan (Legend Preview Bar) */}
       <section
         aria-label="Xem trước dải ký hiệu công"
         data-testid="symbols-legend-preview-bar"
-        className="bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-2xs"
+        className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-2xs shrink-0"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
           <div className="flex items-center gap-2">
@@ -296,7 +300,7 @@ export const AttendanceSymbolsTab: React.FC<AttendanceSymbolsTabProps> = ({
       {/* 2. Thanh thêm mới Ký hiệu công */}
       <section
         aria-label="Thêm ký hiệu công mới"
-        className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs"
+        className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-2xs shrink-0"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
@@ -505,7 +509,9 @@ export const AttendanceSymbolsTab: React.FC<AttendanceSymbolsTabProps> = ({
               type="submit"
               disabled={isSaving}
               data-testid="add-symbol-submit-btn"
-              className="w-full h-9 px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+              title="Thêm ký hiệu công"
+              aria-label="Thêm ký hiệu công"
+              className={`${PRIMARY_ADD_BTN_CLASS} w-full h-9 justify-center`}
             >
               <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>Thêm</span>
@@ -514,13 +520,11 @@ export const AttendanceSymbolsTab: React.FC<AttendanceSymbolsTabProps> = ({
         </form>
       </section>
 
-      {/* 3. Bảng quản lý danh sách Ký hiệu công (High-density Table) */}
-      <section
-        aria-label="Danh sách ký hiệu công"
-        className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-2xs"
-      >
-        {/* Filter & Search Toolbar */}
-        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5 bg-white">
+      {/* 3. Bảng quản lý danh sách Ký hiệu công (DataTableCardShell) */}
+      <DataTableCardShell
+        dataTestId="attendance-symbols-card"
+        toolbarTestId="attendance-symbols-toolbar"
+        leftControls={
           <div className="flex flex-wrap items-center gap-1.5">
             {CATEGORY_FILTER_OPTIONS.map((opt) => {
               const active = categoryFilter === opt.id;
@@ -540,8 +544,9 @@ export const AttendanceSymbolsTab: React.FC<AttendanceSymbolsTabProps> = ({
               );
             })}
           </div>
-
-          <div className="relative w-full sm:w-64">
+        }
+        rightActions={
+          <div className="relative w-56 sm:w-64">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -549,18 +554,34 @@ export const AttendanceSymbolsTab: React.FC<AttendanceSymbolsTabProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm mã hoặc tên ký hiệu..."
               aria-label="Tìm kiếm ký hiệu công"
-              className="w-full h-8 pl-8 pr-3 text-xs text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E]"
+              className="w-full h-8 pl-8 pr-3 text-xs text-slate-800 rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-[#14539E]"
             />
           </div>
-        </div>
-
-        {/* High-density Table */}
-        <div className="overflow-x-auto">
-          <table
-            data-testid="attendance-symbols-table"
-            className="w-full text-left border-collapse text-xs"
-          >
-            <thead className="bg-slate-50 text-slate-600 text-[11px] font-semibold border-b border-slate-200">
+        }
+        footer={
+          <div className="px-3.5 py-2 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="flex items-center gap-3 font-mono tabular-nums">
+              <span>
+                Hiển thị:{' '}
+                <strong className="text-[#14539E]">{filteredSymbols.length}</strong> /{' '}
+                {symbols.length} ký hiệu
+              </span>
+              <span className="text-slate-300">|</span>
+              <span>
+                Nghỉ phép / Chế độ: <strong>{leaveSymbolCount}</strong>
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              Thay đổi từng dòng sẽ hiển thị nút Lưu &amp; Hoàn tác ở cột Thao tác
+            </span>
+          </div>
+        }
+      >
+        <table
+          data-testid="attendance-symbols-table"
+          className="w-full text-left border-collapse text-xs"
+        >
+          <thead className="sticky top-0 z-10 bg-slate-100 text-slate-600 text-[11px] font-semibold shadow-[0_1px_0_0_rgba(203,213,225,1)]">
               <tr>
                 <th className="py-2.5 px-3 w-36 whitespace-nowrap">Ký hiệu</th>
                 <th className="py-2.5 px-2.5 min-w-[160px] whitespace-nowrap">
@@ -833,10 +854,9 @@ export const AttendanceSymbolsTab: React.FC<AttendanceSymbolsTabProps> = ({
                   );
                 })
               )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          </tbody>
+        </table>
+      </DataTableCardShell>
     </div>
   );
 };

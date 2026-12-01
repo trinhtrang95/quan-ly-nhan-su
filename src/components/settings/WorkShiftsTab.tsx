@@ -9,6 +9,7 @@ import {
   WorkShift,
 } from '../../utils/workScheduleLogic';
 import { WorkShiftModal } from './WorkShiftModal';
+import { PRIMARY_ADD_BTN_CLASS } from '../common/DataTableCardShell';
 
 export interface WorkShiftsTabProps {
   shifts: WorkShift[];
@@ -79,10 +80,12 @@ export const WorkShiftsTab: React.FC<WorkShiftsTabProps> = ({
         <button
           type="button"
           onClick={handleOpenAdd}
-          className="h-9 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          title="Thêm ca làm việc"
+          aria-label="Thêm ca làm việc"
+          className={PRIMARY_ADD_BTN_CLASS}
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Thêm ca làm việc</span>
+          <span>Thêm</span>
         </button>
       </div>
 

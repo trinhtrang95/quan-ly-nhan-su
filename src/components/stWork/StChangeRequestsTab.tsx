@@ -42,6 +42,12 @@ import {
   StChangeRequestEditModal,
   StChangeRequestStatusModal,
 } from './StChangeRequestModals';
+import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+  PRIMARY_ADD_BTN_CLASS,
+} from '../common/DataTableCardShell';
 
 export interface StChangeRequestsTabProps {
   changeRequests: StChangeRequest[];
@@ -80,6 +86,8 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
   const [sortMode, setSortMode] =
     useState<StChangeRequestSortMode>('received_desc');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState<boolean>(false);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Modals
@@ -170,6 +178,23 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
     return sortChangeRequestsList(filtered, sortMode);
   }, [preStatusFilteredRequests, statusFilter, sortMode]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [
+    searchQuery,
+    yearFilter,
+    monthFilter,
+    deptFilter,
+    stageFilter,
+    statusFilter,
+    sortMode,
+  ]);
+
+  const { slice: paginatedRequests, meta: paginationMeta } = useMemo(
+    () => paginateItems(filteredAndSortedRequests, page, pageSize),
+    [filteredAndSortedRequests, page, pageSize]
+  );
+
   const activeSortOption = useMemo(
     () =>
       ST_CHANGE_REQUEST_SORT_OPTIONS.find((opt) => opt.value === sortMode) ||
@@ -212,245 +237,282 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
     statusFilter !== 'ALL';
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-xl font-sans">
-      {/* Unified Single Horizontal Toolbar */}
-      <div
-        data-testid="st-change-requests-toolbar"
-        className="px-2.5 py-2 border-b border-slate-200 bg-slate-50/70 rounded-t-xl flex items-center gap-1 flex-nowrap overflow-x-auto xl:overflow-visible shrink-0"
-      >
-        {/* 1. Search Input */}
-        <div className="relative flex-1 min-w-[116px] max-w-[220px]">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            data-testid="st-cr-search-input"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm mã phiếu, mã hàng, quy cách, nội dung..."
-            aria-label="Tìm kiếm phiếu yêu cầu"
-            className="w-full h-9 pl-7 pr-6 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-          />
-          {searchQuery && (
+    <div className="flex-1 min-h-0 flex flex-col font-sans overflow-hidden">
+      {/* Unified Card Shell: Attached Toolbar + 12-Column Sticky Table + Pinned Footer */}
+      <DataTableCardShell
+        dataTestId="st-change-requests-card"
+        toolbarTestId="st-change-requests-toolbar"
+        bodyTestId="st-cr-table-wrapper"
+        leftControls={
+          <>
+            {/* 1. Search Input */}
+            <div className="relative flex-1 min-w-[116px] max-w-[210px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                data-testid="st-cr-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm mã phiếu, mã hàng, quy cách, nội dung..."
+                aria-label="Tìm kiếm phiếu yêu cầu"
+                className="w-full h-8 pl-7 pr-6 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* 2. Năm */}
+            <select
+              data-testid="st-cr-year-filter"
+              value={yearFilter}
+              onChange={(e) => setYearFilter(e.target.value)}
+              aria-label="Lọc theo Năm"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Tất cả Năm</option>
+              {availableYears.map((yr) => (
+                <option key={yr} value={String(yr)}>
+                  Năm {yr}
+                </option>
+              ))}
+            </select>
+
+            {/* 3. Tháng */}
+            <select
+              data-testid="st-cr-month-filter"
+              value={monthFilter}
+              onChange={(e) => setMonthFilter(e.target.value)}
+              aria-label="Lọc theo Tháng"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Tất cả Tháng</option>
+              {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                <option key={m} value={String(m)}>
+                  Tháng {m}
+                </option>
+              ))}
+            </select>
+
+            {/* 4. Bộ phận YC */}
+            <select
+              data-testid="st-cr-dept-filter"
+              value={deptFilter}
+              onChange={(e) => setDeptFilter(e.target.value)}
+              aria-label="Lọc theo Bộ phận yêu cầu"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Tất cả Bộ phận</option>
+              {departmentOptions.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
+                </option>
+              ))}
+            </select>
+
+            {/* 5. Công đoạn */}
+            <select
+              data-testid="st-cr-stage-filter"
+              value={stageFilter}
+              onChange={(e) => setStageFilter(e.target.value)}
+              aria-label="Lọc theo Công đoạn"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+            >
+              <option value="ALL">Tất cả Công đoạn</option>
+              {ST_CHANGE_REQUEST_PROCESS_STAGES.map((stage) => (
+                <option key={stage} value={stage}>
+                  {stage}
+                </option>
+              ))}
+            </select>
+
+            {/* 6. Status Counter Tabs */}
+            <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
+              <button
+                type="button"
+                data-testid="st-cr-status-tab-all"
+                onClick={() => setStatusFilter('ALL')}
+                className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusFilter === 'ALL'
+                    ? 'bg-[#14539E] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tất cả ({formatNumberVN(statusCounts.total)})
+              </button>
+              <button
+                type="button"
+                data-testid="st-cr-status-tab-checking"
+                onClick={() => setStatusFilter('Đang kiểm tra')}
+                className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusFilter === 'Đang kiểm tra'
+                    ? 'bg-amber-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Đang kiểm tra ({formatNumberVN(statusCounts.checking)})
+              </button>
+              <button
+                type="button"
+                data-testid="st-cr-status-tab-changed"
+                onClick={() => setStatusFilter('Đã thay đổi')}
+                className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusFilter === 'Đã thay đổi'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Đã thay đổi ({formatNumberVN(statusCounts.changed)})
+              </button>
+              <button
+                type="button"
+                data-testid="st-cr-status-tab-unchanged"
+                onClick={() => setStatusFilter('Không thay đổi')}
+                className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  statusFilter === 'Không thay đổi'
+                    ? 'bg-slate-600 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Không thay đổi ({formatNumberVN(statusCounts.unchanged)})
+              </button>
+            </div>
+          </>
+        }
+        rightActions={
+          <>
+            {/* 7. Icon-only Sắp xếp theo */}
+            <div className="relative shrink-0" ref={sortMenuRef}>
+              <button
+                type="button"
+                data-testid="st-cr-sort-btn"
+                onClick={() => setIsSortMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={isSortMenuOpen}
+                aria-label="Sắp xếp theo"
+                title={`Sắp xếp theo (${activeSortOption.label})`}
+                className={`${ICON_ACTION_BTN_CLASS} ${
+                  isSortMenuOpen
+                    ? '!border-[#14539E] !bg-blue-50 !text-[#14539E]'
+                    : 'hover:!border-[#14539E] hover:!text-[#14539E]'
+                }`}
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" />
+              </button>
+
+              {isSortMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="st-cr-sort-menu"
+                  className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30"
+                >
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    Sắp xếp phiếu yêu cầu
+                  </div>
+                  {ST_CHANGE_REQUEST_SORT_OPTIONS.map((opt) => {
+                    const active = sortMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        data-testid={`st-cr-sort-option-${opt.value}`}
+                        onClick={() => {
+                          setSortMode(opt.value);
+                          setIsSortMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-blue-50/80 text-[#14539E] font-semibold'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 8. + Thêm */}
             <button
               type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Xóa từ khóa tìm kiếm"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              data-testid="st-cr-add-btn"
+              onClick={() => setIsCreateModalOpen(true)}
+              title="Thêm phiếu yêu cầu"
+              aria-label="Thêm phiếu yêu cầu"
+              className={PRIMARY_ADD_BTN_CLASS}
             >
-              <X className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm</span>
             </button>
-          )}
-        </div>
-
-        {/* 2. Năm */}
-        <select
-          data-testid="st-cr-year-filter"
-          value={yearFilter}
-          onChange={(e) => setYearFilter(e.target.value)}
-          aria-label="Lọc theo Năm"
-          className="h-9 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-        >
-          <option value="ALL">Tất cả Năm</option>
-          {availableYears.map((yr) => (
-            <option key={yr} value={String(yr)}>
-              Năm {yr}
-            </option>
-          ))}
-        </select>
-
-        {/* 3. Tháng */}
-        <select
-          data-testid="st-cr-month-filter"
-          value={monthFilter}
-          onChange={(e) => setMonthFilter(e.target.value)}
-          aria-label="Lọc theo Tháng"
-          className="h-9 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-        >
-          <option value="ALL">Tất cả Tháng</option>
-          {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
-            <option key={m} value={String(m)}>
-              Tháng {m}
-            </option>
-          ))}
-        </select>
-
-        {/* 4. Bộ phận YC */}
-        <select
-          data-testid="st-cr-dept-filter"
-          value={deptFilter}
-          onChange={(e) => setDeptFilter(e.target.value)}
-          aria-label="Lọc theo Bộ phận yêu cầu"
-          className="h-9 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-        >
-          <option value="ALL">Tất cả Bộ phận</option>
-          {departmentOptions.map((dept) => (
-            <option key={dept} value={dept}>
-              {dept}
-            </option>
-          ))}
-        </select>
-
-        {/* 5. Công đoạn */}
-        <select
-          data-testid="st-cr-stage-filter"
-          value={stageFilter}
-          onChange={(e) => setStageFilter(e.target.value)}
-          aria-label="Lọc theo Công đoạn"
-          className="h-9 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-        >
-          <option value="ALL">Tất cả Công đoạn</option>
-          {ST_CHANGE_REQUEST_PROCESS_STAGES.map((stage) => (
-            <option key={stage} value={stage}>
-              {stage}
-            </option>
-          ))}
-        </select>
-
-        {/* 6. Status Counter Tabs */}
-        <div className="h-9 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
-          <button
-            type="button"
-            data-testid="st-cr-status-tab-all"
-            onClick={() => setStatusFilter('ALL')}
-            className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'ALL'
-                ? 'bg-[#14539E] text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Tất cả ({formatNumberVN(statusCounts.total)})
-          </button>
-          <button
-            type="button"
-            data-testid="st-cr-status-tab-checking"
-            onClick={() => setStatusFilter('Đang kiểm tra')}
-            className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'Đang kiểm tra'
-                ? 'bg-amber-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Đang kiểm tra ({formatNumberVN(statusCounts.checking)})
-          </button>
-          <button
-            type="button"
-            data-testid="st-cr-status-tab-changed"
-            onClick={() => setStatusFilter('Đã thay đổi')}
-            className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'Đã thay đổi'
-                ? 'bg-emerald-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Đã thay đổi ({formatNumberVN(statusCounts.changed)})
-          </button>
-          <button
-            type="button"
-            data-testid="st-cr-status-tab-unchanged"
-            onClick={() => setStatusFilter('Không thay đổi')}
-            className={`h-full px-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-              statusFilter === 'Không thay đổi'
-                ? 'bg-slate-600 text-white'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Không thay đổi ({formatNumberVN(statusCounts.unchanged)})
-          </button>
-        </div>
-
-        {/* 7. Icon-only Sắp xếp theo */}
-        <div className="relative shrink-0" ref={sortMenuRef}>
-          <button
-            type="button"
-            data-testid="st-cr-sort-btn"
-            onClick={() => setIsSortMenuOpen((prev) => !prev)}
-            aria-haspopup="menu"
-            aria-expanded={isSortMenuOpen}
-            aria-label="Sắp xếp theo"
-            title={`Sắp xếp theo (${activeSortOption.label})`}
-            className={`w-9 h-9 rounded-lg border text-xs font-medium inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
-              isSortMenuOpen
-                ? 'border-[#14539E] bg-blue-50 text-[#14539E]'
-                : 'border-slate-300 bg-white hover:border-[#14539E] text-slate-700 hover:text-[#14539E]'
-            }`}
-          >
-            <ArrowUpDown className="w-4 h-4" />
-          </button>
-
-          {isSortMenuOpen && (
+          </>
+        }
+        subHeader={
+          actionError ? (
             <div
-              role="menu"
-              data-testid="st-cr-sort-menu"
-              className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30"
+              role="alert"
+              className="mx-3 my-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2"
             >
-              <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Sắp xếp phiếu yêu cầu
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span className="truncate">{actionError}</span>
               </div>
-              {ST_CHANGE_REQUEST_SORT_OPTIONS.map((opt) => {
-                const active = sortMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    data-testid={`st-cr-sort-option-${opt.value}`}
-                    onClick={() => {
-                      setSortMode(opt.value);
-                      setIsSortMenuOpen(false);
-                    }}
-                    className={`w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                      active
-                        ? 'bg-blue-50/80 text-[#14539E] font-semibold'
-                        : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                onClick={() => setActionError('')}
+                aria-label="Đóng thông báo lỗi"
+                className="text-rose-500 hover:text-rose-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
-          )}
-        </div>
-
-        {/* 8. + Thêm phiếu (far right) */}
-        <button
-          type="button"
-          data-testid="st-cr-add-btn"
-          onClick={() => setIsCreateModalOpen(true)}
-          className="ml-auto h-9 px-2.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Thêm phiếu</span>
-        </button>
-      </div>
-
-      {/* Action error banner (never swallow Supabase errors) */}
-      {actionError && (
-        <div
-          role="alert"
-          className="mx-3 mt-2.5 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2 shrink-0"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span className="truncate">{actionError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActionError('')}
-            aria-label="Đóng thông báo lỗi"
-            className="text-rose-500 hover:text-rose-700 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Read-Only 12-Column Sticky Table */}
-      <div
-        data-testid="st-cr-table-wrapper"
-        className="flex-1 min-h-0 overflow-auto rounded-b-xl"
+          ) : undefined
+        }
+        footerProps={{
+          dataTestId: 'st-cr-table-footer',
+          totalItems: filteredAndSortedRequests.length,
+          currentPage: paginationMeta.currentPage,
+          pageSize,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          itemLabel: 'hạng mục',
+          summaryItems: (
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <span className="font-mono text-slate-700">
+                Tổng hạng mục:{' '}
+                <strong className="text-[#14539E]">
+                  {formatNumberVN(statusCounts.total)}
+                </strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-amber-700">
+                Đang kiểm tra: <strong>{formatNumberVN(statusCounts.checking)}</strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-emerald-700">
+                Đã thay đổi: <strong>{formatNumberVN(statusCounts.changed)}</strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-mono text-slate-600">
+                Không thay đổi: <strong>{formatNumberVN(statusCounts.unchanged)}</strong>
+              </span>
+            </div>
+          ),
+        }}
       >
         {isLoading && changeRequests.length === 0 ? (
           <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
@@ -473,7 +535,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                 className="h-9 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium cursor-pointer inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Thêm phiếu</span>
+                <span>Thêm</span>
               </button>
               <button
                 type="button"
@@ -546,7 +608,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-xs">
-              {filteredAndSortedRequests.map((req, idx) => {
+              {paginatedRequests.map((req, idx) => {
                 const badge = ST_STATUS_BADGE_META[req.status];
                 const isAllModel =
                   req.product_code.trim().toUpperCase() === 'ALL MODEL';
@@ -564,7 +626,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                   >
                     {/* 1. STT */}
                     <td className="px-1.5 py-2 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-100">
-                      {formatNumberVN(idx + 1)}
+                      {formatNumberVN(paginationMeta.startIndex + idx + 1)}
                     </td>
 
                     {/* 2. NGÀY NHẬN YC */}
@@ -715,7 +777,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
             </tbody>
           </table>
         )}
-      </div>
+      </DataTableCardShell>
 
       {/* Create Multi-Item Change Request Modal */}
       <StChangeRequestCreateModal

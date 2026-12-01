@@ -5,13 +5,12 @@ import {
   FileSpreadsheet,
   Download,
   Upload,
-  UserPlus,
+  Plus,
   Search,
   Pencil,
   RotateCcw,
   AlertTriangle,
   X,
-  ChevronDown,
   Eye,
 } from 'lucide-react';
 import { DepartmentGroup, Employee, LeaveRecord } from '../../../types/hr';
@@ -37,6 +36,13 @@ import {
   renderStatusBadge,
 } from './EmployeeProfileDrawer';
 import { EmployeeColumnVisibilityModal } from './EmployeeColumnVisibilityModal';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+  PRIMARY_ADD_BTN_CLASS,
+} from '../../common/DataTableCardShell';
+import { DEFAULT_PAGE_SIZE, paginateItems } from '../../../utils/paginationLogic';
+import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 
 interface EmployeeDirectoryViewProps {
   employees: Employee[];
@@ -96,6 +102,8 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
   const [visibleColumns, setVisibleColumns] = useState<EmployeeColumnId[]>(() =>
     loadVisibleEmployeeColumns(currentUsername)
   );
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const exportDropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -195,6 +203,21 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
   const sortedEmployees = useMemo(
     () => sortEmployees(filteredEmployees, sortField, sortDirection),
     [filteredEmployees, sortField, sortDirection]
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, departmentFilter, genderStatusFilter, sortField, sortDirection]);
+
+  const { slice: paginatedEmployees, meta: paginationMeta } = useMemo(
+    () => paginateItems(sortedEmployees, page, pageSize),
+    [sortedEmployees, page, pageSize]
+  );
+
+  const activeEmployeesInViewCount = useMemo(
+    () =>
+      sortedEmployees.filter((e) => e.status !== 'Đã nghỉ việc').length,
+    [sortedEmployees]
   );
 
   const activeDrawerEmployee = useMemo(
@@ -371,7 +394,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
   const totalTableColumns = 4 + visibleColumnDefs.length;
 
   return (
-    <div className="lg:h-full lg:min-h-0 lg:overflow-hidden flex flex-col gap-3">
+    <div className="h-full min-h-0 overflow-hidden flex flex-col">
       {/* Hidden file input for Excel/CSV Import */}
       <input
         ref={fileInputRef}
@@ -387,7 +410,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
         <div
           role="alert"
           data-testid="employee-import-error-banner"
-          className="bg-[#FEF2F2] border border-red-300 text-[#B91C1C] px-4 py-3 rounded-xl flex items-start justify-between gap-3 text-xs font-medium shadow-xs"
+          className="mb-2.5 bg-[#FEF2F2] border border-red-300 text-[#B91C1C] px-4 py-3 rounded-xl flex items-start justify-between gap-3 text-xs font-medium shadow-xs shrink-0"
         >
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" />
@@ -406,20 +429,20 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
         </div>
       )}
 
-      {/* Single-Row Toolbar: Search + Filters (LEFT) & Action Buttons (RIGHT) */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs px-3 py-2 shrink-0">
-        <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
-          {/* Left: Search & Filters */}
-          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 flex-1 min-w-0">
+      {/* Tier 2-4: Unified DataTableCardShell (Attached Toolbar + Sticky Table + Pinned Footer) */}
+      <DataTableCardShell
+        toolbarTestId="employees-toolbar"
+        leftControls={
+          <>
             <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Tìm Họ tên, Mã NV, CCCD, SĐT..."
                 aria-label="Tìm kiếm nhân sự"
-                className="w-full h-9 pl-8 pr-3 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] transition-colors"
+                className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] transition-colors"
               />
             </div>
 
@@ -427,7 +450,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
               value={departmentFilter}
               onChange={(e) => setDepartmentFilter(e.target.value)}
               aria-label="Lọc theo Nhóm"
-              className="h-9 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[180px]"
+              className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[180px]"
             >
               <option value="ALL">
                 Tất cả Nhóm ({sortedGroups.length})
@@ -444,7 +467,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
               value={genderStatusFilter}
               onChange={(e) => setGenderStatusFilter(e.target.value)}
               aria-label="Lọc theo Giới tính hoặc Trạng thái"
-              className="h-9 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#0D9488] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[200px]"
+              className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[200px]"
             >
               <option value="ALL">Tất cả Giới tính / Trạng thái</option>
               <optgroup label="Theo Giới tính">
@@ -472,7 +495,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                 }}
                 aria-label="Đặt lại bộ lọc"
                 title="Đặt lại bộ lọc"
-                className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -486,40 +509,38 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                   setSortField(null);
                   setSortDirection(null);
                 }}
-                className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-[#0F766E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-[#14539E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
               >
                 <span>↺ Mặc định</span>
               </button>
             )}
-          </div>
-
-          {/* Right: Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Nút "Chọn hiển thị" */}
+          </>
+        }
+        rightActions={
+          <>
+            {/* Icon-only: Chọn hiển thị cột */}
             <button
               type="button"
               data-testid="btn-open-column-visibility"
               onClick={() => setIsColumnModalOpen(true)}
-              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-200 bg-white hover:bg-teal-50/60 hover:border-teal-300 text-slate-700 hover:text-[#0F766E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              title={`Chọn hiển thị cột (${visibleColumnDefs.length} cột)`}
+              aria-label={`Chọn hiển thị cột (${visibleColumnDefs.length} cột)`}
+              className={ICON_ACTION_BTN_CLASS}
             >
-              <Eye className="w-3.5 h-3.5 text-[#0D9488]" />
-              <span>Chọn hiển thị</span>
-              <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-teal-50 text-[#0D9488] text-[10px] font-bold border border-teal-200">
-                {visibleColumnDefs.length}
-              </span>
+              <Eye className="w-4 h-4 text-[#14539E]" />
             </button>
 
-            {/* Dropdown Menu "Xuất / Nhập dữ liệu ▾" */}
+            {/* Icon-only Dropdown: Xuất / Nhập Excel & PDF */}
             <div className="relative" ref={exportDropdownRef}>
               <button
                 type="button"
                 data-testid="btn-export-import-dropdown"
                 onClick={() => setIsExportDropdownOpen((prev) => !prev)}
-                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                title="Xuất / Nhập Excel & PDF"
+                aria-label="Xuất / Nhập Excel & PDF"
+                className={ICON_ACTION_BTN_CLASS}
               >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-[#0D9488]" />
-                <span>Xuất / Nhập Excel</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
               </button>
 
               {isExportDropdownOpen && (
@@ -530,7 +551,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                       setIsExportDropdownOpen(false);
                       onExportPDF(sortedEmployees, visibleColumns);
                     }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-teal-50 hover:text-[#0D9488] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
                     <FileText className="w-4 h-4 text-rose-500 shrink-0" />
                     <span>Xuất PDF (Theo cột hiển thị)</span>
@@ -542,9 +563,9 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                       setIsExportDropdownOpen(false);
                       onExportPDFSignList(sortedEmployees);
                     }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-teal-50 hover:text-[#0D9488] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
-                    <ClipboardCheck className="w-4 h-4 text-[#0D9488] shrink-0" />
+                    <ClipboardCheck className="w-4 h-4 text-[#14539E] shrink-0" />
                     <span>Xuất PDF Danh sách (Ký nhận)</span>
                   </button>
 
@@ -554,7 +575,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                       setIsExportDropdownOpen(false);
                       onExportExcel(sortedEmployees, visibleColumns);
                     }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-teal-50 hover:text-[#0D9488] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
                     <span>Xuất Excel</span>
@@ -569,7 +590,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                           setIsExportDropdownOpen(false);
                           onDownloadTemplate();
                         }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-teal-50 hover:text-[#0D9488] flex items-center gap-2.5 cursor-pointer transition-colors"
+                        className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
                       >
                         <Download className="w-4 h-4 text-sky-600 shrink-0" />
                         <span>Tải file mẫu Excel</span>
@@ -581,7 +602,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                           setIsExportDropdownOpen(false);
                           fileInputRef.current?.click();
                         }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-teal-50 hover:text-[#0D9488] flex items-center gap-2.5 cursor-pointer transition-colors"
+                        className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
                       >
                         <Upload className="w-4 h-4 text-indigo-600 shrink-0" />
                         <span>Nhập từ Excel</span>
@@ -597,23 +618,53 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                 type="button"
                 data-testid="btn-add-employee"
                 onClick={onOpenAddEmployee}
-                className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                title="Thêm nhân sự mới"
+                className={PRIMARY_ADD_BTN_CLASS}
               >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>+ Thêm nhân sự</span>
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm</span>
               </button>
             )}
-          </div>
-        </div>
-      </div>
-
-      {/* Auto-fill Employee Data Table with Sticky Header & Dynamic Columns */}
-      <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden flex-1 min-h-0 flex flex-col">
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-auto relative">
-          <table
-            data-testid="employees-table"
-            className="w-full table-auto text-left border-collapse"
-          >
+          </>
+        }
+        bodyClassName="flex-1 min-h-0 overflow-y-auto overflow-x-auto relative"
+        footerProps={{
+          dataTestId: 'employees-table-footer',
+          totalItems: sortedEmployees.length,
+          currentPage: paginationMeta.currentPage,
+          pageSize,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          itemLabel: 'nhân sự',
+          summaryItems: (
+            <div className="flex flex-wrap items-center gap-3 w-full justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono tabular-nums text-slate-700">
+                  Tổng số nhân sự:{' '}
+                  <strong className="text-[#14539E]">
+                    {formatNumberVN(sortedEmployees.length)}
+                  </strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="font-mono tabular-nums text-emerald-700">
+                  Đang làm việc / Thử việc:{' '}
+                  <strong>{formatNumberVN(activeEmployeesInViewCount)}</strong>
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500 font-normal">
+                Đang hiển thị {visibleColumnDefs.length} cột thông tin
+              </span>
+            </div>
+          ),
+        }}
+      >
+        <table
+          data-testid="employees-table"
+          className="w-full table-auto text-left border-collapse"
+        >
             <thead>
               <tr className="sticky top-0 z-30 bg-slate-50 text-slate-600 text-[11px] font-semibold tracking-wider uppercase select-none border-b border-slate-200">
                 {/* 1. STT (Cố định) */}
@@ -709,7 +760,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/70 text-xs">
-              {sortedEmployees.length === 0 ? (
+              {paginatedEmployees.length === 0 ? (
                 <tr>
                   <td
                     colSpan={totalTableColumns}
@@ -719,7 +770,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                   </td>
                 </tr>
               ) : (
-                sortedEmployees.map((emp, idx) => {
+                paginatedEmployees.map((emp, idx) => {
                   const isDrawerOpen = drawerEmployeeId === emp.id;
 
                   return (
@@ -733,7 +784,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
                     >
                       {/* 1. STT */}
                       <td className="py-1.5 px-2.5 text-center font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                        {idx + 1}
+                        {paginationMeta.startIndex + idx + 1}
                       </td>
                       {/* 2. Mã nhân viên */}
                       <td className="py-1.5 px-3 font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
@@ -800,8 +851,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
               )}
             </tbody>
           </table>
-        </div>
-      </div>
+      </DataTableCardShell>
 
       {/* Modal "Chọn hiển thị" */}
       <EmployeeColumnVisibilityModal

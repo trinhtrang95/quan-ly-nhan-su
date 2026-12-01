@@ -26,6 +26,7 @@ import {
   StProductWithStatus,
   StWorkSubTab,
 } from '../../utils/stWorkLogic';
+import { StandardPageToolbar } from '../common/StandardPageToolbar';
 
 export interface StOverviewTabProps {
   productsWithStatus: StProductWithStatus[];
@@ -95,85 +96,89 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Compact 1-Row Period Selector Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs text-slate-600 font-mono tabular-nums">
-          Kỳ xem: <strong className="text-[#14539E]">{periodRange.currentLabel}</strong>{' '}
-          <span className="text-slate-400">
-            ({formatStDateVN(periodRange.currentStart)} – {formatStDateVN(periodRange.currentEnd)})
-          </span>{' '}
-          <span className="hidden sm:inline text-slate-500">
-            · So sánh với {periodRange.prevLabel}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setPeriodMode('last_month')}
-              className={`h-7 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                periodMode === 'last_month'
-                  ? 'bg-[#14539E] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Tháng vừa rồi
-            </button>
-            <button
-              type="button"
-              onClick={() => setPeriodMode('this_month')}
-              className={`h-7 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                periodMode === 'this_month'
-                  ? 'bg-[#14539E] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Tháng này
-            </button>
-            <button
-              type="button"
-              onClick={() => setPeriodMode('custom')}
-              className={`h-7 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                periodMode === 'custom'
-                  ? 'bg-[#14539E] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Tùy chỉnh
-            </button>
+      {/* Tier 2: Standard 1-Row Toolbar */}
+      <StandardPageToolbar
+        dataTestId="st-overview-toolbar"
+        leftControls={
+          <div className="text-xs text-slate-600 font-mono tabular-nums">
+            Kỳ xem: <strong className="text-[#14539E]">{periodRange.currentLabel}</strong>{' '}
+            <span className="text-slate-400">
+              ({formatStDateVN(periodRange.currentStart)} – {formatStDateVN(periodRange.currentEnd)})
+            </span>{' '}
+            <span className="hidden sm:inline text-slate-500">
+              • So sánh với {periodRange.prevLabel}
+            </span>
           </div>
-
-          {periodMode === 'custom' && (
-            <div className="inline-flex items-center gap-1.5">
-              <select
-                value={customMonth}
-                onChange={(e) => setCustomMonth(Number(e.target.value))}
-                aria-label="Chọn tháng xem tổng quan"
-                className="h-8 px-2.5 text-xs font-mono font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+        }
+        rightActions={
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg h-8">
+              <button
+                type="button"
+                onClick={() => setPeriodMode('last_month')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  periodMode === 'last_month'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
-                  <option key={m} value={m}>
-                    Tháng {String(m).padStart(2, '0')}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={customYear}
-                onChange={(e) => setCustomYear(Number(e.target.value))}
-                aria-label="Chọn năm xem tổng quan"
-                className="h-8 px-2.5 text-xs font-mono font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                Tháng vừa rồi
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodMode('this_month')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  periodMode === 'this_month'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                {yearOptions.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
+                Tháng này
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodMode('custom')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  periodMode === 'custom'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tùy chỉnh
+              </button>
             </div>
-          )}
-        </div>
-      </div>
+
+            {periodMode === 'custom' && (
+              <div className="inline-flex items-center gap-1.5">
+                <select
+                  value={customMonth}
+                  onChange={(e) => setCustomMonth(Number(e.target.value))}
+                  aria-label="Chọn tháng xem tổng quan"
+                  className="h-8 px-2.5 text-xs font-mono font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                >
+                  {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                    <option key={m} value={m}>
+                      Tháng {String(m).padStart(2, '0')}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={customYear}
+                  onChange={(e) => setCustomYear(Number(e.target.value))}
+                  aria-label="Chọn năm xem tổng quan"
+                  className="h-8 px-2.5 text-xs font-mono font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                >
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        }
+      />
 
       {/* 4 Main KPI Stat Blocks */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">

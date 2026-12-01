@@ -6,7 +6,6 @@ import {
   Eye,
   CalendarPlus,
   Info,
-  ChevronDown,
   Search,
   Printer,
 } from 'lucide-react';
@@ -38,6 +37,14 @@ import {
   resolveSymbolForLeaveRecord,
   sortAttendanceSymbols,
 } from '../../../utils/attendanceSymbolsLogic';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+} from '../../common/DataTableCardShell';
+import {
+  DEFAULT_PAGE_SIZE,
+  paginateItems,
+} from '../../../utils/paginationLogic';
 
 interface AnnualMatrixReportViewProps {
   employees: Employee[];
@@ -137,6 +144,12 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
   const [viewMode, setViewMode] = useState<MatrixViewMode>('all');
 
+  // Pagination states
+  const [monthlyPage, setMonthlyPage] = useState<number>(1);
+  const [monthlyPageSize, setMonthlyPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [annualPage, setAnnualPage] = useState<number>(1);
+  const [annualPageSize, setAnnualPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+
   // Export dropdown state
   const [isExportDropdownOpen, setIsExportDropdownOpen] =
     useState<boolean>(false);
@@ -230,6 +243,24 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
         leavePolicy
       ),
     [employees, records, reportYear, departmentFilter, leavePolicy]
+  );
+
+  useEffect(() => {
+    setMonthlyPage(1);
+  }, [selectedYearMonth, monthlySearchQuery, monthlyDeptFilter]);
+
+  useEffect(() => {
+    setAnnualPage(1);
+  }, [reportYear, departmentFilter, viewMode]);
+
+  const { slice: pagedMonthlyRows, meta: monthlyPaginationMeta } = useMemo(
+    () => paginateItems(monthlyReport.rows, monthlyPage, monthlyPageSize),
+    [monthlyReport.rows, monthlyPage, monthlyPageSize]
+  );
+
+  const { slice: pagedMatrixRows, meta: annualPaginationMeta } = useMemo(
+    () => paginateItems(matrixRows, annualPage, annualPageSize),
+    [matrixRows, annualPage, annualPageSize]
   );
 
   const popupYearMatrixRows = useMemo(() => {
@@ -356,11 +387,11 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
         type="button"
         data-testid="report-export-dropdown-btn"
         onClick={() => setIsExportDropdownOpen((prev) => !prev)}
-        className="h-8 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs focus:outline-none focus:ring-2 focus:ring-[#14539E]/30"
+        title="Xuất Excel / PDF"
+        aria-label="Xuất Excel / PDF"
+        className={ICON_ACTION_BTN_CLASS}
       >
-        <FileSpreadsheet className="w-3.5 h-3.5 text-white" />
-        <span>Xuất Excel / PDF</span>
-        <ChevronDown className="w-3.5 h-3.5 text-blue-100" />
+        <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
       </button>
 
       {isExportDropdownOpen && (
@@ -413,116 +444,114 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
   );
 
   return (
-    <div className="space-y-2.5 text-slate-800">
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden text-slate-800">
       {/* =====================================================================
           CHẾ ĐỘ 1: BÁO CÁO THÁNG (HIGH DENSITY - ZERO VISUAL NOISE)
       ===================================================================== */}
       {activeSubTab === 'monthly_summary' && (
-        <>
-          {/* THANH CÔNG CỤ 1 HÀNG NGANG */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2 compact-toolbar">
-            <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-2">
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
-                <select
-                  id="monthly-report-select"
-                  aria-label="Tháng áp dụng"
-                  value={selectedYearMonth}
-                  onChange={(e) => setSelectedYearMonth(e.target.value)}
-                  className="h-9 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-                >
-                  {MONTH_DROPDOWN_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="relative flex-1 min-w-[160px] max-w-xs">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="monthly-report-search"
-                    type="text"
-                    aria-label="Tìm kiếm nhân sự"
-                    value={monthlySearchQuery}
-                    onChange={(e) => setMonthlySearchQuery(e.target.value)}
-                    placeholder="Gõ Mã NV hoặc Họ tên..."
-                    className="w-full h-9 pl-8 pr-7 text-xs font-medium text-slate-800 placeholder:text-slate-500 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E]"
-                  />
-                  {monthlySearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setMonthlySearchQuery('')}
-                      aria-label="Xóa từ khóa tìm kiếm"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <select
-                  id="monthly-report-dept"
-                  aria-label="Lọc theo Nhóm"
-                  value={monthlyDeptFilter}
-                  onChange={(e) => setMonthlyDeptFilter(e.target.value)}
-                  className="h-9 px-2.5 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[180px]"
-                >
-                  <option value="ALL">Tất cả ({groups.length} nhóm)</option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.name}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center justify-end shrink-0">
-                {renderExportDropdown()}
-              </div>
-            </div>
-          </div>
-
-          {/* THÔNG TIN NHÂN SỰ & HƯỚNG DẪN TƯƠNG TÁC */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1 py-0.5 text-[11px] text-slate-500">
-            <span>
-              Hiển thị <strong className="text-slate-800 font-mono">{monthlyReport.rows.length}</strong> nhân sự · Hover cột <strong className="text-slate-700">Tồn phép</strong> để xem giải trình chi tiết 3 dòng · Cột <strong className="text-slate-700">Công</strong> quy đổi theo Ký hiệu công
-            </span>
-            <div className="flex flex-wrap items-center justify-end gap-2.5">
-              {sortedSymbols
-                .filter((sym) => sym.category === 'leave' || sym.category === 'violation')
-                .map((sym, idx, arr) => (
-                  <React.Fragment key={sym.id}>
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] leading-none ${getSymbolBadgeClasses(
-                          sym
-                        )}`}
-                      >
-                        {sym.code}
-                      </span>
-                      <span>
-                        {sym.name}
-                        {sym.note && sym.category === 'violation' ? ` (${sym.note})` : ''}
-                      </span>
-                    </span>
-                    {idx < arr.length - 1 && <span className="text-slate-300">·</span>}
-                  </React.Fragment>
+        <DataTableCardShell
+          toolbarTestId="monthly-report-toolbar"
+          leftControls={
+            <>
+              <select
+                id="monthly-report-select"
+                aria-label="Tháng áp dụng"
+                value={selectedYearMonth}
+                onChange={(e) => setSelectedYearMonth(e.target.value)}
+                className="h-8 px-2.5 text-xs font-semibold text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              >
+                {MONTH_DROPDOWN_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
                 ))}
-            </div>
-          </div>
+              </select>
 
-          {/* BẢNG DỮ LIỆU MA TRẬN "BÁO CÁO THÁNG" (HIGH DENSITY - ZERO VISUAL NOISE)
-              - Header Siêu Mềm: <th> cột ngày (01-31) dùng bg-slate-50, text-slate-500 (không in đậm), căn giữa
-              - 6 cột cố định (Sticky Left):
-                1. Nhân sự: w-56 (224px), left-0
-                2. Còn lại: w-14 (56px), left-[224px]
-                3. Công: w-14 (56px), left-[280px] (Tổng ngày công quy đổi theo attendance_symbols)
-                4. PN / CĐ: w-16 (64px), left-[336px]
-                5. K.Lương: w-14 (56px), left-[400px]
-                6. Đi muộn: w-15 (60px), left-[456px] + border-r border-slate-200 + shadow-[4px_0_12px_rgba(0,0,0,0.05)]
-          */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="max-h-[calc(100vh-355px)] min-h-[240px] overflow-y-auto overflow-x-auto">
+              <div className="relative flex-1 min-w-[160px] max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="monthly-report-search"
+                  type="text"
+                  aria-label="Tìm kiếm nhân sự"
+                  value={monthlySearchQuery}
+                  onChange={(e) => setMonthlySearchQuery(e.target.value)}
+                  placeholder="Gõ Mã NV hoặc Họ tên..."
+                  className="w-full h-8 pl-8 pr-7 text-xs font-medium text-slate-800 placeholder:text-slate-500 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E]"
+                />
+                {monthlySearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setMonthlySearchQuery('')}
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <select
+                id="monthly-report-dept"
+                aria-label="Lọc theo Nhóm"
+                value={monthlyDeptFilter}
+                onChange={(e) => setMonthlyDeptFilter(e.target.value)}
+                className="h-8 px-2.5 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[180px]"
+              >
+                <option value="ALL">Tất cả ({groups.length} nhóm)</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.name}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          }
+          rightActions={renderExportDropdown()}
+          preFooter={
+            <div
+              data-testid="monthly-attendance-footer-legend"
+              className="border-t border-slate-200 bg-slate-50/70 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 shrink-0"
+            >
+              <span className="font-semibold text-slate-700 whitespace-nowrap">
+                Chú thích Ký hiệu công:
+              </span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 flex-1">
+                {sortedSymbols.map((sym) => (
+                  <span
+                    key={sym.id}
+                    title={sym.note || sym.name}
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <span
+                      className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold leading-none ${getSymbolBadgeClasses(
+                        sym,
+                        true
+                      )}`}
+                    >
+                      {sym.code}
+                    </span>
+                    <span className="text-slate-700 font-medium">{sym.name}</span>
+                    <span className="text-slate-400 font-mono text-[10px]">
+                      ({formatNumberVN(sym.workdayValue)} công)
+                    </span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          }
+          footerProps={{
+            dataTestId: 'monthly-report-table-footer',
+            totalItems: monthlyReport.rows.length,
+            currentPage: monthlyPaginationMeta.currentPage,
+            pageSize: monthlyPageSize,
+            onPageChange: setMonthlyPage,
+            onPageSizeChange: (sz) => {
+              setMonthlyPageSize(sz);
+              setMonthlyPage(1);
+            },
+            itemLabel: 'nhân sự',
+          }}
+        >
               <table className="w-full text-left border-collapse text-xs compact-matrix-table">
                 <thead className="sticky top-0 z-30 bg-slate-50 text-slate-500 select-none text-[11px] border-b border-slate-200">
                   <tr className="font-normal">
@@ -606,7 +635,7 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    monthlyReport.rows.map((row) => {
+                    pagedMonthlyRows.map((row) => {
                       const emp = row.employee;
                       const shortGroup = getShortGroupCode(
                         emp.department,
@@ -850,114 +879,75 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
                   )}
                 </tbody>
               </table>
-            </div>
-
-            {/* BẢNG CHÚ THÍCH KÝ HIỆU CÔNG ĐỘNG Ở CHÂN BẢNG CHẤM CÔNG */}
-            <div
-              data-testid="monthly-attendance-footer-legend"
-              className="border-t border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600"
-            >
-              <span className="font-semibold text-slate-700 whitespace-nowrap">
-                Chú thích Ký hiệu công:
-              </span>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 flex-1">
-                {sortedSymbols.map((sym) => (
-                  <span
-                    key={sym.id}
-                    title={sym.note || sym.name}
-                    className="inline-flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <span
-                      className={`inline-flex items-center justify-center px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold leading-none ${getSymbolBadgeClasses(
-                        sym,
-                        true
-                      )}`}
-                    >
-                      {sym.code}
-                    </span>
-                    <span className="text-slate-700 font-medium">{sym.name}</span>
-                    <span className="text-slate-400 font-mono text-[10px]">
-                      ({formatNumberVN(sym.workdayValue)} công)
-                    </span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-        </>
+        </DataTableCardShell>
       )}
 
       {/* =====================================================================
           CHẾ ĐỘ 2: BÁO CÁO NĂM (12 THÁNG)
       ===================================================================== */}
       {activeSubTab === 'annual_matrix' && (
-        <>
-          {/* Bộ lọc Báo cáo năm (1 hàng ngang) */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm px-3 py-2">
-            <div className="flex flex-wrap md:flex-nowrap items-center justify-between gap-2">
-              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 flex-1 min-w-0">
-                <select
-                  id="matrix-year-select"
-                  aria-label="Năm báo cáo"
-                  value={reportYear}
-                  onChange={(e) => setReportYear(Number(e.target.value))}
-                  className="h-9 px-2.5 text-xs font-mono font-semibold text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-                >
-                  {[reportYear, reportYear - 1, reportYear + 1].map((yr) => (
-                    <option key={yr} value={yr}>
-                      Năm {yr}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  id="matrix-dept-select"
-                  aria-label="Lọc theo Nhóm"
-                  value={departmentFilter}
-                  onChange={(e) => setDepartmentFilter(e.target.value)}
-                  className="h-9 px-2.5 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[180px]"
-                >
-                  <option value="ALL">
-                    Tất cả Nhóm ({groups.length})
+        <DataTableCardShell
+          toolbarTestId="annual-report-toolbar"
+          leftControls={
+            <>
+              <select
+                id="matrix-year-select"
+                aria-label="Năm báo cáo"
+                value={reportYear}
+                onChange={(e) => setReportYear(Number(e.target.value))}
+                className="h-8 px-2.5 text-xs font-mono font-semibold text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              >
+                {[reportYear, reportYear - 1, reportYear + 1].map((yr) => (
+                  <option key={yr} value={yr}>
+                    Năm {yr}
                   </option>
-                  {groups.map((g) => (
-                    <option key={g.id} value={g.name}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
+                ))}
+              </select>
 
-                <select
-                  id="matrix-mode-select"
-                  aria-label="Chế độ xem ma trận"
-                  value={viewMode}
-                  onChange={(e) => setViewMode(e.target.value as MatrixViewMode)}
-                  className="h-9 px-2.5 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-800 cursor-pointer shrink-0 max-w-[300px]"
-                >
-                  <option value="all">
-                    Tổng hợp tất cả (Phép + K.Lương + Đi muộn)
+              <select
+                id="matrix-dept-select"
+                aria-label="Lọc theo Nhóm"
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+                className="h-8 px-2.5 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[180px]"
+              >
+                <option value="ALL">
+                  Tất cả Nhóm ({groups.length})
+                </option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.name}>
+                    {g.name}
                   </option>
-                  <option value="annual_leave">Thống kê Phép năm</option>
-                  <option value="unpaid_leave">
-                    Thống kê Nghỉ không lương
-                  </option>
-                  <option value="late_early">Thống kê Giờ đi muộn</option>
-                </select>
-              </div>
+                ))}
+              </select>
 
-              <div className="flex items-center justify-end shrink-0">
-                {renderExportDropdown()}
-              </div>
-            </div>
-
-            {/* Legend Strip */}
-            <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+              <select
+                id="matrix-mode-select"
+                aria-label="Chế độ xem ma trận"
+                value={viewMode}
+                onChange={(e) => setViewMode(e.target.value as MatrixViewMode)}
+                className="h-8 px-2.5 text-xs font-medium rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-800 cursor-pointer shrink-0 max-w-[300px]"
+              >
+                <option value="all">
+                  Tổng hợp tất cả (Phép + K.Lương + Đi muộn)
+                </option>
+                <option value="annual_leave">Thống kê Phép năm</option>
+                <option value="unpaid_leave">
+                  Thống kê Nghỉ không lương
+                </option>
+                <option value="late_early">Thống kê Giờ đi muộn</option>
+              </select>
+            </>
+          }
+          rightActions={renderExportDropdown()}
+          preFooter={
+            <div className="border-t border-slate-200 bg-slate-50/70 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 shrink-0">
               <div className="flex flex-wrap items-center gap-2.5">
                 {sortedSymbols
                   .filter((sym) => sym.category === 'leave' || sym.category === 'violation')
                   .map((sym, idx, arr) => (
                     <React.Fragment key={sym.id}>
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1">
                         <span
                           className={`px-1.5 py-0.5 rounded font-mono font-bold text-[10px] ${getSymbolBadgeClasses(
                             sym
@@ -971,16 +961,44 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
                     </React.Fragment>
                   ))}
               </div>
-              <div className="inline-flex items-center gap-1 text-xs text-slate-500">
+              <div className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                 <Info className="w-3.5 h-3.5 text-[#14539E]" />
                 <span>Click ô tháng để xem chi tiết &amp; chứng từ</span>
               </div>
             </div>
-          </div>
-
-          {/* 12-Month Matrix Table with Soft Header & Sticky "Nhân sự" Column */}
-          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="max-h-[calc(100vh-220px)] overflow-y-auto overflow-x-auto">
+          }
+          footerProps={{
+            dataTestId: 'annual-report-table-footer',
+            totalItems: matrixRows.length,
+            currentPage: annualPaginationMeta.currentPage,
+            pageSize: annualPageSize,
+            onPageChange: setAnnualPage,
+            onPageSizeChange: (sz) => {
+              setAnnualPageSize(sz);
+              setAnnualPage(1);
+            },
+            itemLabel: 'nhân sự',
+            summaryItems: (
+              <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                <span className="font-mono text-emerald-700">
+                  Đã nghỉ PN: <strong>{formatNumberVN(grandTotalUsed)} ngày</strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="font-mono text-[#14539E]">
+                  Tồn phép: <strong>{formatNumberVN(grandTotalRemaining)} ngày</strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="font-mono text-amber-700">
+                  K.Lương: <strong>{formatNumberVN(grandTotalUnpaid)} ngày</strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="font-mono text-rose-700">
+                  Đi muộn: <strong>{formatNumberVN(grandTotalLateHours)}h</strong>
+                </span>
+              </div>
+            ),
+          }}
+        >
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="sticky top-0 z-20 bg-slate-50 text-slate-500 text-xs font-normal border-b border-slate-200">
                   <tr>
@@ -1027,7 +1045,7 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
                       </td>
                     </tr>
                   ) : (
-                    matrixRows.map((row) => {
+                    pagedMatrixRows.map((row) => {
                       const emp = row.employee;
                       const shortGroup = getShortGroupCode(
                         emp.department,
@@ -1236,9 +1254,7 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
                   </tfoot>
                 )}
               </table>
-            </div>
-          </div>
-        </>
+        </DataTableCardShell>
       )}
 
       {/* =====================================================================

@@ -22,6 +22,11 @@ import {
   StProductWithStatus,
   StReportPeriodMode,
 } from '../../utils/stWorkLogic';
+import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+} from '../common/DataTableCardShell';
 
 export interface StReportTabProps {
   productsWithStatus: StProductWithStatus[];
@@ -52,6 +57,8 @@ export const StReportTab: React.FC<StReportTabProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<number>(lastMonthYM.month);
   const [selectedYear, setSelectedYear] = useState<number>(lastMonthYM.year);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const periodRange = useMemo(
     () =>
@@ -78,6 +85,11 @@ export const StReportTab: React.FC<StReportTabProps> = ({
         prevEnd: periodRange.prevEnd,
       }),
     [productsWithStatus, changeRequests, customerQuotes, periodRange]
+  );
+
+  const { slice: paginatedRows, meta: paginationMeta } = useMemo(
+    () => paginateItems(comparisonRows, page, pageSize),
+    [comparisonRows, page, pageSize]
   );
 
   const liveProductBreakdown = useMemo(() => {
@@ -143,46 +155,48 @@ export const StReportTab: React.FC<StReportTabProps> = ({
     selectedYear === nowYM.year;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-3.5 overflow-auto">
-      {/* Period Selector & Export Header */}
-      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* 3 Period Mode Buttons */}
-          <div className="inline-flex items-center gap-1 p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
-            <button
-              type="button"
-              onClick={() => setPeriodMode('day')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                periodMode === 'day'
-                  ? 'bg-[#14539E] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Báo cáo Ngày
-            </button>
-            <button
-              type="button"
-              onClick={() => setPeriodMode('month')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                periodMode === 'month'
-                  ? 'bg-[#14539E] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Báo cáo Tháng
-            </button>
-            <button
-              type="button"
-              onClick={() => setPeriodMode('year')}
-              className={`h-8 px-3 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                periodMode === 'year'
-                  ? 'bg-[#14539E] text-white shadow-2xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Báo cáo Năm
-            </button>
-          </div>
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <DataTableCardShell
+        dataTestId="st-report-card"
+        toolbarTestId="st-report-toolbar"
+        leftControls={
+          <>
+            {/* 3 Period Mode Buttons */}
+            <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg h-8 shrink-0">
+              <button
+                type="button"
+                onClick={() => setPeriodMode('day')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  periodMode === 'day'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Báo cáo Ngày
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodMode('month')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  periodMode === 'month'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Báo cáo Tháng
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodMode('year')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  periodMode === 'year'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Báo cáo Năm
+              </button>
+            </div>
 
           {/* Period Sub-Controls */}
           {periodMode === 'day' && (
@@ -315,108 +329,131 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               ))}
             </select>
           )}
-        </div>
+          </>
+        }
+        rightActions={
+          <button
+            type="button"
+            disabled={isExporting}
+            onClick={() => void handleExportExcel()}
+            data-testid="st-report-export-excel-btn"
+            title="Xuất báo cáo ST ra Excel (.xlsx)"
+            aria-label="Xuất báo cáo ST ra Excel (.xlsx)"
+            className={ICON_ACTION_BTN_CLASS}
+          >
+            {isExporting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#14539E]" />
+            ) : (
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            )}
+          </button>
+        }
+        subHeader={
+          <div className="px-3 py-2.5 bg-slate-50/70 space-y-2">
+            {/* Period Banner */}
+            <div className="bg-blue-50/70 border border-blue-200/80 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-slate-700 font-medium">
+                <Calendar className="w-4 h-4 text-[#14539E] shrink-0" />
+                <span>
+                  Kỳ báo cáo:{' '}
+                  <strong className="text-[#14539E]">
+                    {periodRange.currentLabel}
+                  </strong>{' '}
+                  <span className="font-mono text-slate-500 tabular-nums">
+                    ({formatStDateVN(periodRange.currentStart)} –{' '}
+                    {formatStDateVN(periodRange.currentEnd)})
+                  </span>
+                </span>
+              </div>
+              <div className="text-slate-600 font-mono text-[11px] tabular-nums">
+                So sánh với: <strong>{periodRange.prevLabel}</strong> (
+                {formatStDateVN(periodRange.prevStart)} –{' '}
+                {formatStDateVN(periodRange.prevEnd)})
+              </div>
+            </div>
 
-        <button
-          type="button"
-          disabled={isExporting}
-          onClick={() => void handleExportExcel()}
-          className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-        >
-          {isExporting ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <FileSpreadsheet className="w-4 h-4" />
-          )}
-          <span>Xuất Excel (.xlsx)</span>
-        </button>
-      </div>
-
-      {/* Period Banner */}
-      <div className="bg-blue-50/60 border border-blue-200/80 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
-        <div className="flex items-center gap-2 text-slate-700 font-medium">
-          <Calendar className="w-4 h-4 text-[#14539E] shrink-0" />
-          <span>
-            Kỳ báo cáo:{' '}
-            <strong className="text-[#14539E]">{periodRange.currentLabel}</strong>{' '}
-            <span className="font-mono text-slate-500 tabular-nums">
-              ({formatStDateVN(periodRange.currentStart)} –{' '}
-              {formatStDateVN(periodRange.currentEnd)})
-            </span>
-          </span>
-        </div>
-        <div className="text-slate-600 font-mono text-[11px] tabular-nums">
-          So sánh với: <strong>{periodRange.prevLabel}</strong> (
-          {formatStDateVN(periodRange.prevStart)} –{' '}
-          {formatStDateVN(periodRange.prevEnd)})
-        </div>
-      </div>
-
-      {/* Live New-Product Pipeline Breakdown */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 shrink-0">
-        <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-600">
-            Hoàn thành
-          </span>
-          <span className="font-mono text-sm font-bold text-emerald-700 tabular-nums">
-            {formatNumberVN(liveProductBreakdown.completed)}
-          </span>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-600">
-            Tổng đang làm
-          </span>
-          <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
-            {formatNumberVN(liveProductBreakdown.inProgress)}
-          </span>
-        </div>
-        <div className="bg-white border border-amber-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-700">
-            Chưa tạo QT ERP
-          </span>
-          <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
-            {formatNumberVN(liveProductBreakdown.waitingProcessErp)}
-          </span>
-        </div>
-        <div className="bg-white border border-amber-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-700">
-            Đang làm CĐ (WIN–FIN)
-          </span>
-          <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
-            {formatNumberVN(liveProductBreakdown.waitingStages)}
-          </span>
-        </div>
-        <div className="bg-white border border-amber-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-700">
-            Chờ trình ký
-          </span>
-          <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
-            {formatNumberVN(liveProductBreakdown.waitingSigning)}
-          </span>
-        </div>
-        <div className="bg-white border border-amber-200/80 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-700">
-            Chờ ST / Ngày áp dụng
-          </span>
-          <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
-            {formatNumberVN(liveProductBreakdown.waitingSt)}
-          </span>
-        </div>
-      </div>
-
-      {/* Comparison Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex-1 min-h-0 flex flex-col">
-        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between shrink-0">
-          <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-            Bảng tổng hợp &amp; so sánh chỉ tiêu ({periodRange.currentLabel} vs{' '}
-            {periodRange.prevLabel})
-          </h3>
-          <span className="text-[11px] text-slate-500">
-            File Excel gồm 4 sheet: Tổng hợp · Đơn giá mới · Phiếu yêu cầu · Báo giá khách hàng
-          </span>
-        </div>
-
-        <div className="flex-1 min-h-0 overflow-auto">
+            {/* Live New-Product Pipeline Breakdown */}
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+              <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-600">
+                  Hoàn thành
+                </span>
+                <span className="font-mono text-sm font-bold text-emerald-700 tabular-nums">
+                  {formatNumberVN(liveProductBreakdown.completed)}
+                </span>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-600">
+                  Tổng đang làm
+                </span>
+                <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
+                  {formatNumberVN(liveProductBreakdown.inProgress)}
+                </span>
+              </div>
+              <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">
+                  Chưa tạo QT ERP
+                </span>
+                <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
+                  {formatNumberVN(liveProductBreakdown.waitingProcessErp)}
+                </span>
+              </div>
+              <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">
+                  Đang làm CĐ (WIN–FIN)
+                </span>
+                <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
+                  {formatNumberVN(liveProductBreakdown.waitingStages)}
+                </span>
+              </div>
+              <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">
+                  Chờ trình ký
+                </span>
+                <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
+                  {formatNumberVN(liveProductBreakdown.waitingSigning)}
+                </span>
+              </div>
+              <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">
+                  Chờ ST / Ngày áp dụng
+                </span>
+                <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
+                  {formatNumberVN(liveProductBreakdown.waitingSt)}
+                </span>
+              </div>
+            </div>
+          </div>
+        }
+        footerProps={{
+          dataTestId: 'st-report-table-footer',
+          totalItems: comparisonRows.length,
+          currentPage: paginationMeta.currentPage,
+          pageSize,
+          onPageChange: setPage,
+          onPageSizeChange: (size) => {
+            setPageSize(size);
+            setPage(1);
+          },
+          itemLabel: 'chỉ tiêu',
+          summaryItems: (
+            <div className="flex flex-wrap items-center justify-between gap-2 w-full text-[11px]">
+              <span className="font-mono text-slate-700">
+                Tổng chỉ tiêu so sánh:{' '}
+                <strong className="text-[#14539E]">
+                  {formatNumberVN(comparisonRows.length)}
+                </strong>
+              </span>
+              <span className="font-mono text-slate-600">
+                Tổng mã hàng đang theo dõi:{' '}
+                <strong>{formatNumberVN(liveProductBreakdown.total)}</strong> (Hoàn
+                thành: {formatNumberVN(liveProductBreakdown.completed)} • Đang làm:{' '}
+                {formatNumberVN(liveProductBreakdown.inProgress)})
+              </span>
+            </div>
+          ),
+        }}
+      >
           <table className="w-full border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wide">
               <tr>
@@ -442,7 +479,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-xs">
-              {comparisonRows.map((row, idx) => {
+              {paginatedRows.map((row, idx) => {
                 const isTimeMetric = row.key === 'avg_completion_days';
                 const deltaColor =
                   row.delta === 0
@@ -461,7 +498,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
                     className="hover:bg-blue-50/30 transition-colors"
                   >
                     <td className="px-2.5 py-2.5 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-100">
-                      {formatNumberVN(idx + 1)}
+                      {formatNumberVN(paginationMeta.startIndex + idx + 1)}
                     </td>
                     <td className="px-3 py-2.5 font-semibold text-slate-900 border-r border-slate-100">
                       {row.label}
@@ -497,8 +534,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               })}
             </tbody>
           </table>
-        </div>
-      </div>
+      </DataTableCardShell>
     </div>
   );
 };

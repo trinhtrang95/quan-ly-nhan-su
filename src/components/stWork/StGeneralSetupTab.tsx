@@ -30,6 +30,11 @@ import {
   updateStCustomer,
   updateStLine,
 } from '../../services/stWorkService';
+import {
+  DataTableCardShell,
+  PRIMARY_ADD_BTN_CLASS,
+} from '../common/DataTableCardShell';
+import { ViewModeSwitcherBar } from '../common/ViewModeSwitcherBar';
 
 export interface StGeneralSetupTabProps {
   forcedMode?: StSetupSubTab;
@@ -284,122 +289,161 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     }
   };
 
-  const subBtnBase =
-    'h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap';
+  const activeCount = setupSubTab === 'lines' ? lines.length : customers.length;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-      {/* Header or Inner Sub-tabs */}
-      <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        {forcedMode ? (
-          <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-200 text-[#14539E] flex items-center justify-center shrink-0">
-              {forcedMode === 'lines' ? (
-                <Layers className="w-4 h-4" />
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      {!forcedMode && (
+        <ViewModeSwitcherBar
+          items={[
+            {
+              id: 'lines',
+              label: 'Line sản xuất',
+              icon: <Layers className="w-3.5 h-3.5" />,
+              count: lines.length,
+            },
+            {
+              id: 'customers',
+              label: 'Khách hàng',
+              icon: <Building2 className="w-3.5 h-3.5" />,
+              count: customers.length,
+            },
+          ]}
+          activeId={setupSubTab}
+          onChange={setInternalSubTab}
+          ariaLabel="Thiết lập danh mục ST"
+        />
+      )}
+
+      <DataTableCardShell
+        dataTestId={`st-setup-card-${setupSubTab}`}
+        leftControls={
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-200 text-[#14539E] flex items-center justify-center shrink-0">
+              {setupSubTab === 'lines' ? (
+                <Layers className="w-3.5 h-3.5" />
               ) : (
-                <Building2 className="w-4 h-4" />
+                <Building2 className="w-3.5 h-3.5" />
               )}
             </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                {forcedMode === 'lines'
+            <div className="min-w-0">
+              <h3 className="text-xs font-bold text-slate-900 truncate">
+                {setupSubTab === 'lines'
                   ? `Quản lý Line sản xuất ST (${formatNumberVN(lines.length)})`
                   : `Quản lý Khách hàng ST (${formatNumberVN(customers.length)})`}
               </h3>
-              <p className="text-[11px] text-slate-500">
-                {forcedMode === 'lines'
-                  ? 'Dữ liệu đồng bộ trực tiếp với bảng st_lines và dropdown chọn Line tại Danh mục Mã hàng'
-                  : 'Dữ liệu đồng bộ trực tiếp với bảng st_customers và dropdown chọn Khách hàng tại Danh mục Mã hàng'}
+              <p className="text-[11px] text-slate-500 truncate">
+                {setupSubTab === 'lines'
+                  ? 'Đồng bộ trực tiếp với bảng st_lines và dropdown chọn Line tại Danh mục Mã hàng'
+                  : 'Đồng bộ trực tiếp với bảng st_customers và dropdown chọn Khách hàng tại Danh mục Mã hàng'}
               </p>
             </div>
           </div>
-        ) : (
-          <div className="inline-flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setInternalSubTab('lines')}
-              className={`${subBtnBase} ${
-                setupSubTab === 'lines'
-                  ? 'bg-[#14539E] text-white border-[#14539E]'
-                  : 'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]'
+        }
+        rightActions={
+          feedback ? (
+            <div
+              className={`px-3 py-1 rounded-lg text-xs font-semibold border ${
+                feedback.type === 'error'
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
               }`}
             >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Line sản xuất</span>
-              <span className="font-mono text-[11px] opacity-80 tabular-nums">
-                ({formatNumberVN(lines.length)})
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setInternalSubTab('customers')}
-              className={`${subBtnBase} ${
-                setupSubTab === 'customers'
-                  ? 'bg-[#14539E] text-white border-[#14539E]'
-                  : 'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5" />
-              <span>Khách hàng</span>
-              <span className="font-mono text-[11px] opacity-80 tabular-nums">
-                ({formatNumberVN(customers.length)})
-              </span>
-            </button>
-          </div>
-        )}
-
-        {feedback && (
-          <div
-            className={`px-3 py-1 rounded-lg text-xs font-semibold border ${
-              feedback.type === 'error'
-                ? 'bg-rose-50 text-rose-700 border-rose-200'
-                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-            }`}
-          >
-            {feedback.message}
-          </div>
-        )}
-      </div>
-
-      {/* SECTION 1: LINE SẢN XUẤT (`st_lines`) */}
-      {setupSubTab === 'lines' && (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-slate-200 bg-white shrink-0">
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
-              <input
-                type="text"
-                value={newLineName}
-                onChange={(e) => setNewLineName(e.target.value)}
-                placeholder="Tên Line mới (VD: S Line, U1 Line)..."
-                aria-label="Tên Line mới"
-                className="flex-1 min-w-[180px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-              />
-              <input
-                type="text"
-                value={newLineDesc}
-                onChange={(e) => setNewLineDesc(e.target.value)}
-                placeholder="Mô tả / Ghi chú (nếu có)..."
-                aria-label="Mô tả Line mới"
-                className="flex-1 min-w-[180px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-              />
-              <button
-                type="button"
-                disabled={isAddingLine}
-                onClick={() => void handleAddLine()}
-                className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                {isAddingLine ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Plus className="w-3.5 h-3.5" />
-                )}
-                <span>Thêm Line</span>
-              </button>
+              {feedback.message}
             </div>
+          ) : undefined
+        }
+        subHeader={
+          setupSubTab === 'lines' ? (
+            <div className="px-3 py-2 bg-white">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+                <input
+                  type="text"
+                  value={newLineName}
+                  onChange={(e) => setNewLineName(e.target.value)}
+                  placeholder="Tên Line mới (VD: S Line, U1 Line)..."
+                  aria-label="Tên Line mới"
+                  className="flex-1 min-w-[180px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+                <input
+                  type="text"
+                  value={newLineDesc}
+                  onChange={(e) => setNewLineDesc(e.target.value)}
+                  placeholder="Mô tả / Ghi chú (nếu có)..."
+                  aria-label="Mô tả Line mới"
+                  className="flex-1 min-w-[180px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+                <button
+                  type="button"
+                  disabled={isAddingLine}
+                  onClick={() => void handleAddLine()}
+                  title="Thêm Line mới"
+                  className={PRIMARY_ADD_BTN_CLASS}
+                >
+                  {isAddingLine ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  <span>Thêm</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="px-3 py-2 bg-white">
+              <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+                <input
+                  type="text"
+                  value={newCustShort}
+                  onChange={(e) => setNewCustShort(e.target.value)}
+                  placeholder="Tên viết tắt * (VD: SAMSUNG, LG)"
+                  aria-label="Tên viết tắt khách hàng"
+                  className="w-full lg:w-52 h-8 px-2.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+                <input
+                  type="text"
+                  value={newCustFull}
+                  onChange={(e) => setNewCustFull(e.target.value)}
+                  placeholder="Tên chi tiết đầy đủ..."
+                  aria-label="Tên chi tiết khách hàng"
+                  className="flex-1 min-w-[200px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+                <input
+                  type="text"
+                  value={newCustNotes}
+                  onChange={(e) => setNewCustNotes(e.target.value)}
+                  placeholder="Ghi chú..."
+                  aria-label="Ghi chú khách hàng"
+                  className="flex-1 min-w-[160px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+                <button
+                  type="button"
+                  disabled={isAddingCust}
+                  onClick={() => void handleAddCustomer()}
+                  title="Thêm khách hàng mới"
+                  className={PRIMARY_ADD_BTN_CLASS}
+                >
+                  {isAddingCust ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  <span>Thêm</span>
+                </button>
+              </div>
+            </div>
+          )
+        }
+        footer={
+          <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 text-[11px] font-mono text-slate-600">
+            Tổng {setupSubTab === 'lines' ? 'Line sản xuất' : 'Khách hàng'}:{' '}
+            <strong className="text-[#14539E]">{formatNumberVN(activeCount)}</strong>
           </div>
-
-          <div className="flex-1 min-h-0 overflow-auto">
+        }
+      >
+        {/* SECTION 1: LINE SẢN XUẤT (`st_lines`) */}
+        {setupSubTab === 'lines' && (
+          <>
             {isLoading && lines.length === 0 ? (
               <div className="p-8 flex items-center justify-center gap-2 text-xs text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
@@ -533,56 +577,12 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
                 </tbody>
               </table>
             )}
-          </div>
-        </div>
-      )}
+          </>
+        )}
 
-      {/* SECTION 2: KHÁCH HÀNG (`st_customers`) */}
-      {setupSubTab === 'customers' && (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-slate-200 bg-white shrink-0">
-            <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
-              <input
-                type="text"
-                value={newCustShort}
-                onChange={(e) => setNewCustShort(e.target.value)}
-                placeholder="Tên viết tắt * (VD: SAMSUNG, LG)"
-                aria-label="Tên viết tắt khách hàng"
-                className="w-full lg:w-52 h-8 px-2.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-              />
-              <input
-                type="text"
-                value={newCustFull}
-                onChange={(e) => setNewCustFull(e.target.value)}
-                placeholder="Tên chi tiết đầy đủ..."
-                aria-label="Tên chi tiết khách hàng"
-                className="flex-1 min-w-[200px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-              />
-              <input
-                type="text"
-                value={newCustNotes}
-                onChange={(e) => setNewCustNotes(e.target.value)}
-                placeholder="Ghi chú..."
-                aria-label="Ghi chú khách hàng"
-                className="flex-1 min-w-[160px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-              />
-              <button
-                type="button"
-                disabled={isAddingCust}
-                onClick={() => void handleAddCustomer()}
-                className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                {isAddingCust ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Plus className="w-3.5 h-3.5" />
-                )}
-                <span>Thêm KH</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 min-h-0 overflow-auto">
+        {/* SECTION 2: KHÁCH HÀNG (`st_customers`) */}
+        {setupSubTab === 'customers' && (
+          <>
             {isLoading && customers.length === 0 ? (
               <div className="p-8 flex items-center justify-center gap-2 text-xs text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
@@ -735,9 +735,9 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
                 </tbody>
               </table>
             )}
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </DataTableCardShell>
     </div>
   );
 };

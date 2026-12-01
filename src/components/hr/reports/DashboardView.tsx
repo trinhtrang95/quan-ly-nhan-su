@@ -8,6 +8,7 @@ import {
   FileImage,
   AlertTriangle,
   Gift,
+  Plus,
 } from 'lucide-react';
 import {
   ActiveModule,
@@ -19,6 +20,7 @@ import {
   UserAccount,
 } from '../../../types/hr';
 import { formatDateVN, isDateInRange, LEAVE_TYPE_META } from '../../../utils/hrCalculations';
+import { StandardPageToolbar } from '../../common/StandardPageToolbar';
 
 interface DashboardViewProps {
   currentUser: UserAccount | null;
@@ -299,8 +301,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [records, topMonthFilter, topTab, currentYear, empMap]);
 
   return (
-    <div className="h-full min-h-0 lg:overflow-hidden overflow-y-auto flex flex-col justify-between p-3 gap-3">
+    <div className="h-full min-h-0 lg:overflow-hidden overflow-y-auto flex flex-col p-3">
+      <StandardPageToolbar
+        dataTestId="dashboard-toolbar"
+        leftControls={
+          <>
+            <span className="text-xs font-semibold text-slate-600 whitespace-nowrap">
+              Kỳ thống kê:
+            </span>
+            <select
+              value={topMonthFilter}
+              onChange={(e) => setTopMonthFilter(e.target.value)}
+              aria-label="Chọn kỳ thống kê bảng điều khiển"
+              className="h-8 px-2.5 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+            >
+              <option value="ALL_YEAR">Cả năm {currentYear}</option>
+              {monthOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={birthdayFilter}
+              onChange={(e) =>
+                setBirthdayFilter(e.target.value as 'next_30_days' | 'this_month')
+              }
+              aria-label="Chọn bộ lọc sinh nhật"
+              className="h-8 px-2.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+            >
+              <option value="next_30_days">Sinh nhật: 30 ngày tới</option>
+              <option value="this_month">Sinh nhật: Tháng này</option>
+            </select>
+          </>
+        }
+        rightActions={
+          <button
+            type="button"
+            onClick={onOpenAddLeave}
+            title="Ghi nhận nghỉ / đi muộn"
+            className="h-8 px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Thêm</span>
+          </button>
+        }
+      />
 
+      <div className="flex-1 min-h-0 flex flex-col justify-between gap-3">
       {/* 2. DẢI 4 THẺ CHỈ SỐ KPI NHỎ GỌN (shrink-0) */}
       <section aria-label="Chỉ số KPI nhân sự tổng quan" className="shrink-0">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -567,10 +615,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-col gap-3 h-full min-h-0">
           {/* Khối trên (flex-1 min-h-0): Thống kê Nghỉ phép & Đi muộn trong tháng */}
           <div className="flex-1 min-h-0 bg-white rounded-xl border border-slate-200/80 shadow-sm p-3.5 flex flex-col justify-between">
-            <div className="flex items-center justify-between mb-1.5 shrink-0">
+            <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
               <h2
                 data-testid="dashboard-bar-chart-title"
-                className="text-xs sm:text-sm font-bold text-slate-900 truncate"
+                className="text-xs font-bold text-slate-900 truncate"
               >
                 Thống kê Nghỉ phép &amp; Đi muộn trong tháng
               </h2>
@@ -788,12 +836,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
             ) : (
               <table className="w-full text-left border-collapse">
-                <thead className="sticky top-0 bg-slate-50 text-slate-500 text-[10px] font-medium tracking-wider uppercase border-b border-slate-200 z-10">
+                <thead className="sticky top-0 bg-slate-50 text-slate-500 text-[10px] font-semibold tracking-tight uppercase border-b border-slate-200 z-10">
                   <tr>
-                    <th className="py-2 px-1.5 bg-slate-50 font-medium whitespace-nowrap">Thời gian</th>
-                    <th className="py-2 px-1.5 bg-slate-50 font-medium whitespace-nowrap">Nhân sự</th>
-                    <th className="py-2 px-1.5 bg-slate-50 font-medium whitespace-nowrap">Loại hình</th>
-                    <th className="py-2 px-1.5 text-center bg-slate-50 font-medium whitespace-nowrap">Trạng thái</th>
+                    <th className="py-2 px-1 bg-slate-50 whitespace-nowrap">Thời gian</th>
+                    <th className="py-2 px-1 bg-slate-50 whitespace-nowrap">Nhân sự</th>
+                    <th className="py-2 px-1 bg-slate-50 whitespace-nowrap">Loại hình</th>
+                    <th className="py-2 px-1 text-center bg-slate-50 whitespace-nowrap">Trạng thái</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
@@ -814,14 +862,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         className="hover:bg-slate-50/90 transition-colors"
                       >
                         {/* 1. THỜI GIAN */}
-                        <td className="py-2 px-1.5 whitespace-nowrap align-middle">
+                        <td className="py-2 px-1 whitespace-nowrap align-middle">
                           <div className="font-mono font-bold text-slate-800 text-[11px]">
                             {dateDisplay}
                           </div>
                         </td>
 
                         {/* 2. NHÂN SỰ (Chỉ hiển thị Họ và tên) */}
-                        <td className="py-2 px-1.5 align-middle max-w-[105px]">
+                        <td className="py-2 px-1 align-middle max-w-[92px]">
                           <div
                             className="font-semibold text-slate-900 truncate text-[11px]"
                             title={emp?.fullName || 'N/A'}
@@ -831,7 +879,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </td>
 
                         {/* 3. LOẠI GIẤY PHÉP */}
-                        <td className="py-2 px-1.5 whitespace-nowrap align-middle">
+                        <td className="py-2 px-1 whitespace-nowrap align-middle">
                           <span
                             className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-bold"
                             style={{
@@ -850,7 +898,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </td>
 
                         {/* 4. GIẤY PHÉP */}
-                        <td className="py-2 px-1.5 text-center whitespace-nowrap align-middle">
+                        <td className="py-2 px-1 text-center whitespace-nowrap align-middle">
                           {rec.attachmentUrl ? (
                             <button
                               type="button"
@@ -891,6 +939,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+      </div>
     </div>
   );
 };

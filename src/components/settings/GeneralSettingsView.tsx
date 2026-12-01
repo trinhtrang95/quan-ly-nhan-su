@@ -48,6 +48,10 @@ import { OvertimeSettingsTab } from './OvertimeSettingsTab';
 import { WorkShiftsTab } from './WorkShiftsTab';
 import { AttendanceSymbolsTab } from './AttendanceSymbolsTab';
 import { useAttendanceSymbols } from '../../contexts/AttendanceSymbolsContext';
+import {
+  ViewModeSwitcherBar,
+  ViewModeSwitcherItem,
+} from '../common/ViewModeSwitcherBar';
 
 export type GeneralSettingsSubTab = 'shifts' | 'holidays' | 'overtime' | 'symbols';
 
@@ -397,76 +401,43 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
     }
   };
 
-  const tabBaseClass =
-    'h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 border transition-all cursor-pointer whitespace-nowrap shrink-0';
-  const tabActiveClass = 'bg-[#14539E] text-white border-[#14539E] shadow-xs';
-  const tabInactiveClass =
-    'bg-white text-slate-700 border-slate-300 hover:border-[#14539E] hover:text-[#14539E]';
+  const subTabItems = useMemo<ViewModeSwitcherItem<GeneralSettingsSubTab>[]>(
+    () => [
+      {
+        id: 'shifts',
+        label: 'Ca làm việc',
+        icon: <Clock className="w-3.5 h-3.5" />,
+      },
+      {
+        id: 'holidays',
+        label: 'Lịch nghỉ lễ, tết',
+        icon: <CalendarDays className="w-3.5 h-3.5" />,
+      },
+      {
+        id: 'overtime',
+        label: 'Làm thêm giờ',
+        icon: <Timer className="w-3.5 h-3.5" />,
+      },
+      {
+        id: 'symbols',
+        label: 'Ký hiệu công',
+        icon: <Tag className="w-3.5 h-3.5" />,
+      },
+    ],
+    []
+  );
 
   return (
-    <div className="flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
-      {/* Slim h-10 Sub-tabs Navigation Header */}
-      <div className="bg-white border-b border-slate-200 px-3 sm:px-4 h-10 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
-        <div
-          role="tablist"
-          aria-label="Thiết lập chung nhân sự"
-          className="inline-flex items-center gap-1.5 min-w-0"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === 'shifts'}
-            onClick={() => setActiveSubTab('shifts')}
-            className={`${tabBaseClass} ${
-              activeSubTab === 'shifts' ? tabActiveClass : tabInactiveClass
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>Ca làm việc</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === 'holidays'}
-            onClick={() => setActiveSubTab('holidays')}
-            className={`${tabBaseClass} ${
-              activeSubTab === 'holidays' ? tabActiveClass : tabInactiveClass
-            }`}
-          >
-            <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-            <span>Lịch nghỉ lễ, tết</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === 'overtime'}
-            onClick={() => setActiveSubTab('overtime')}
-            className={`${tabBaseClass} ${
-              activeSubTab === 'overtime' ? tabActiveClass : tabInactiveClass
-            }`}
-          >
-            <Timer className="w-3.5 h-3.5 shrink-0" />
-            <span>Làm thêm giờ</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSubTab === 'symbols'}
-            onClick={() => setActiveSubTab('symbols')}
-            className={`${tabBaseClass} ${
-              activeSubTab === 'symbols' ? tabActiveClass : tabInactiveClass
-            }`}
-          >
-            <Tag className="w-3.5 h-3.5 shrink-0" />
-            <span>Ký hiệu công</span>
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {effectiveSchemaNeedsMigration && (
+    <div className="p-3 flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
+      {/* Standalone ViewModeSwitcherBar */}
+      <ViewModeSwitcherBar
+        items={subTabItems}
+        activeId={activeSubTab}
+        onChange={setActiveSubTab}
+        ariaLabel="Thiết lập chung nhân sự"
+        dataTestId="general-settings-switcher"
+        rightSlot={
+          effectiveSchemaNeedsMigration ? (
             <button
               type="button"
               onClick={() => setIsSqlModalOpen(true)}
@@ -475,13 +446,13 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
               <Database className="w-3.5 h-3.5" />
               <span>Cài đặt bảng Supabase</span>
             </button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* Optional Schema Notice Banner */}
       {effectiveSchemaNeedsMigration && (
-        <div className="mx-4 mt-3 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 shrink-0">
+        <div className="mb-2.5 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 shrink-0">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
             <span>
@@ -501,8 +472,14 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
         </div>
       )}
 
-      {/* Main Scrollable Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4">
+      {/* Main Content */}
+      <div
+        className={
+          activeSubTab === 'symbols'
+            ? 'flex-1 min-h-0 flex flex-col overflow-hidden'
+            : 'flex-1 min-h-0 overflow-y-auto'
+        }
+      >
         {activeSubTab === 'shifts' ? (
           <WorkShiftsTab
             shifts={shifts}
