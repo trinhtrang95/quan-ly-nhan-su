@@ -128,10 +128,10 @@ export interface KpiCategoryTab {
 
 export interface KpiWeekOption {
   weekNumber: number;
-  startDate: string; // YYYY-MM-DD (Monday)
-  endDate: string;   // YYYY-MM-DD (Sunday)
-  label: string;     // Tuần 48 (23/11 – 29/11)
-  shortRange: string; // 23/11 – 29/11
+  startDate: string; // YYYY-MM-DD (Saturday)
+  endDate: string;   // YYYY-MM-DD (Friday)
+  label: string;     // Tuần 48 (28/11 – 04/12)
+  shortRange: string; // 28/11 – 04/12
 }
 
 export interface WorkHoursMetrics {
@@ -244,32 +244,39 @@ export function classifyEmployeeSubject(
   return managerKeywords.some((kw) => norm.includes(kw)) ? 'MANAGER' : 'WORKER';
 }
 
-function getMondayOfIsoWeek1(year: number): string {
+/**
+ * Returns the Saturday starting Week 1 of `year` under the company's
+ * Saturday -> Friday weekly cycle (anchored to the Sat-Fri week containing Jan 4,
+ * guaranteeing >= 4 days in `year` and seamless continuity across years).
+ * Example for 2026: Week 1 starts Sat 2026-01-03..Fri 2026-01-09,
+ * and 2026-12-02 falls in Tuần 48 (28/11 – 04/12).
+ */
+function getFirstSaturdayOfCompanyYear(year: number): string {
   const jan4 = new Date(Date.UTC(year, 0, 4));
-  const jan4Day = jan4.getUTCDay() || 7; // 1=Mon..7=Sun
-  const monday = new Date(jan4);
-  monday.setUTCDate(jan4.getUTCDate() - (jan4Day - 1));
+  const daysSinceSaturday = (jan4.getUTCDay() + 1) % 7; // Sat=0, Sun=1, Mon=2, ..., Fri=6
+  const firstSat = new Date(jan4);
+  firstSat.setUTCDate(jan4.getUTCDate() - daysSinceSaturday);
   return formatIsoDateParts(
-    monday.getUTCFullYear(),
-    monday.getUTCMonth() + 1,
-    monday.getUTCDate()
+    firstSat.getUTCFullYear(),
+    firstSat.getUTCMonth() + 1,
+    firstSat.getUTCDate()
   );
 }
 
 /**
- * Generates ISO-week options (Week 1 .. Week 52/53) for `year`,
- * each Monday..Sunday with formatted `dd/MM – dd/MM` range.
+ * Generates company week options (Week 1 .. Week 52/53) for `year`,
+ * each starting on Saturday and ending on Friday (`Tuần XX (dd/MM – dd/MM)`).
  */
-export function getWeeksOfYear(year: number): KpiWeekOption[] {
+export function getCompanyWeeksOfYear(year: number): KpiWeekOption[] {
   const safeYear = Number.isFinite(year) ? year : 2026;
-  const firstMonday = getMondayOfIsoWeek1(safeYear);
-  const nextYearFirstMonday = getMondayOfIsoWeek1(safeYear + 1);
+  const firstSaturday = getFirstSaturdayOfCompanyYear(safeYear);
+  const nextYearFirstSaturday = getFirstSaturdayOfCompanyYear(safeYear + 1);
 
   const weeks: KpiWeekOption[] = [];
-  let cursorStart = firstMonday;
+  let cursorStart = firstSaturday;
   let weekNum = 1;
 
-  while (cursorStart < nextYearFirstMonday && weekNum <= 53) {
+  while (cursorStart < nextYearFirstSaturday && weekNum <= 53) {
     const endDate = addDaysToIsoDate(cursorStart, 6);
     const shortRange = `${formatIsoToDDMM(cursorStart)} – ${formatIsoToDDMM(endDate)}`;
     weeks.push({
@@ -286,6 +293,8 @@ export function getWeeksOfYear(year: number): KpiWeekOption[] {
   return weeks;
 }
 
+export const getWeeksOfYear = getCompanyWeeksOfYear;
+
 export function findWeekForIsoDate(
   isoDate: string,
   preferredYear?: number
@@ -294,10 +303,10 @@ export function findWeekForIsoDate(
   const parsed = parseIsoDateParts(clean);
   const fallbackYear = preferredYear || parsed?.year || 2026;
 
-  // Check preferredYear and adjacent years in case early-Jan or late-Dec belongs to adjacent ISO week-year
+  // Check preferredYear and adjacent years in case early-Jan or late-Dec belongs to adjacent week-year
   const candidateYears = [fallbackYear, fallbackYear - 1, fallbackYear + 1];
   for (const y of candidateYears) {
-    const weeks = getWeeksOfYear(y);
+    const weeks = getCompanyWeeksOfYear(y);
     const match = weeks.find((w) => clean >= w.startDate && clean <= w.endDate);
     if (match) {
       return { year: y, weekNumber: match.weekNumber };
@@ -334,7 +343,7 @@ export function getPeriodDateRange(
   periodValue: number
 ): { startDate: string; endDate: string } {
   if (mode === 'week') {
-    const weeks = getWeeksOfYear(year);
+    const weeks = getCompanyWeeksOfYear(year);
     const matched = weeks.find((w) => w.weekNumber === periodValue) || weeks[0];
     return matched
       ? { startDate: matched.startDate, endDate: matched.endDate }

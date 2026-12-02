@@ -11,8 +11,9 @@ import {
   DEFAULT_WORK_HOURS_THRESHOLDS,
   evaluateKpiGrade,
   findWeekForIsoDate,
+  getCompanyWeeksOfYear,
   getMonthDateRange,
-  getWeeksOfYear,
+  getPeriodDateRange,
   groupKpiCategories,
 } from './departmentKpiLogic.ts';
 import { createDefaultAdminShift } from './workScheduleLogic.ts';
@@ -49,16 +50,28 @@ test('classifyEmployeeSubject classifies Vietnamese manager vs worker positions 
   assert.equal(classifyEmployeeSubject(''), 'WORKER');
 });
 
-test('getWeeksOfYear generates 52/53 weeks with Monday-Sunday ranges and findWeekForIsoDate matches', () => {
-  const weeks = getWeeksOfYear(2026);
+test('getCompanyWeeksOfYear generates Saturday-Friday weeks and maps 2026-12-02 to 28/11 – 04/12', () => {
+  const weeks = getCompanyWeeksOfYear(2026);
   assert.ok(weeks.length >= 52 && weeks.length <= 53);
   assert.equal(weeks[0].weekNumber, 1);
   assert.equal(weeks[0].label.startsWith('Tuần 1 ('), true);
 
+  // Every week starts on Saturday (6) and ends on Friday (5)
+  for (const w of weeks) {
+    assert.equal(new Date(`${w.startDate}T00:00:00Z`).getUTCDay(), 6);
+    assert.equal(new Date(`${w.endDate}T00:00:00Z`).getUTCDay(), 5);
+  }
+
   const wDec = findWeekForIsoDate('2026-12-02', 2026);
   assert.equal(wDec.year, 2026);
   const matched = weeks.find((w) => w.weekNumber === wDec.weekNumber)!;
-  assert.ok('2026-12-02' >= matched.startDate && '2026-12-02' <= matched.endDate);
+  assert.equal(matched.startDate, '2026-11-28');
+  assert.equal(matched.endDate, '2026-12-04');
+  assert.equal(matched.shortRange, '28/11 – 04/12');
+  assert.deepEqual(getPeriodDateRange('week', 2026, wDec.weekNumber), {
+    startDate: '2026-11-28',
+    endDate: '2026-12-04',
+  });
 });
 
 test('evaluateKpiGrade applies >= and <= formulas and A/B/C boundaries', () => {

@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, SlidersHorizontal, X } from 'lucide-react';
+import { Plus, SlidersHorizontal, Users, X } from 'lucide-react';
 import {
   DepartmentKpiItem,
+  formatKpiNumberVN,
   KpiAutoSource,
   KpiCategoryTab,
   KpiOperator,
+  WorkHoursBreakdownRow,
   WorkHoursThresholds,
 } from '../../utils/departmentKpiLogic';
 import { CreateDepartmentKpiItemInput } from '../../utils/departmentKpiSupabase';
@@ -561,6 +563,213 @@ export const AddKpiItemModal: React.FC<AddKpiItemModalProps> = ({
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+};
+
+interface WorkHoursBreakdownModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  periodLabel: string;
+  startDate: string;
+  endDate: string;
+  thresholds: WorkHoursThresholds;
+  bySubject: WorkHoursBreakdownRow[];
+  byDepartment: WorkHoursBreakdownRow[];
+}
+
+export const WorkHoursBreakdownModal: React.FC<WorkHoursBreakdownModalProps> = ({
+  isOpen,
+  onClose,
+  periodLabel,
+  startDate,
+  endDate,
+  thresholds,
+  bySubject,
+  byDepartment,
+}) => {
+  const [activeTab, setActiveTab] = useState<'subject' | 'department'>('subject');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen) return null;
+
+  const rows = activeTab === 'subject' ? bySubject : byDepartment;
+  const formattedRange = `${startDate.split('-').reverse().join('/')} – ${endDate
+    .split('-')
+    .reverse()
+    .join('/')}`;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="work-hours-breakdown-modal-title"
+      data-testid="work-hours-breakdown-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden flex flex-col max-h-[85vh]">
+        <div className="px-5 py-3.5 bg-[#14539E] text-white flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Users className="w-4 h-4 text-blue-200 shrink-0" />
+            <div className="min-w-0">
+              <h3
+                id="work-hours-breakdown-modal-title"
+                className="text-sm font-bold truncate"
+              >
+                Chi tiết phân bổ giờ làm việc (100% / 150% / 200%)
+              </h3>
+              <p className="text-[11px] text-blue-100/90 truncate">
+                {periodLabel} ({formattedRange})
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng chi tiết giờ làm việc"
+            data-testid="work-hours-breakdown-close"
+            className="p-1 rounded-lg hover:bg-white/15 text-blue-100 hover:text-white cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
+              <button
+                type="button"
+                data-testid="breakdown-tab-subject"
+                onClick={() => setActiveTab('subject')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'subject'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Quản lý vs Công nhân
+              </button>
+              <button
+                type="button"
+                data-testid="breakdown-tab-department"
+                onClick={() => setActiveTab('department')}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                  activeTab === 'department'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Theo từng Nhóm ({byDepartment.length})
+              </button>
+            </div>
+
+            <div className="text-[11px] text-slate-500">
+              Ngưỡng: <span className="font-semibold text-slate-700">100% ≥ {formatKpiNumberVN(thresholds.adminMinPct, 1)}%</span>
+              {' • '}
+              <span className="font-semibold text-slate-700">150% ≤ {formatKpiNumberVN(thresholds.ot150MaxPct, 1)}%</span>
+              {' • '}
+              <span className="font-semibold text-slate-700">200% ≤ {formatKpiNumberVN(thresholds.ot200MaxPct, 1)}%</span>
+            </div>
+          </div>
+
+          <div
+            data-testid="kpi-breakdown-subtable"
+            className="overflow-x-auto rounded-xl border border-slate-200 bg-white"
+          >
+            <table className="w-full min-w-[540px] text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100/90 border-b border-slate-200 text-slate-700 font-bold">
+                  <th className="py-2.5 px-3.5">
+                    {activeTab === 'subject' ? 'Đối tượng' : 'Nhóm'}
+                  </th>
+                  <th className="py-2.5 px-3 text-center">Nhân sự</th>
+                  <th className="py-2.5 px-3 text-right">Hành chính (100%)</th>
+                  <th className="py-2.5 px-3 text-right">Tăng ca 150%</th>
+                  <th className="py-2.5 px-3 text-right">Tăng ca 200%</th>
+                  <th className="py-2.5 px-3.5 text-right">Tổng giờ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                {rows.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="py-8 text-center font-sans text-xs text-slate-400"
+                    >
+                      Chưa có dữ liệu phân bổ giờ làm việc trong kỳ đã chọn.
+                    </td>
+                  </tr>
+                ) : (
+                  rows.map((row) => (
+                    <tr key={row.key} className="hover:bg-slate-50/80">
+                      <td className="py-2.5 px-3.5 font-sans font-semibold text-slate-800">
+                        {row.label}
+                      </td>
+                      <td className="py-2.5 px-3 text-center text-slate-600">
+                        {row.employeeCount}
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right ${
+                          row.adminAlert
+                            ? 'text-rose-600 font-bold'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {formatKpiNumberVN(row.adminHours, 1)}h (
+                        {formatKpiNumberVN(row.adminPct, 1)}%)
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right ${
+                          row.ot150Alert
+                            ? 'text-rose-600 font-bold'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {formatKpiNumberVN(row.ot150Hours, 1)}h (
+                        {formatKpiNumberVN(row.ot150Pct, 1)}%)
+                      </td>
+                      <td
+                        className={`py-2.5 px-3 text-right ${
+                          row.ot200Alert
+                            ? 'text-rose-600 font-bold'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {formatKpiNumberVN(row.ot200Hours, 1)}h (
+                        {formatKpiNumberVN(row.ot200Pct, 1)}%)
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right font-bold text-[#14539E]">
+                        {formatKpiNumberVN(row.totalHours, 1)}h
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-8 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
       </div>
     </div>
   );
