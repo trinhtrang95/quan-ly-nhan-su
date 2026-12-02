@@ -12,7 +12,7 @@ import {
   Plus,
   UserPlus,
 } from 'lucide-react';
-import { Employee, UserAccount } from '../../types/hr';
+import { DashboardSubTab, Employee, UserAccount } from '../../types/hr';
 import {
   formatTopBarDate,
   formatTopBarTimeWithSeconds,
@@ -26,11 +26,16 @@ import { StWorkSubTab } from '../../utils/stWorkLogic';
 
 export interface AppTopBarProps {
   activeModule: TopBarActiveModule;
+  dashboardSubTab?: DashboardSubTab;
   stWorkSubTab: StWorkSubTab;
   currentUser: UserAccount;
   employees?: Employee[];
   onQuickCreate: (actionId: QuickCreateActionId) => void;
-  onNavigate?: (module: TopBarActiveModule, stWorkSubTab?: StWorkSubTab) => void;
+  onNavigate?: (
+    module: TopBarActiveModule,
+    stWorkSubTab?: StWorkSubTab,
+    dashboardSubTab?: DashboardSubTab
+  ) => void;
   onLogoutClick: () => void;
 }
 
@@ -49,6 +54,7 @@ const ACTION_ICONS: Record<
 
 export const AppTopBar: React.FC<AppTopBarProps> = ({
   activeModule,
+  dashboardSubTab = 'overview',
   stWorkSubTab,
   currentUser,
   employees = [],
@@ -98,8 +104,8 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   }, [openMenu]);
 
   const breadcrumb = useMemo(
-    () => getBreadcrumbForState(activeModule, stWorkSubTab),
-    [activeModule, stWorkSubTab]
+    () => getBreadcrumbForState(activeModule, stWorkSubTab, dashboardSubTab),
+    [activeModule, stWorkSubTab, dashboardSubTab]
   );
 
   const quickActions = useMemo(
@@ -150,7 +156,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
               data-testid="topbar-breadcrumb-home"
               onClick={() => {
                 setOpenMenu(null);
-                onNavigate?.('dashboard');
+                onNavigate?.('dashboard', undefined, 'overview');
               }}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-[#14539E] px-1.5 py-1 rounded-md hover:bg-slate-100/80 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
             >
@@ -173,7 +179,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
             data-testid="topbar-breadcrumb-home"
             onClick={() => {
               setOpenMenu(null);
-              onNavigate?.('dashboard');
+              onNavigate?.('dashboard', undefined, 'overview');
             }}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#14539E] text-white font-bold text-xs whitespace-nowrap cursor-pointer"
           >

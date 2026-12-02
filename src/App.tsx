@@ -3,6 +3,7 @@ import { CheckCircle2, X } from 'lucide-react';
 import {
   ActiveModule as BaseActiveModule,
   CompanyUnit,
+  DashboardSubTab,
   DepartmentGroup,
   Employee,
   EmployeeAnnualMatrixRow,
@@ -75,6 +76,7 @@ import { Sidebar, LeaveSubTab, ReportSubTab } from './components/Sidebar';
 import { AppTopBar } from './components/common/AppTopBar';
 import { QuickCreateActionId } from './utils/appTopBarLogic';
 import { DashboardView } from './components/hr/reports/DashboardView';
+import { DepartmentKpiView } from './components/dashboard/DepartmentKpiView';
 import { OrgChartView } from './components/hr/orgChart/OrgChartView';
 import { EmployeeDirectoryView } from './components/hr/employees/EmployeeDirectoryView';
 import { EmployeeModal } from './components/hr/employees/EmployeeModal';
@@ -165,6 +167,7 @@ function AppContent() {
       ? HRRouteManager.resolveFromPathname(window.location.pathname)
       : {
           module: 'dashboard' as ActiveModule,
+          dashboardSubTab: 'overview' as DashboardSubTab,
           leaveSubTab: 'leave_requests' as LeaveSubTab,
           reportSubTab: 'monthly_summary' as ReportSubTab,
           stWorkSubTab: 'overview' as StWorkSubTab,
@@ -172,6 +175,9 @@ function AppContent() {
 
   const [activeModule, setActiveModule] = useState<ActiveModule>(
     initialRoute.module
+  );
+  const [dashboardSubTab, setDashboardSubTab] = useState<DashboardSubTab>(
+    initialRoute.dashboardSubTab
   );
   const [leaveSubTab, setLeaveSubTab] = useState<LeaveSubTab>(
     initialRoute.leaveSubTab
@@ -187,7 +193,11 @@ function AppContent() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isProcessingData, setIsProcessingData] = useState<boolean>(false);
 
-  // Lazy Mount State để giải quyết khựng ~1 giây khi chuyển vào Tăng ca & Báo cáo
+  // Lazy Mount State để giải quyết khựng ~1 giây khi chuyển vào Tăng ca, Báo cáo & KPI Bộ phận
+  const [hasMountedDepartmentKpi, setHasMountedDepartmentKpi] = useState<boolean>(
+    initialRoute.module === 'dashboard' &&
+      initialRoute.dashboardSubTab === 'department_kpi'
+  );
   const [hasMountedReport, setHasMountedReport] = useState<boolean>(
     initialRoute.module === 'annual_report'
   );
@@ -206,11 +216,14 @@ function AppContent() {
     useState<StWorkQuickActionRequest | null>(null);
 
   useEffect(() => {
+    if (activeModule === 'dashboard' && dashboardSubTab === 'department_kpi') {
+      setHasMountedDepartmentKpi(true);
+    }
     if (activeModule === 'annual_report') setHasMountedReport(true);
     if (activeModule === 'overtime') setHasMountedOvertime(true);
     if (activeModule === 'general_settings') setHasMountedGeneralSettings(true);
     if (activeModule === 'st_work') setHasMountedStWork(true);
-  }, [activeModule]);
+  }, [activeModule, dashboardSubTab]);
 
   // Đồng bộ URL định tuyến thông qua Custom Hook độc lập (useHRRouteSync)
   useHRRouteSync(
@@ -218,8 +231,10 @@ function AppContent() {
     leaveSubTab,
     reportSubTab,
     stWorkSubTab,
+    dashboardSubTab,
     (resolved) => {
       setActiveModule(resolved.module);
+      setDashboardSubTab(resolved.dashboardSubTab);
       setLeaveSubTab(resolved.leaveSubTab);
       setReportSubTab(resolved.reportSubTab);
       setStWorkSubTab(resolved.stWorkSubTab);
@@ -1692,6 +1707,7 @@ function AppContent() {
           }
           if (acc.role !== 'admin' && activeModule === 'settings') {
             setActiveModule('dashboard');
+            setDashboardSubTab('overview');
           }
           showToast(
             `Xin chào ${acc.fullName}! Đang đăng nhập với quyền ${
@@ -1754,6 +1770,8 @@ function AppContent() {
           setLeaveInitialTypeFilter('ALL');
           setActiveModule(mod);
         }}
+        dashboardSubTab={dashboardSubTab}
+        onSelectDashboardSubTab={(subTab) => setDashboardSubTab(subTab)}
         leaveSubTab={leaveSubTab}
         onSelectLeaveSubTab={(subTab) => setLeaveSubTab(subTab)}
         reportSubTab={reportSubTab}
@@ -1781,6 +1799,7 @@ function AppContent() {
         onLogoutClick={() => {
           setCurrentUser(null);
           setActiveModule('dashboard');
+          setDashboardSubTab('overview');
         }}
       />
 
@@ -1788,21 +1807,28 @@ function AppContent() {
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
         <AppTopBar
           activeModule={activeModule}
+          dashboardSubTab={dashboardSubTab}
           stWorkSubTab={stWorkSubTab}
           currentUser={currentUser}
           employees={employees}
           onQuickCreate={handleQuickCreate}
-          onNavigate={(mod, subTab) => {
+          onNavigate={(mod, subTab, dashSubTab) => {
             if (mod === 'settings' && !isAdmin) return;
             setLeaveInitialTypeFilter('ALL');
             if (subTab) {
               setStWorkSubTab(subTab);
+            }
+            if (dashSubTab) {
+              setDashboardSubTab(dashSubTab);
+            } else if (mod === 'dashboard') {
+              setDashboardSubTab('overview');
             }
             setActiveModule(mod);
           }}
           onLogoutClick={() => {
             setCurrentUser(null);
             setActiveModule('dashboard');
+            setDashboardSubTab('overview');
           }}
         />
 
@@ -1819,7 +1845,7 @@ function AppContent() {
               aria-label="Nội dung phân hệ chính"
               className="flex-1 h-full min-h-0 flex flex-col overflow-hidden"
             >
-            {activeModule === 'dashboard' && (
+            {activeModule === 'dashboard' && dashboardSubTab === 'overview' && (
               <DashboardView
                 currentUser={currentUser}
                 kpis={kpis}
@@ -1857,6 +1883,26 @@ function AppContent() {
                   setLightboxImage({ url, title })
                 }
               />
+            )}
+
+            {hasMountedDepartmentKpi && (
+              <div
+                className={
+                  activeModule === 'dashboard' &&
+                  dashboardSubTab === 'department_kpi'
+                    ? 'flex-1 h-full min-h-0 flex flex-col overflow-hidden'
+                    : 'hidden'
+                }
+              >
+                <DepartmentKpiView
+                  employees={companyEmployees}
+                  groups={effectiveGroups}
+                  leaveRecords={companyRecords}
+                  activeCompanyId={activeCompany.id}
+                  isAdmin={isAdmin}
+                  onShowToast={showToast}
+                />
+              </div>
             )}
 
             {activeModule === 'org_chart' && (

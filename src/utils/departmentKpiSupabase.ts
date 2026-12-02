@@ -1,0 +1,532 @@
+import { getOvertimeSupabaseClient, overtimeSupabase } from './overtimeFormsService';
+import {
+  DEFAULT_DEPARTMENT_KPI_ITEMS,
+  DEFAULT_WORK_HOURS_THRESHOLDS,
+  DepartmentKpiItem,
+  DepartmentKpiRecord,
+  KpiAutoSource,
+  KpiOperator,
+  KpiPeriodMode,
+  WorkHoursThresholds,
+} from './departmentKpiLogic';
+
+const KPI_ITEMS_STORAGE_KEY = 'hr_pro_department_kpi_items_v1';
+const KPI_RECORDS_STORAGE_KEY = 'hr_pro_department_kpi_records_v1';
+const KPI_THRESHOLDS_STORAGE_KEY = 'hr_pro_kpi_work_thresholds_v1';
+
+interface SupabaseKpiItemRow {
+  id: string;
+  category_code?: string | null;
+  category_name?: string | null;
+  item_order?: number | null;
+  title_vi?: string | null;
+  title_kr?: string | null;
+  plan_vi?: string | null;
+  plan_kr?: string | null;
+  unit?: string | null;
+  weight?: number | null;
+  operator?: string | null;
+  auto_source?: string | null;
+  target_value?: number | null;
+  is_active?: boolean | null;
+  created_at?: string | null;
+}
+
+interface SupabaseKpiRecordRow {
+  id: string;
+  kpi_item_id: string;
+  period_type?: string | null;
+  year?: number | null;
+  period_value?: number | null;
+  actual_value?: number | null;
+  note?: string | null;
+  updated_at?: string | null;
+}
+
+function normalizeOperator(raw?: string | null): KpiOperator {
+  return (raw || '').trim() === '<=' ? '<=' : '>=';
+}
+
+function normalizeAutoSource(raw?: string | null): KpiAutoSource {
+  const val = (raw || '').trim().toUpperCase();
+  if (
+    val === 'WORK_HOURS_100_PCT' ||
+    val === 'WORK_HOURS_150_PCT' ||
+    val === 'WORK_HOURS_200_PCT' ||
+    val === 'WORK_HOURS_COMPLIANCE'
+  ) {
+    return val;
+  }
+  return 'MANUAL';
+}
+
+function normalizePeriodType(raw?: string | null): KpiPeriodMode {
+  const val = (raw || '').trim().toLowerCase();
+  if (val === 'week' || val === 'month' || val === 'year') return val;
+  return 'month';
+}
+
+export function mapSupabaseRowToKpiItem(row: SupabaseKpiItemRow): DepartmentKpiItem {
+  return {
+    id: row.id,
+    category_code: (row.category_code || 'DEPT_COST').trim() || 'DEPT_COST',
+    category_name: (row.category_name || 'Chi phí bộ phận').trim() || 'Chi phí bộ phận',
+    item_order: Number(row.item_order ?? 1),
+    title_vi: (row.title_vi || '').trim(),
+    title_kr: (row.title_kr || '').trim(),
+    plan_vi: (row.plan_vi || '').trim(),
+    plan_kr: (row.plan_kr || '').trim(),
+    unit: (row.unit || '%').trim() || '%',
+    weight: Number(row.weight ?? 0),
+    operator: normalizeOperator(row.operator),
+    auto_source: normalizeAutoSource(row.auto_source),
+    target_value: Number(row.target_value ?? 0),
+    is_active: row.is_active !== false,
+    created_at: row.created_at || undefined,
+  };
+}
+
+export function mapSupabaseRowToKpiRecord(
+  row: SupabaseKpiRecordRow
+): DepartmentKpiRecord {
+  return {
+    id: row.id,
+    kpi_item_id: row.kpi_item_id,
+    period_type: normalizePeriodType(row.period_type),
+    year: Number(row.year ?? 2026),
+    period_value: Number(row.period_value ?? 1),
+    actual_value:
+      row.actual_value !== null && row.actual_value !== undefined
+        ? Number(row.actual_value)
+        : null,
+    note: row.note ?? '',
+    updated_at: row.updated_at || null,
+  };
+}
+
+function readLocalItems(): DepartmentKpiItem[] {
+  if (typeof window === 'undefined') return [...DEFAULT_DEPARTMENT_KPI_ITEMS];
+  try {
+    const raw = localStorage.getItem(KPI_ITEMS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_DEPARTMENT_KPI_ITEMS];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0
+      ? (parsed as DepartmentKpiItem[])
+      : [...DEFAULT_DEPARTMENT_KPI_ITEMS];
+  } catch {
+    return [...DEFAULT_DEPARTMENT_KPI_ITEMS];
+  }
+}
+
+function writeLocalItems(items: DepartmentKpiItem[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(KPI_ITEMS_STORAGE_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readLocalRecords(): DepartmentKpiRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(KPI_RECORDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as DepartmentKpiRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalRecords(records: DepartmentKpiRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(KPI_RECORDS_STORAGE_KEY, JSON.stringify(records));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadWorkHoursThresholds(): WorkHoursThresholds {
+  if (typeof window === 'undefined') return { ...DEFAULT_WORK_HOURS_THRESHOLDS };
+  try {
+    const raw = localStorage.getItem(KPI_THRESHOLDS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_WORK_HOURS_THRESHOLDS };
+    const parsed = JSON.parse(raw) as Partial<WorkHoursThresholds>;
+    return {
+      adminMinPct:
+        typeof parsed.adminMinPct === 'number' && Number.isFinite(parsed.adminMinPct)
+          ? parsed.adminMinPct
+          : DEFAULT_WORK_HOURS_THRESHOLDS.adminMinPct,
+      ot150MaxPct:
+        typeof parsed.ot150MaxPct === 'number' && Number.isFinite(parsed.ot150MaxPct)
+          ? parsed.ot150MaxPct
+          : DEFAULT_WORK_HOURS_THRESHOLDS.ot150MaxPct,
+      ot200MaxPct:
+        typeof parsed.ot200MaxPct === 'number' && Number.isFinite(parsed.ot200MaxPct)
+          ? parsed.ot200MaxPct
+          : DEFAULT_WORK_HOURS_THRESHOLDS.ot200MaxPct,
+    };
+  } catch {
+    return { ...DEFAULT_WORK_HOURS_THRESHOLDS };
+  }
+}
+
+export function saveWorkHoursThresholds(thresholds: WorkHoursThresholds): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(KPI_THRESHOLDS_STORAGE_KEY, JSON.stringify(thresholds));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function fetchDepartmentKpiItems(): Promise<{
+  items: DepartmentKpiItem[];
+  source: 'supabase' | 'local';
+}> {
+  try {
+    const rows = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
+      'department_kpi_items?select=*&order=item_order.asc,created_at.asc'
+    );
+    if (Array.isArray(rows) && rows.length > 0) {
+      const mapped = rows.map(mapSupabaseRowToKpiItem);
+      writeLocalItems(mapped);
+      return { items: mapped, source: 'supabase' };
+    }
+
+    // Seed defaults if table exists but empty
+    const seededPayload = DEFAULT_DEPARTMENT_KPI_ITEMS.map((item) => ({
+      id: item.id,
+      category_code: item.category_code,
+      category_name: item.category_name,
+      item_order: item.item_order,
+      title_vi: item.title_vi,
+      title_kr: item.title_kr,
+      plan_vi: item.plan_vi,
+      plan_kr: item.plan_kr,
+      unit: item.unit,
+      weight: item.weight,
+      operator: item.operator,
+      auto_source: item.auto_source,
+      target_value: item.target_value,
+      is_active: item.is_active,
+    }));
+    const inserted = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
+      'department_kpi_items?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(seededPayload),
+      }
+    );
+    const mapped = (
+      Array.isArray(inserted) && inserted.length > 0
+        ? inserted.map(mapSupabaseRowToKpiItem)
+        : [...DEFAULT_DEPARTMENT_KPI_ITEMS]
+    ).sort((a, b) => a.item_order - b.item_order);
+    writeLocalItems(mapped);
+    return { items: mapped, source: 'supabase' };
+  } catch {
+    return { items: readLocalItems(), source: 'local' };
+  }
+}
+
+export interface CreateDepartmentKpiItemInput {
+  category_code: string;
+  category_name: string;
+  item_order: number;
+  title_vi: string;
+  title_kr: string;
+  plan_vi: string;
+  plan_kr: string;
+  unit: string;
+  weight: number;
+  operator: KpiOperator;
+  auto_source: KpiAutoSource;
+  target_value: number;
+}
+
+export async function createDepartmentKpiItem(
+  input: CreateDepartmentKpiItemInput,
+  existingItems: DepartmentKpiItem[]
+): Promise<{
+  items: DepartmentKpiItem[];
+  created: DepartmentKpiItem;
+  source: 'supabase' | 'local';
+}> {
+  const newId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `kpi-item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const payload = {
+    id: newId,
+    category_code: input.category_code.trim().toUpperCase(),
+    category_name: input.category_name.trim(),
+    item_order: Number(input.item_order) || existingItems.length + 1,
+    title_vi: input.title_vi.trim(),
+    title_kr: input.title_kr.trim(),
+    plan_vi: input.plan_vi.trim(),
+    plan_kr: input.plan_kr.trim(),
+    unit: (input.unit || '%').trim() || '%',
+    weight: Number(input.weight) || 0,
+    operator: input.operator,
+    auto_source: input.auto_source,
+    target_value: Number(input.target_value) || 0,
+    is_active: true,
+  };
+
+  try {
+    const inserted = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
+      'department_kpi_items?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(payload),
+      }
+    );
+    const created =
+      Array.isArray(inserted) && inserted[0]
+        ? mapSupabaseRowToKpiItem(inserted[0])
+        : mapSupabaseRowToKpiItem(payload);
+    const fresh = await fetchDepartmentKpiItems();
+    return { items: fresh.items, created, source: fresh.source };
+  } catch {
+    const created = mapSupabaseRowToKpiItem({
+      ...payload,
+      created_at: new Date().toISOString(),
+    });
+    const next = [...existingItems, created].sort(
+      (a, b) => a.item_order - b.item_order
+    );
+    writeLocalItems(next);
+    return { items: next, created, source: 'local' };
+  }
+}
+
+export async function updateDepartmentKpiItemTarget(
+  itemId: string,
+  targetValue: number,
+  existingItems: DepartmentKpiItem[]
+): Promise<{
+  items: DepartmentKpiItem[];
+  source: 'supabase' | 'local';
+}> {
+  const numericTarget = Number(targetValue);
+  try {
+    await overtimeSupabase.request<SupabaseKpiItemRow[]>(
+      `department_kpi_items?id=eq.${encodeURIComponent(itemId)}&select=*`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ target_value: numericTarget }),
+      }
+    );
+    const fresh = await fetchDepartmentKpiItems();
+    return { items: fresh.items, source: fresh.source };
+  } catch {
+    const next = existingItems.map((it) =>
+      it.id === itemId ? { ...it, target_value: numericTarget } : it
+    );
+    writeLocalItems(next);
+    return { items: next, source: 'local' };
+  }
+}
+
+export async function deleteDepartmentKpiItem(
+  itemId: string,
+  existingItems: DepartmentKpiItem[]
+): Promise<{
+  items: DepartmentKpiItem[];
+  source: 'supabase' | 'local';
+}> {
+  try {
+    await overtimeSupabase.request(
+      `department_kpi_items?id=eq.${encodeURIComponent(itemId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+    const fresh = await fetchDepartmentKpiItems();
+    return { items: fresh.items, source: fresh.source };
+  } catch {
+    const next = existingItems.filter((it) => it.id !== itemId);
+    writeLocalItems(next);
+    return { items: next, source: 'local' };
+  }
+}
+
+export async function fetchDepartmentKpiRecords(year?: number): Promise<{
+  records: DepartmentKpiRecord[];
+  source: 'supabase' | 'local';
+}> {
+  try {
+    const filter = typeof year === 'number' ? `year=eq.${year}&` : '';
+    const rows = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
+      `department_kpi_records?${filter}select=*`
+    );
+    const mapped = (Array.isArray(rows) ? rows : []).map(mapSupabaseRowToKpiRecord);
+    if (typeof year === 'number') {
+      const existingOtherYears = readLocalRecords().filter((r) => r.year !== year);
+      writeLocalRecords([...existingOtherYears, ...mapped]);
+    } else {
+      writeLocalRecords(mapped);
+    }
+    return { records: mapped, source: 'supabase' };
+  } catch {
+    const local = readLocalRecords();
+    return {
+      records:
+        typeof year === 'number' ? local.filter((r) => r.year === year) : local,
+      source: 'local',
+    };
+  }
+}
+
+export async function upsertDepartmentKpiRecord(params: {
+  kpiItemId: string;
+  periodType: KpiPeriodMode;
+  year: number;
+  periodValue: number;
+  actualValue: number | null;
+  note?: string;
+  existingRecords: DepartmentKpiRecord[];
+}): Promise<{
+  records: DepartmentKpiRecord[];
+  saved: DepartmentKpiRecord;
+  source: 'supabase' | 'local';
+}> {
+  const {
+    kpiItemId,
+    periodType,
+    year,
+    periodValue,
+    actualValue,
+    note = '',
+    existingRecords,
+  } = params;
+  const nowIso = new Date().toISOString();
+
+  try {
+    const existingRows = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
+      `department_kpi_records?kpi_item_id=eq.${encodeURIComponent(
+        kpiItemId
+      )}&period_type=eq.${encodeURIComponent(
+        periodType
+      )}&year=eq.${year}&period_value=eq.${periodValue}&select=*&limit=1`
+    );
+
+    let savedRow: SupabaseKpiRecordRow | null = null;
+    if (Array.isArray(existingRows) && existingRows.length > 0) {
+      const targetId = existingRows[0].id;
+      const patched = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
+        `department_kpi_records?id=eq.${encodeURIComponent(targetId)}&select=*`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({
+            actual_value: actualValue,
+            note,
+            updated_at: nowIso,
+          }),
+        }
+      );
+      savedRow = Array.isArray(patched) ? patched[0] : existingRows[0];
+    } else {
+      const newId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `kpi-rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const inserted = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
+        'department_kpi_records?select=*',
+        {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({
+            id: newId,
+            kpi_item_id: kpiItemId,
+            period_type: periodType,
+            year,
+            period_value: periodValue,
+            actual_value: actualValue,
+            note,
+            updated_at: nowIso,
+          }),
+        }
+      );
+      savedRow = Array.isArray(inserted) ? inserted[0] : null;
+    }
+
+    const saved = savedRow
+      ? mapSupabaseRowToKpiRecord(savedRow)
+      : {
+          id: `local-${Date.now()}`,
+          kpi_item_id: kpiItemId,
+          period_type: periodType,
+          year,
+          period_value: periodValue,
+          actual_value: actualValue,
+          note,
+          updated_at: nowIso,
+        };
+    const fresh = await fetchDepartmentKpiRecords(year);
+    return { records: fresh.records, saved, source: fresh.source };
+  } catch {
+    const existingMatch = existingRecords.find(
+      (r) =>
+        r.kpi_item_id === kpiItemId &&
+        r.period_type === periodType &&
+        r.year === year &&
+        r.period_value === periodValue
+    );
+    const saved: DepartmentKpiRecord = {
+      id: existingMatch?.id || `local-kpi-${Date.now()}`,
+      kpi_item_id: kpiItemId,
+      period_type: periodType,
+      year,
+      period_value: periodValue,
+      actual_value: actualValue,
+      note,
+      updated_at: nowIso,
+    };
+    const next = [
+      ...existingRecords.filter((r) => r.id !== saved.id),
+      saved,
+    ];
+    writeLocalRecords(next);
+    return { records: next, saved, source: 'local' };
+  }
+}
+
+export function subscribeToDepartmentKpiRealtime(
+  onChange: () => void,
+  onStatusChange?: (status: string) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const client = getOvertimeSupabaseClient();
+  const channelName = `dept-kpi-realtime-${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 7)}`;
+
+  const channel = client
+    .channel(channelName)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'department_kpi_items' },
+      () => onChange()
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'department_kpi_records' },
+      () => onChange()
+    )
+    .subscribe((status) => {
+      onStatusChange?.(status);
+    });
+
+  return () => {
+    void client.removeChannel(channel);
+  };
+}

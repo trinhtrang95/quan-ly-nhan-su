@@ -56,7 +56,7 @@ export const DataTableCardShell: React.FC<DataTableCardShellProps> = ({
           className={`px-3 py-2 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 ${toolbarClassName}`}
         >
           {leftControls ? (
-            <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1 basis-full sm:basis-auto">
               {leftControls}
             </div>
           ) : (

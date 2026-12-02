@@ -1,4 +1,9 @@
-import { ActiveModule as BaseActiveModule, Employee, UserAccount } from '../types/hr';
+import {
+  ActiveModule as BaseActiveModule,
+  DashboardSubTab,
+  Employee,
+  UserAccount,
+} from '../types/hr';
 import { StWorkSubTab } from './stWorkLogic';
 
 export type TopBarActiveModule = BaseActiveModule | 'overtime';
@@ -117,13 +122,22 @@ const ST_SUBTAB_LABELS: Record<StWorkSubTab, string> = {
   reports: 'Báo cáo ST',
 };
 
+const DASHBOARD_SUBTAB_LABELS: Record<DashboardSubTab, string> = {
+  overview: 'Tổng quan hệ thống',
+  department_kpi: 'KPI Bộ phận',
+};
+
 export function getBreadcrumbForState(
   activeModule: TopBarActiveModule,
-  stWorkSubTab: StWorkSubTab = 'overview'
+  stWorkSubTab: StWorkSubTab = 'overview',
+  dashboardSubTab: DashboardSubTab = 'overview'
 ): BreadcrumbTrail {
   switch (activeModule) {
     case 'dashboard':
-      return { parent: 'Trang chủ', current: null };
+      return {
+        parent: 'Trang chủ',
+        current: DASHBOARD_SUBTAB_LABELS[dashboardSubTab] || 'Tổng quan hệ thống',
+      };
     case 'org_chart':
       return { parent: 'Trang chủ', current: 'Sơ đồ tổ chức' };
     case 'employees':
@@ -182,6 +196,7 @@ export function formatTopBarDateTime(date: Date): string {
 export interface BreadcrumbTarget {
   module: TopBarActiveModule;
   stWorkSubTab?: StWorkSubTab;
+  dashboardSubTab?: DashboardSubTab;
 }
 
 export interface BreadcrumbSiblingItem {
@@ -189,6 +204,7 @@ export interface BreadcrumbSiblingItem {
   label: string;
   module: TopBarActiveModule;
   stWorkSubTab?: StWorkSubTab;
+  dashboardSubTab?: DashboardSubTab;
   isActive: boolean;
 }
 
@@ -196,6 +212,15 @@ export interface BreadcrumbNavigationConfig {
   parentTarget: BreadcrumbTarget;
   siblings: BreadcrumbSiblingItem[];
 }
+
+const DASHBOARD_SIBLING_ITEMS: Array<{
+  id: string;
+  label: string;
+  dashboardSubTab: DashboardSubTab;
+}> = [
+  { id: 'overview', label: 'Tổng quan hệ thống', dashboardSubTab: 'overview' },
+  { id: 'department_kpi', label: 'KPI Bộ phận', dashboardSubTab: 'department_kpi' },
+];
 
 const HR_SIBLING_ITEMS: Array<{
   id: string;
@@ -237,7 +262,8 @@ const ST_SIBLING_ITEMS: Array<{
 
 export function getBreadcrumbNavigation(
   activeModule: TopBarActiveModule,
-  stWorkSubTab: StWorkSubTab = 'overview'
+  stWorkSubTab: StWorkSubTab = 'overview',
+  dashboardSubTab: DashboardSubTab = 'overview'
 ): BreadcrumbNavigationConfig {
   if (
     activeModule === 'org_chart' ||
@@ -279,8 +305,14 @@ export function getBreadcrumbNavigation(
   }
 
   return {
-    parentTarget: { module: 'dashboard' },
-    siblings: [],
+    parentTarget: { module: 'dashboard', dashboardSubTab: 'overview' },
+    siblings: DASHBOARD_SIBLING_ITEMS.map((item) => ({
+      id: item.id,
+      label: item.label,
+      module: 'dashboard',
+      dashboardSubTab: item.dashboardSubTab,
+      isActive: item.dashboardSubTab === dashboardSubTab,
+    })),
   };
 }
 

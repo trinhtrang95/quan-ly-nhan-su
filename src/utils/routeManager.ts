@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ActiveModule as BaseActiveModule } from '../types/hr';
+import { ActiveModule as BaseActiveModule, DashboardSubTab } from '../types/hr';
 import { LeaveSubTab, ReportSubTab } from '../components/Sidebar';
 import { StWorkSubTab } from './stWorkLogic';
 
@@ -7,6 +7,7 @@ export type ActiveModule = BaseActiveModule | 'overtime';
 
 export interface RouteState {
   module: ActiveModule;
+  dashboardSubTab: DashboardSubTab;
   leaveSubTab: LeaveSubTab;
   reportSubTab: ReportSubTab;
   stWorkSubTab: StWorkSubTab;
@@ -19,9 +20,19 @@ export interface RouteState {
 export class HRRouteManager {
   static resolveFromPathname(pathname: string): RouteState {
     const clean = (pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+    if (clean === '/kpi-bo-phan') {
+      return {
+        module: 'dashboard',
+        dashboardSubTab: 'department_kpi',
+        leaveSubTab: 'leave_requests',
+        reportSubTab: 'monthly_summary',
+        stWorkSubTab: 'overview',
+      };
+    }
     if (clean === '/so-do-to-chuc') {
       return {
         module: 'org_chart',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -30,6 +41,7 @@ export class HRRouteManager {
     if (clean === '/danh-sach-nhan-su' || clean === '/nhan-su') {
       return {
         module: 'employees',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -38,6 +50,7 @@ export class HRRouteManager {
     if (clean === '/don-nghi') {
       return {
         module: 'leave_logs',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -46,6 +59,7 @@ export class HRRouteManager {
     if (clean === '/quy-phep-nam') {
       return {
         module: 'annual_report',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'leave_fund',
         stWorkSubTab: 'overview',
@@ -54,6 +68,7 @@ export class HRRouteManager {
     if (clean === '/bao-cao-tang-ca' || clean === '/gio-tang-ca') {
       return {
         module: 'annual_report',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'overtime_hours',
         stWorkSubTab: 'overview',
@@ -62,6 +77,7 @@ export class HRRouteManager {
     if (clean === '/bao-cao-tong-hop' || clean === '/bao-cao-thang') {
       return {
         module: 'annual_report',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -70,6 +86,7 @@ export class HRRouteManager {
     if (clean === '/bao-cao-nam') {
       return {
         module: 'annual_report',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'annual_matrix',
         stWorkSubTab: 'overview',
@@ -78,6 +95,7 @@ export class HRRouteManager {
     if (clean === '/tang-ca') {
       return {
         module: 'overtime',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -86,6 +104,7 @@ export class HRRouteManager {
     if (clean === '/thiet-lap-chung') {
       return {
         module: 'general_settings',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -94,6 +113,7 @@ export class HRRouteManager {
     if (clean === '/quan-ly-cong-viec-st' || clean === '/st-tong-quan') {
       return {
         module: 'st_work',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -102,6 +122,7 @@ export class HRRouteManager {
     if (clean === '/st-danh-muc-san-pham') {
       return {
         module: 'st_work',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'products_catalog',
@@ -110,6 +131,7 @@ export class HRRouteManager {
     if (clean === '/st-don-gia-moi' || clean === '/st-ma-hang') {
       return {
         module: 'st_work',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'new_products',
@@ -118,6 +140,7 @@ export class HRRouteManager {
     if (clean === '/st-phieu-yeu-cau') {
       return {
         module: 'st_work',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'change_requests',
@@ -126,6 +149,7 @@ export class HRRouteManager {
     if (clean === '/st-bao-gia') {
       return {
         module: 'st_work',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'customer_quotes',
@@ -134,6 +158,7 @@ export class HRRouteManager {
     if (clean === '/st-bao-cao') {
       return {
         module: 'st_work',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'reports',
@@ -142,6 +167,7 @@ export class HRRouteManager {
     if (clean === '/cai-dat' || clean === '/he-thong') {
       return {
         module: 'settings',
+        dashboardSubTab: 'overview',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -149,6 +175,7 @@ export class HRRouteManager {
     }
     return {
       module: 'dashboard',
+      dashboardSubTab: 'overview',
       leaveSubTab: 'leave_requests',
       reportSubTab: 'monthly_summary',
       stWorkSubTab: 'overview',
@@ -159,8 +186,12 @@ export class HRRouteManager {
     module: ActiveModule,
     _leaveSubTab: LeaveSubTab,
     reportSubTab?: ReportSubTab,
-    stWorkSubTab?: StWorkSubTab
+    stWorkSubTab?: StWorkSubTab,
+    dashboardSubTab?: DashboardSubTab
   ): string {
+    if (module === 'dashboard') {
+      return dashboardSubTab === 'department_kpi' ? '/kpi-bo-phan' : '/';
+    }
     if (module === 'org_chart') return '/so-do-to-chuc';
     if (module === 'employees') return '/danh-sach-nhan-su';
     if (module === 'leave_logs') return '/don-nghi';
@@ -193,6 +224,7 @@ export function useHRRouteSync(
   leaveSubTab: LeaveSubTab,
   reportSubTab: ReportSubTab,
   stWorkSubTab: StWorkSubTab,
+  dashboardSubTab: DashboardSubTab,
   onRouteChanged: (state: RouteState) => void
 ): void {
   useEffect(() => {
@@ -201,7 +233,8 @@ export function useHRRouteSync(
       activeModule,
       leaveSubTab,
       reportSubTab,
-      stWorkSubTab
+      stWorkSubTab,
+      dashboardSubTab
     );
     if (window.location.pathname !== targetPath) {
       window.history.replaceState(
@@ -210,7 +243,7 @@ export function useHRRouteSync(
         `${targetPath}${window.location.search}${window.location.hash}`
       );
     }
-  }, [activeModule, leaveSubTab, reportSubTab, stWorkSubTab]);
+  }, [activeModule, leaveSubTab, reportSubTab, stWorkSubTab, dashboardSubTab]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

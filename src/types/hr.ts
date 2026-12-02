@@ -160,6 +160,8 @@ export type ActiveModule =
   | 'st_work'
   | 'settings';
 
+export type DashboardSubTab = 'overview' | 'department_kpi';
+
 export type UserRole = 'admin' | 'user';
 
 export interface UserAccount {

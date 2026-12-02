@@ -20,8 +20,14 @@ import {
   FileSpreadsheet,
   BarChart3,
   Network,
+  Target,
 } from 'lucide-react';
-import { ActiveModule as BaseActiveModule, CompanyUnit, UserAccount } from '../types/hr';
+import {
+  ActiveModule as BaseActiveModule,
+  CompanyUnit,
+  DashboardSubTab,
+  UserAccount,
+} from '../types/hr';
 import { StWorkSubTab } from '../utils/stWorkLogic';
 
 export type ActiveModule = BaseActiveModule | 'overtime';
@@ -32,6 +38,8 @@ export type ReportSubTab =
   | 'annual_matrix'
   | 'leave_fund'
   | 'overtime_hours';
+
+export type HomeChildMenuId = 'home_overview' | 'home_kpi';
 
 export type HrChildMenuId =
   | 'org_chart'
@@ -49,7 +57,7 @@ export type StWorkChildMenuId =
   | 'st_customer_quotes'
   | 'st_reports';
 
-export type NavChildMenuId = HrChildMenuId | StWorkChildMenuId;
+export type NavChildMenuId = HomeChildMenuId | HrChildMenuId | StWorkChildMenuId;
 
 export interface NavChildItem {
   id: NavChildMenuId;
@@ -77,6 +85,24 @@ export const NAVIGATION_DATA: NavParentItem[] = [
     shortLabel: 'Trang chủ',
     path: '/',
     icon: LayoutDashboard,
+    children: [
+      {
+        id: 'home_overview',
+        label: 'Tổng quan hệ thống',
+        shortLabel: 'Tổng quan',
+        path: '/',
+        icon: LayoutDashboard,
+        testId: 'sidebar-subnav-home-overview',
+      },
+      {
+        id: 'home_kpi',
+        label: 'KPI Bộ phận',
+        shortLabel: 'KPI',
+        path: '/kpi-bo-phan',
+        icon: Target,
+        testId: 'sidebar-subnav-home-kpi',
+      },
+    ],
   },
   {
     id: 'hr_module',
@@ -203,6 +229,8 @@ export const NAVIGATION_DATA: NavParentItem[] = [
 interface SidebarProps {
   activeModule: ActiveModule;
   onSelectModule: (mod: ActiveModule) => void;
+  dashboardSubTab?: DashboardSubTab;
+  onSelectDashboardSubTab?: (subTab: DashboardSubTab) => void;
   leaveSubTab?: LeaveSubTab;
   onSelectLeaveSubTab?: (subTab: LeaveSubTab) => void;
   reportSubTab?: ReportSubTab;
@@ -224,6 +252,8 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   activeModule,
   onSelectModule,
+  dashboardSubTab = 'overview',
+  onSelectDashboardSubTab,
   leaveSubTab = 'leave_requests',
   onSelectLeaveSubTab,
   reportSubTab = 'monthly_summary',
@@ -250,7 +280,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     [visibleNavItems]
   );
 
-  // Kiểm tra xem người dùng có đang đứng ở một trong các menu con của Module "Nhân sự" hay không
+  // Kiểm tra xem người dùng có đang đứng ở một trong các menu con của các Module cha hay không
+  const isInsideDashboardModule = activeModule === 'dashboard';
+
   const isInsideHrModule =
     activeModule === 'org_chart' ||
     activeModule === 'employees' ||
@@ -266,16 +298,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // State chi tiết từng Menu cha để đồng bộ với isAllExpanded và vẫn cho phép đóng/mở từng phân hệ
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>(() => ({
+    dashboard: true,
     hr_module: true,
     st_work: true,
   }));
 
   // Đảm bảo khi chuyển sang bất kỳ menu con nào của Module cha, menu cha luôn tự động mở (Expanded)
   useEffect(() => {
-    if (isInsideHrModule || isInsideStWorkModule) {
+    if (isInsideDashboardModule || isInsideHrModule || isInsideStWorkModule) {
       setExpandedMap((prev) => {
         const next: Record<string, boolean> = {
           ...prev,
+          ...(isInsideDashboardModule ? { dashboard: true } : {}),
           ...(isInsideHrModule ? { hr_module: true } : {}),
           ...(isInsideStWorkModule ? { st_work: true } : {}),
         };
@@ -285,9 +319,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       });
     }
   }, [
+    isInsideDashboardModule,
     isInsideHrModule,
     isInsideStWorkModule,
     activeModule,
+    dashboardSubTab,
     leaveSubTab,
     reportSubTab,
     stWorkSubTab,
@@ -318,6 +354,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isChildActive = (childId: NavChildMenuId): boolean => {
     switch (childId) {
+      case 'home_overview':
+        return activeModule === 'dashboard' && dashboardSubTab === 'overview';
+      case 'home_kpi':
+        return activeModule === 'dashboard' && dashboardSubTab === 'department_kpi';
       case 'org_chart':
         return activeModule === 'org_chart';
       case 'employees_list':
@@ -348,7 +388,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const handleSelectNavChild = (
-    parentId: 'hr_module' | 'st_work',
+    parentId: 'dashboard' | 'hr_module' | 'st_work',
     childId: NavChildMenuId
   ) => {
     setExpandedMap((prev) => {
@@ -359,6 +399,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
 
     switch (childId) {
+      case 'home_overview':
+        onSelectModule('dashboard');
+        onSelectDashboardSubTab?.('overview');
+        break;
+      case 'home_kpi':
+        onSelectModule('dashboard');
+        onSelectDashboardSubTab?.('department_kpi');
+        break;
       case 'org_chart':
         onSelectModule('org_chart');
         break;
@@ -473,27 +521,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
 
-            // Module cha dạng Accordion: "Nhân sự" hoặc "Quản lý công việc ST" (gồm 5 menu con)
+            // Module cha dạng Accordion: "Trang chủ", "Nhân sự" hoặc "Quản lý công việc ST"
             if (
-              (item.id === 'hr_module' || item.id === 'st_work') &&
+              (item.id === 'dashboard' ||
+                item.id === 'hr_module' ||
+                item.id === 'st_work') &&
               item.children
             ) {
-              const isHrParent = item.id === 'hr_module';
-              const isParentHighlighted = isHrParent
-                ? isInsideHrModule
-                : isInsideStWorkModule;
+              const parentKey = item.id;
+              const isParentHighlighted =
+                parentKey === 'dashboard'
+                  ? isInsideDashboardModule
+                  : parentKey === 'hr_module'
+                    ? isInsideHrModule
+                    : isInsideStWorkModule;
               const isModuleExpanded = Boolean(expandedMap[item.id]);
+              const parentTestId =
+                parentKey === 'dashboard'
+                  ? 'sidebar-nav-dashboard-parent'
+                  : parentKey === 'hr_module'
+                    ? 'sidebar-nav-hr-parent'
+                    : 'sidebar-nav-st-work-parent';
+              const childrenTestId =
+                parentKey === 'dashboard'
+                  ? 'sidebar-dashboard-children'
+                  : parentKey === 'hr_module'
+                    ? 'sidebar-hr-children'
+                    : 'sidebar-st-work-children';
 
               return (
                 <div key={item.id} className="space-y-1">
                   {/* Menu cha dạng Accordion */}
                   <button
                     type="button"
-                    data-testid={
-                      isHrParent
-                        ? 'sidebar-nav-hr-parent'
-                        : 'sidebar-nav-st-work-parent'
-                    }
+                    data-testid={parentTestId}
                     aria-expanded={!collapsed ? isModuleExpanded : undefined}
                     onClick={() => {
                       if (collapsed) {
@@ -504,7 +565,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         }));
                         setIsAllExpanded(true);
                         if (!isParentHighlighted) {
-                          if (isHrParent) {
+                          if (parentKey === 'dashboard') {
+                            onSelectModule('dashboard');
+                            onSelectDashboardSubTab?.(dashboardSubTab);
+                          } else if (parentKey === 'hr_module') {
                             onSelectModule('org_chart');
                           } else {
                             onSelectModule('st_work');
@@ -548,7 +612,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
                   </button>
 
-                  {/* 5 Menu con bên trong với đường kẻ dọc liền mạch border-white/20 */}
+                  {/* Menu con bên trong với đường kẻ dọc liền mạch border-white/20 */}
                   {!collapsed && (
                     <div
                       aria-hidden={!isModuleExpanded}
@@ -560,11 +624,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     >
                       <div className="overflow-hidden">
                         <div
-                          data-testid={
-                            isHrParent
-                              ? 'sidebar-hr-children'
-                              : 'sidebar-st-work-children'
-                          }
+                          data-testid={childrenTestId}
                           className="relative ml-5 border-l border-white/20 space-y-1"
                         >
                           {item.children.map((child) => {
@@ -584,10 +644,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   tabIndex={isModuleExpanded ? 0 : -1}
                                   data-testid={child.testId}
                                   onClick={() =>
-                                    handleSelectNavChild(
-                                      isHrParent ? 'hr_module' : 'st_work',
-                                      child.id
-                                    )
+                                    handleSelectNavChild(parentKey, child.id)
                                   }
                                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-xs transition-all cursor-pointer text-left ${
                                     active
@@ -615,10 +672,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               );
             }
 
-            // Các mục Menu cấp 1 đơn: "Trang chủ" và "Hệ thống / Cài đặt"
-            const isTopActive =
-              (item.id === 'dashboard' && activeModule === 'dashboard') ||
-              (item.id === 'settings' && activeModule === 'settings');
+            // Mục Menu cấp 1 đơn: "Hệ thống / Cài đặt"
+            const isTopActive = item.id === 'settings' && activeModule === 'settings';
 
             return (
               <button
@@ -691,24 +746,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="Điều hướng di động"
         className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#14539E] border-t border-white/15 flex items-center justify-around px-1 shadow-lg overflow-x-auto"
       >
-        <button
-          type="button"
-          onClick={() => onSelectModule('dashboard')}
-          className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 px-2 transition-colors cursor-pointer ${
-            activeModule === 'dashboard'
-              ? 'bg-white text-[#14539E] font-bold'
-              : 'text-white/80 hover:text-white'
-          }`}
-        >
-          <LayoutDashboard
-            className={`w-4 h-4 ${
-              activeModule === 'dashboard' ? 'text-[#14539E]' : 'text-blue-100'
-            }`}
-          />
-          <span className="text-[10px] leading-tight whitespace-nowrap">
-            Trang chủ
-          </span>
-        </button>
+        {NAVIGATION_DATA.find((i) => i.id === 'dashboard')?.children?.map((child) => {
+          const ChildIcon = child.icon;
+          const active = isChildActive(child.id);
+          return (
+            <button
+              key={child.id}
+              type="button"
+              onClick={() => handleSelectNavChild('dashboard', child.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 px-2 transition-colors cursor-pointer ${
+                active
+                  ? 'bg-white text-[#14539E] font-bold'
+                  : 'text-white/80 hover:text-white'
+              }`}
+            >
+              <ChildIcon
+                className={`w-4 h-4 ${
+                  active ? 'text-[#14539E]' : 'text-blue-100'
+                }`}
+              />
+              <span className="text-[10px] leading-tight whitespace-nowrap">
+                {child.shortLabel}
+              </span>
+            </button>
+          );
+        })}
 
         {NAVIGATION_DATA.find((i) => i.id === 'hr_module')?.children?.map((child) => {
           const ChildIcon = child.icon;

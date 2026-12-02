@@ -46,9 +46,13 @@ function makeUser(overrides: Partial<UserAccount> = {}): UserAccount {
 }
 
 test('getBreadcrumbForState maps every top-level module and ST sub-tab to Trang chủ > [Tab con]', () => {
-  assert.deepEqual(getBreadcrumbForState('dashboard', 'overview'), {
+  assert.deepEqual(getBreadcrumbForState('dashboard', 'overview', 'overview'), {
     parent: 'Trang chủ',
-    current: null,
+    current: 'Tổng quan hệ thống',
+  });
+  assert.deepEqual(getBreadcrumbForState('dashboard', 'overview', 'department_kpi'), {
+    parent: 'Trang chủ',
+    current: 'KPI Bộ phận',
   });
   assert.deepEqual(getBreadcrumbForState('org_chart'), {
     parent: 'Trang chủ',
@@ -134,8 +138,16 @@ test('getBreadcrumbNavigation returns parent target and sibling tabs', () => {
     'products_catalog'
   );
 
-  const dashNav = getBreadcrumbNavigation('dashboard');
-  assert.equal(dashNav.siblings.length, 0);
+  const dashNav = getBreadcrumbNavigation('dashboard', 'overview', 'department_kpi');
+  assert.deepEqual(dashNav.parentTarget, {
+    module: 'dashboard',
+    dashboardSubTab: 'overview',
+  });
+  assert.equal(dashNav.siblings.length, 2);
+  assert.equal(
+    dashNav.siblings.find((s) => s.isActive)?.dashboardSubTab,
+    'department_kpi'
+  );
 });
 
 test('getQuickCreateActions filters admin-only actions for standard users', () => {
