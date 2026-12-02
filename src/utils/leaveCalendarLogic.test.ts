@@ -4,10 +4,13 @@ import {
   buildCalendarDayCopyText,
   buildLeaveCalendarGrid,
   extractVietnameseFirstName,
+  formatReportPersonName,
+  resolveCurrentUserEmployee,
+  resolveDefaultShiftStartTime,
   resolveLateCheckInTime,
   shiftCalendarMonth,
 } from './leaveCalendarLogic';
-import { Employee, LeaveRecord } from '../types/hr';
+import { Employee, LeaveRecord, UserAccount } from '../types/hr';
 
 function makeEmployee(
   id: string,
@@ -54,18 +57,50 @@ test('extractVietnameseFirstName returns only the final given name word', () => 
   assert.equal(extractVietnameseFirstName('An'), 'An');
 });
 
-test('resolveLateCheckInTime formats as HHhMM from explicit checkInTime/reason or 08:00 + amount', () => {
+test('resolveDefaultShiftStartTime reads isDefault shift startTime and falls back to 07:30', () => {
+  assert.equal(resolveDefaultShiftStartTime(undefined), '07:30');
+  assert.equal(resolveDefaultShiftStartTime([]), '07:30');
+  assert.equal(
+    resolveDefaultShiftStartTime([
+      { isDefault: false, startTime: '08:00' },
+      { isDefault: true, startTime: '07:30' },
+    ]),
+    '07:30'
+  );
+  assert.equal(
+    resolveDefaultShiftStartTime([
+      { isDefault: false, startTime: '07:00' },
+      { isDefault: true, startTime: '8:00' },
+    ]),
+    '08:00'
+  );
+  assert.equal(
+    resolveDefaultShiftStartTime([{ isDefault: true, startTime: 'invalid' }]),
+    '07:30'
+  );
+});
+
+test('resolveLateCheckInTime formats as HHhMM from explicit checkInTime/reason or default shift start (07:30) + amount', () => {
   assert.equal(
     resolveLateCheckInTime({ amount: 0.5, reason: 'Tắc đường' }),
-    '08h30'
+    '08h00'
   );
   assert.equal(
     resolveLateCheckInTime({ amount: 1, reason: 'Hỏng xe' }),
-    '09h00'
+    '08h30'
   );
   assert.equal(
     resolveLateCheckInTime({ amount: 1.5, reason: 'Đưa con đi học' }),
+    '09h00'
+  );
+  assert.equal(
+    resolveLateCheckInTime({ amount: 2, reason: 'Khám bệnh' }),
     '09h30'
+  );
+  // Explicit custom shift start time (e.g. 08:00)
+  assert.equal(
+    resolveLateCheckInTime({ amount: 2, reason: 'Khám bệnh' }, '08:00'),
+    '10h00'
   );
   assert.equal(
     resolveLateCheckInTime({ amount: 1, reason: 'Đi muộn', checkInTime: '8:45' }),
@@ -147,7 +182,7 @@ test('buildLeaveCalendarGrid computes Monday-first grid, active headcount, multi
   );
   assert.deepEqual(
     dec1.lateEntries.map((e) => `${e.shortName} (${e.checkInTime})`),
-    ['Chiến (08h30)']
+    ['Chiến (08h00)']
   );
   assert.equal(dec1.showSummary, true);
 
@@ -379,4 +414,125 @@ test('buildLeaveCalendarGrid filters displayed entries by searchQuery while pres
     ['Chiến']
   );
   assert.equal(dec1Chien.hasSearchMatch, true);
+});
+
+test('resolveCurrentUserEmployee matches by employeeCode, username, or normalized fullName', () => {
+  const employees: Employee[] = [
+    { ...makeEmployee('1', 'Trần Văn Trang'), employeeCode: '23041001', dob: '1995-05-10' },
+    { ...makeEmployee('2', 'Lê Mạnh Chiến'), employeeCode: '24110706', dob: '1990-02-01' },
+  ];
+
+  const byCode = resolveCurrentUserEmployee(
+    { username: 'trang', fullName: 'Other Name', employeeCode: '23041001' },
+    employees
+  );
+  assert.equal(byCode?.id, '1');
+
+  const byUsername = resolveCurrentUserEmployee(
+    { username: '24110706', fullName: 'Someone Else' },
+    employees
+  );
+  assert.equal(byUsername?.id, '2');
+
+  const byFullName = resolveCurrentUserEmployee(
+    { username: 'user95', fullName: '  trần   văn   trang ' },
+    employees
+  );
+  assert.equal(byFullName?.id, '1');
+
+  const unmatched = resolveCurrentUserEmployee(
+    { username: 'admin', fullName: 'Quản trị viên Hệ thống' },
+    employees
+  );
+  assert.equal(unmatched, null);
+});
+
+test('formatReportPersonName uses shortName override and applies A/C honorifics only when target is older', () => {
+  const currentUserEmp: Employee = {
+    ...makeEmployee('u1', 'Trần Văn Trang'),
+    dob: '1995-05-10',
+    gender: 'Nam',
+  };
+  const olderFemale: Employee = {
+    ...makeEmployee('1', 'Nguyễn Thị Mai'),
+    dob: '1992-03-15',
+    gender: 'Nữ',
+  };
+  const olderMaleWithShortName: Employee = {
+    ...makeEmployee('2', 'Lê Mạnh Chiến'),
+    shortName: 'Mạnh Chiến',
+    dob: '1991-01-20',
+    gender: 'Nam',
+  };
+  const youngerMaleWithShortName: Employee = {
+    ...makeEmployee('3', 'Đoàn Văn Chiến'),
+    shortName: 'Đoàn Chiến',
+    dob: '1998-07-12',
+    gender: 'Nam',
+  };
+  const sameDobFemale: Employee = {
+    ...makeEmployee('4', 'Phạm Thị Lan'),
+    dob: '1995-05-10',
+    gender: 'Nữ',
+  };
+  const missingDobMale: Employee = {
+    ...makeEmployee('5', 'Nguyễn Văn Bằng'),
+    dob: '',
+    gender: 'Nam',
+  };
+
+  assert.equal(formatReportPersonName(olderFemale, currentUserEmp), 'C Mai');
+  assert.equal(formatReportPersonName(olderMaleWithShortName, currentUserEmp), 'A Mạnh Chiến');
+  assert.equal(formatReportPersonName(youngerMaleWithShortName, currentUserEmp), 'Đoàn Chiến');
+  assert.equal(formatReportPersonName(sameDobFemale, currentUserEmp), 'Lan');
+  assert.equal(formatReportPersonName(missingDobMale, currentUserEmp), 'Bằng');
+  assert.equal(formatReportPersonName(currentUserEmp, currentUserEmp), 'Trang');
+  // Without matched currentUserEmp -> returns baseName only
+  assert.equal(formatReportPersonName(olderMaleWithShortName, null), 'Mạnh Chiến');
+});
+
+test('buildLeaveCalendarGrid and buildCalendarDayCopyText propagate smart honorifics and shortName', () => {
+  const employees: Employee[] = [
+    { ...makeEmployee('1', 'Nguyễn Thị Mai'), dob: '1990-01-01', gender: 'Nữ' },
+    { ...makeEmployee('2', 'Lê Mạnh Chiến'), shortName: 'Mạnh Chiến', dob: '1992-04-12', gender: 'Nam' },
+    { ...makeEmployee('3', 'Đinh Nguyên Thép'), dob: '1989-11-20', gender: 'Nam' },
+    { ...makeEmployee('4', 'Nguyễn Văn Bằng'), dob: '1999-08-05', gender: 'Nam' },
+    { ...makeEmployee('5', 'Trần Văn Trang'), employeeCode: 'NV_TRANG', dob: '1995-05-10', gender: 'Nam' },
+  ];
+
+  const currentUser: Pick<UserAccount, 'username' | 'fullName' | 'employeeCode'> = {
+    username: 'trang',
+    fullName: 'Trần Văn Trang',
+    employeeCode: 'NV_TRANG',
+  };
+
+  const records: LeaveRecord[] = [
+    makeRecord({ id: 'r1', employeeId: '1', type: 'annual_leave', startDate: '2026-12-01', endDate: '2026-12-01' }),
+    makeRecord({ id: 'r2', employeeId: '2', type: 'regime_leave', startDate: '2026-12-01', endDate: '2026-12-01' }),
+    makeRecord({ id: 'r3', employeeId: '4', type: 'annual_leave', startDate: '2026-12-01', endDate: '2026-12-01' }),
+    makeRecord({ id: 'r4', employeeId: '3', type: 'late_early', startDate: '2026-12-01', endDate: '2026-12-01', amount: 2 }),
+  ];
+
+  const cells = buildLeaveCalendarGrid({
+    year: 2026,
+    month: 12,
+    employees,
+    records,
+    todayIso: '2026-12-01',
+    currentUser,
+  });
+
+  const dec1 = cells.find((c) => c.dateStr === '2026-12-01')!;
+  assert.deepEqual(
+    dec1.leaveEntries.map((e) => e.shortName),
+    ['C Mai', 'A Mạnh Chiến', 'Bằng']
+  );
+  assert.deepEqual(
+    dec1.lateEntries.map((e) => `${e.shortName} (${e.checkInTime})`),
+    ['A Thép (09h30)']
+  );
+  assert.equal(
+    buildCalendarDayCopyText(dec1),
+    'Phòng kỹ thuật: 2/5\nXưởng 1 :\nXưởng 2 :\nNghỉ: C Mai, A Mạnh Chiến, Bằng\nĐi muộn: A Thép (09h30)'
+  );
 });

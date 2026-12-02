@@ -1,5 +1,5 @@
-import { Employee, LeaveRecord, LeaveRecordType } from '../types/hr';
-import { LEAVE_TYPE_META } from './hrCalculations';
+import { Employee, LeaveRecord, LeaveRecordType, UserAccount } from '../types/hr';
+import { LEAVE_TYPE_META, parseComparableDate } from './hrCalculations';
 
 export const LEAVE_CALENDAR_WEEKDAYS = [
   { key: 'mon', label: 'T2', isSunday: false },
@@ -62,6 +62,83 @@ export function extractVietnameseFirstName(fullName: string): string {
   return parts[parts.length - 1] || trimmed;
 }
 
+function normalizeLookupName(raw?: string | null): string {
+  return (raw || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * Matches the currently logged-in `UserAccount` against `employees` using
+ * `employeeCode`, `username`, or normalized `fullName` to retrieve their DOB.
+ */
+export function resolveCurrentUserEmployee(
+  currentUser?: Pick<UserAccount, 'username' | 'fullName' | 'employeeCode'> | null,
+  employees: ReadonlyArray<Employee> = []
+): Employee | null {
+  if (!currentUser || employees.length === 0) return null;
+
+  const userEmpCode = (currentUser.employeeCode || '').trim().toUpperCase();
+  const userNameCode = (currentUser.username || '').trim().toUpperCase();
+  const userFullName = normalizeLookupName(currentUser.fullName);
+
+  if (userEmpCode) {
+    const byEmpCode = employees.find(
+      (e) => (e.employeeCode || '').trim().toUpperCase() === userEmpCode
+    );
+    if (byEmpCode) return byEmpCode;
+  }
+
+  if (userNameCode) {
+    const byUsernameCode = employees.find(
+      (e) => (e.employeeCode || '').trim().toUpperCase() === userNameCode
+    );
+    if (byUsernameCode) return byUsernameCode;
+  }
+
+  if (userFullName) {
+    const byExactName = employees.find(
+      (e) => normalizeLookupName(e.fullName) === userFullName
+    );
+    if (byExactName) return byExactName;
+
+    const userAsciiName = stripVietnameseAccents(userFullName);
+    const byAsciiName = employees.find(
+      (e) => stripVietnameseAccents(normalizeLookupName(e.fullName)) === userAsciiName
+    );
+    if (byAsciiName) return byAsciiName;
+  }
+
+  return null;
+}
+
+/**
+ * Formats an employee's display name for the Leave Calendar & Attendance Copy Report:
+ * 1. Base name = `targetEmp.shortName` (if non-empty after trim) else last word of `fullName`.
+ * 2. Compares `dob` with `currentUserEmp` via `parseComparableDate`:
+ *    - If both have valid DOBs, `targetEmp.id !== currentUserEmp.id`, and `targetEmp` is older
+ *      (`targetDobTs < currentDobTs`): prefixes `C ` when `gender === 'Nữ'`, else `A `.
+ *    - Otherwise returns `baseName` without prefix.
+ */
+export function formatReportPersonName(
+  targetEmp: Pick<Employee, 'id' | 'fullName' | 'shortName' | 'dob' | 'gender'>,
+  currentUserEmp?: Pick<Employee, 'id' | 'dob'> | null
+): string {
+  const trimmedShort = (targetEmp.shortName || '').trim();
+  const baseName = trimmedShort || extractVietnameseFirstName(targetEmp.fullName);
+
+  if (!currentUserEmp || targetEmp.id === currentUserEmp.id) {
+    return baseName;
+  }
+
+  const targetDobTs = parseComparableDate(targetEmp.dob);
+  const currentDobTs = parseComparableDate(currentUserEmp.dob);
+
+  if (targetDobTs !== null && currentDobTs !== null && targetDobTs < currentDobTs) {
+    return targetEmp.gender === 'Nữ' ? `C ${baseName}` : `A ${baseName}`;
+  }
+
+  return baseName;
+}
+
 /**
  * Formats YYYY-MM-DD into DD/MM/YYYY.
  */
@@ -72,15 +149,62 @@ export function formatIsoToVnDate(dateStr: string): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+export const DEFAULT_SHIFT_START_TIME = '07:30';
+
+/**
+ * Parses a shift start time string ("HH:mm", "HH:mm:ss", or "HHhMM") into minutes from midnight.
+ * Falls back to 07:30 (450 minutes) when empty or invalid.
+ */
+export function parseShiftStartToMinutes(startTime?: string | null): number {
+  if (startTime) {
+    const trimmed = startTime.trim();
+    const match = trimmed.match(/^(\d{1,2})\s*[:hH]\s*(\d{2})(?::\d{2})?$/);
+    if (match) {
+      const hh = Number(match[1]);
+      const mm = Number(match[2]);
+      if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+        return hh * 60 + mm;
+      }
+    }
+  }
+  return 7 * 60 + 30; // 07:30 fallback
+}
+
+/**
+ * Resolves the default shift start time ("HH:mm") from workShifts (`isDefault === true`).
+ * Falls back to "07:30" when no shifts are configured or the start time is invalid.
+ */
+export function resolveDefaultShiftStartTime(
+  workShifts?: ReadonlyArray<{ isDefault?: boolean; startTime?: string | null }> | null
+): string {
+  if (!workShifts || workShifts.length === 0) {
+    return DEFAULT_SHIFT_START_TIME;
+  }
+  const defaultShift =
+    workShifts.find((s) => s.isDefault) || workShifts[0];
+  const raw = defaultShift?.startTime?.trim();
+  if (!raw) return DEFAULT_SHIFT_START_TIME;
+  const match = raw.match(/^(\d{1,2})\s*[:hH]\s*(\d{2})(?::\d{2})?$/);
+  if (!match) return DEFAULT_SHIFT_START_TIME;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return DEFAULT_SHIFT_START_TIME;
+  }
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
 /**
  * Resolves check-in time string ("HHhMM") for a late_early record.
  * Priority:
  * 1. Explicit `checkInTime` field on record (if present and valid HH:mm / HHhMM)
  * 2. Explicit time pattern found inside `reason` (e.g. "08:30", "8h30", "09h00", "8:15")
- * 3. Calculated from standard 08:00 start + `amount` hours (e.g. 0.5h -> "08h30", 1h -> "09h00")
+ * 3. Calculated from `defaultShiftStartTime` (default "07:30") + `amount` hours
+ *    (e.g. 07:30 + 1h -> "08h30", 07:30 + 1.5h -> "09h00", 07:30 + 2h -> "09h30")
  */
 export function resolveLateCheckInTime(
-  record: Pick<LeaveRecord, 'amount' | 'reason'> & { checkInTime?: string }
+  record: Pick<LeaveRecord, 'amount' | 'reason'> & { checkInTime?: string },
+  defaultShiftStartTime: string = DEFAULT_SHIFT_START_TIME
 ): string {
   const explicit = parseTimeStringToHHhMM(record.checkInTime);
   if (explicit) return explicit;
@@ -88,7 +212,7 @@ export function resolveLateCheckInTime(
   const fromReason = extractTimeFromReason(record.reason);
   if (fromReason) return fromReason;
 
-  const baseMinutes = 8 * 60; // 08:00
+  const baseMinutes = parseShiftStartToMinutes(defaultShiftStartTime);
   const addedMinutes =
     Number.isFinite(record.amount) && record.amount > 0
       ? Math.round(record.amount * 60)
@@ -138,7 +262,8 @@ export function buildCalendarDayCopyText(
     LeaveCalendarCell,
     'dateStr' | 'presentCount' | 'totalActive' | 'leaveEntries' | 'lateEntries'
   >,
-  unitLabel = 'Phòng kỹ thuật'
+  unitLabel = 'Phòng kỹ thuật',
+  defaultShiftStartTime: string = DEFAULT_SHIFT_START_TIME
 ): string {
   const lines: string[] = [
     `${unitLabel}: ${cell.presentCount}/${cell.totalActive}`,
@@ -153,7 +278,9 @@ export function buildCalendarDayCopyText(
 
   if (cell.lateEntries.length > 0) {
     const lateParts = cell.lateEntries.map((e) => {
-      const timeStr = e.checkInTime || resolveLateCheckInTime(e.record);
+      const timeStr =
+        e.checkInTime ||
+        resolveLateCheckInTime(e.record, defaultShiftStartTime);
       return `${e.shortName} (${timeStr})`;
     });
     lines.push(`Đi muộn: ${lateParts.join(', ')}`);
@@ -203,6 +330,9 @@ export function buildLeaveCalendarGrid(params: {
   todayIso: string;
   departmentFilter?: string;
   searchQuery?: string;
+  defaultShiftStartTime?: string;
+  currentUser?: Pick<UserAccount, 'username' | 'fullName' | 'employeeCode'> | null;
+  currentUserEmp?: Employee | null;
 }): LeaveCalendarCell[] {
   const {
     year,
@@ -212,8 +342,15 @@ export function buildLeaveCalendarGrid(params: {
     todayIso,
     departmentFilter = 'ALL',
     searchQuery = '',
+    defaultShiftStartTime = DEFAULT_SHIFT_START_TIME,
+    currentUser = null,
+    currentUserEmp,
   } = params;
   const trimmedSearch = searchQuery.trim();
+  const effectiveCurrentUserEmp =
+    currentUserEmp !== undefined
+      ? currentUserEmp
+      : resolveCurrentUserEmployee(currentUser, employees);
 
   const empMap = new Map<string, Employee>(employees.map((e) => [e.id, e]));
 
@@ -292,7 +429,7 @@ export function buildLeaveCalendarGrid(params: {
       if (!emp) continue;
 
       const meta = LEAVE_TYPE_META[rec.type as LeaveRecordType];
-      const shortName = extractVietnameseFirstName(emp.fullName);
+      const shortName = formatReportPersonName(emp, effectiveCurrentUserEmp);
       const matchesSearch = matchesEmployeeSearch(emp, trimmedSearch);
 
       if (rec.type === 'late_early') {
@@ -303,7 +440,8 @@ export function buildLeaveCalendarGrid(params: {
             shortName,
             typeLabel: meta?.label || 'Đi muộn',
             checkInTime: resolveLateCheckInTime(
-              rec as LeaveRecord & { checkInTime?: string }
+              rec as LeaveRecord & { checkInTime?: string },
+              defaultShiftStartTime
             ),
           });
         }

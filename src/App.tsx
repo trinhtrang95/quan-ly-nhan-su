@@ -50,6 +50,7 @@ import {
   subscribeToOrgChartRealtime,
   syncLocalLeaveLogsToSupabase,
   updateEmployeeInSupabase,
+  updateEmployeeShortNameInSupabase,
   updateLeaveLogInSupabase,
 } from './services/hrService';
 import {
@@ -879,6 +880,29 @@ function AppContent() {
         );
       }
     }
+  };
+
+  const handleUpdateEmployeeShortName = async (
+    emp: Employee,
+    nextShortName: string
+  ) => {
+    const cleanShortName = nextShortName.trim();
+    setEmployees((prev) =>
+      prev.map((e) =>
+        e.id === emp.id
+          ? { ...e, shortName: cleanShortName || undefined }
+          : e
+      )
+    );
+    const saved = await updateEmployeeShortNameInSupabase(emp, cleanShortName);
+    setEmployees((prev) =>
+      prev.map((e) => (e.id === emp.id ? saved : e))
+    );
+    showToast(
+      cleanShortName
+        ? `Đã đặt tên gọi tắt "${cleanShortName}" cho ${emp.fullName}.`
+        : `Đã đặt lại tên mặc định trên Lịch cho ${emp.fullName}.`
+    );
   };
 
   const handleDeleteSingleEmployee = async (emp: Employee) => {
@@ -1936,8 +1960,11 @@ function AppContent() {
                 records={companyRecords}
                 employees={companyEmployees}
                 groups={effectiveGroups}
+                activeCompanyId={activeCompany.id}
+                currentUser={currentUser}
                 isAdmin={isAdmin}
                 initialTypeFilter={leaveInitialTypeFilter}
+                onUpdateEmployeeShortName={handleUpdateEmployeeShortName}
                 onOpenAddRecord={() => {
                   setEditingRecord(null);
                   setLeaveDefaultEmpId(undefined);

@@ -146,6 +146,7 @@ export interface SupabaseEmployeeRow {
   id: string;
   employee_code: string;
   full_name: string;
+  short_name?: string | null;
   dob: string | null;
   gender: string | null;
   cccd: string | null;
@@ -392,14 +393,92 @@ export function mapSupabaseRowToAppUser(row: SupabaseAppUserRow): UserAccount {
   };
 }
 
+export const EMP_SHORT_NAMES_STORAGE_KEY = 'hr_pro_emp_short_names_v1';
+
+export function readEmployeeShortNameMap(): Record<string, string> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(EMP_SHORT_NAMES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string' && v.trim()) {
+        out[k] = v.trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function getEmployeeShortNameFromStorage(emp: {
+  id?: string | null;
+  employeeCode?: string | null;
+}): string {
+  const map = readEmployeeShortNameMap();
+  const codeKey = emp.employeeCode
+    ? `code:${emp.employeeCode.trim().toUpperCase()}`
+    : '';
+  const idKey = emp.id ? `id:${String(emp.id).trim()}` : '';
+  if (codeKey && map[codeKey]) return map[codeKey];
+  if (idKey && map[idKey]) return map[idKey];
+  // Also support legacy unprefixed keys if any
+  const rawCode = emp.employeeCode ? emp.employeeCode.trim().toUpperCase() : '';
+  const rawId = emp.id ? String(emp.id).trim() : '';
+  if (rawCode && map[rawCode]) return map[rawCode];
+  if (rawId && map[rawId]) return map[rawId];
+  return '';
+}
+
+export function saveEmployeeShortNameToStorage(
+  emp: { id?: string | null; employeeCode?: string | null },
+  shortName?: string | null
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const map = readEmployeeShortNameMap();
+    const clean = (shortName || '').trim();
+    const codeKey = emp.employeeCode
+      ? `code:${emp.employeeCode.trim().toUpperCase()}`
+      : '';
+    const idKey = emp.id ? `id:${String(emp.id).trim()}` : '';
+    const rawCode = emp.employeeCode
+      ? emp.employeeCode.trim().toUpperCase()
+      : '';
+    const rawId = emp.id ? String(emp.id).trim() : '';
+
+    if (clean) {
+      if (codeKey) map[codeKey] = clean;
+      if (idKey) map[idKey] = clean;
+    } else {
+      if (codeKey) delete map[codeKey];
+      if (idKey) delete map[idKey];
+      if (rawCode) delete map[rawCode];
+      if (rawId) delete map[rawId];
+    }
+    window.localStorage.setItem(
+      EMP_SHORT_NAMES_STORAGE_KEY,
+      JSON.stringify(map)
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 const FAMILY_META_PREFIX = ' <!--FAMILY:';
 const FAMILY_META_SUFFIX = '-->';
 const OPENING_LEAVE_META_PREFIX = ' <!--LEAVE_OPENING:';
 const OPENING_LEAVE_META_SUFFIX = '-->';
+const SHORT_NAME_META_PREFIX = ' <!--SHORT_NAME:';
+const SHORT_NAME_META_SUFFIX = '-->';
 
 export interface EmployeeOpeningLeaveMeta {
   carriedOverLeave?: number;
   openingUsedLeave?: number;
+  shortName?: string;
 }
 
 export function packPhoneWithFamilyInfo(
@@ -409,6 +488,7 @@ export function packPhoneWithFamilyInfo(
 ): string | null {
   const cleanPhone = (phone || '').trim();
   const cleanFamily = (familyInfo || '').trim();
+  const cleanShortName = (openingBalances?.shortName || '').trim();
 
   const openingPayload: { c?: number; u?: number } = {};
   if (
@@ -425,7 +505,9 @@ export function packPhoneWithFamilyInfo(
   }
   const hasOpeningMeta = Object.keys(openingPayload).length > 0;
 
-  if (!cleanPhone && !cleanFamily && !hasOpeningMeta) return null;
+  if (!cleanPhone && !cleanFamily && !hasOpeningMeta && !cleanShortName) {
+    return null;
+  }
 
   let packed = cleanPhone;
   if (cleanFamily) {
@@ -436,6 +518,9 @@ export function packPhoneWithFamilyInfo(
       openingPayload
     )}${OPENING_LEAVE_META_SUFFIX}`;
   }
+  if (cleanShortName) {
+    packed += `${SHORT_NAME_META_PREFIX}${cleanShortName}${SHORT_NAME_META_SUFFIX}`;
+  }
   return packed;
 }
 
@@ -444,12 +529,25 @@ export function unpackPhoneWithFamilyInfo(rawPhone?: string | null): {
   familyInfo: string;
   carriedOverLeave?: number;
   openingUsedLeave?: number;
+  shortName?: string;
 } {
   if (!rawPhone) return { phone: '', familyInfo: '' };
 
   let working = rawPhone;
   let carriedOverLeave: number | undefined;
   let openingUsedLeave: number | undefined;
+  let shortName: string | undefined;
+
+  const shortNameMatch = working.match(
+    /\s*<!--SHORT_NAME:([\s\S]*?)-->/
+  );
+  if (shortNameMatch) {
+    const extracted = shortNameMatch[1].trim();
+    if (extracted) {
+      shortName = extracted;
+    }
+    working = working.replace(shortNameMatch[0], '');
+  }
 
   const openingMatch = working.match(
     /\s*<!--LEAVE_OPENING:([\s\S]*?)-->/
@@ -479,6 +577,7 @@ export function unpackPhoneWithFamilyInfo(rawPhone?: string | null): {
       familyInfo: '',
       ...(carriedOverLeave !== undefined ? { carriedOverLeave } : {}),
       ...(openingUsedLeave !== undefined ? { openingUsedLeave } : {}),
+      ...(shortName ? { shortName } : {}),
     };
   }
   const phone = working.slice(0, idx).trim();
@@ -495,6 +594,7 @@ export function unpackPhoneWithFamilyInfo(rawPhone?: string | null): {
     familyInfo,
     ...(carriedOverLeave !== undefined ? { carriedOverLeave } : {}),
     ...(openingUsedLeave !== undefined ? { openingUsedLeave } : {}),
+    ...(shortName ? { shortName } : {}),
   };
 }
 
@@ -514,6 +614,7 @@ export function mapSupabaseRowToEmployee(row: SupabaseEmployeeRow): Employee {
     familyInfo,
     carriedOverLeave: unpackedCarriedOver,
     openingUsedLeave: unpackedOpeningUsed,
+    shortName: unpackedShortName,
   } = unpackPhoneWithFamilyInfo(row.phone);
 
   const carriedOverLeave =
@@ -524,12 +625,20 @@ export function mapSupabaseRowToEmployee(row: SupabaseEmployeeRow): Employee {
     row.opening_used_leave !== null && row.opening_used_leave !== undefined
       ? Number(row.opening_used_leave)
       : unpackedOpeningUsed;
+  const resolvedShortName =
+    (row.short_name || '').trim() ||
+    unpackedShortName ||
+    getEmployeeShortNameFromStorage({
+      id: String(row.id),
+      employeeCode: row.employee_code,
+    });
 
   return {
     id: String(row.id),
     companyId: row.company_id || null,
     employeeCode: row.employee_code || 'NV000',
     fullName,
+    ...(resolvedShortName ? { shortName: resolvedShortName } : {}),
     dob: row.dob || '',
     gender: (row.gender as Gender) || '',
     cccd: row.cccd || '',
@@ -1798,6 +1907,10 @@ export async function restoreFromBackupInSupabase(
 export async function createEmployeeInSupabase(
   empData: Omit<Employee, 'id'>
 ): Promise<Employee> {
+  saveEmployeeShortNameToStorage(
+    { employeeCode: empData.employeeCode },
+    empData.shortName
+  );
   const payload = {
     employee_code: empData.employeeCode,
     full_name: empData.fullName,
@@ -1808,6 +1921,7 @@ export async function createEmployeeInSupabase(
     phone: packPhoneWithFamilyInfo(empData.phone, empData.familyInfo, {
       carriedOverLeave: empData.carriedOverLeave,
       openingUsedLeave: empData.openingUsedLeave,
+      shortName: empData.shortName,
     }),
     address: empData.address || null,
     department: empData.department || null,
@@ -1832,7 +1946,12 @@ export async function createEmployeeInSupabase(
     throw new Error('Failed to insert employee into Supabase');
   }
 
-  return mapSupabaseRowToEmployee(rows[0]);
+  const mapped = mapSupabaseRowToEmployee(rows[0]);
+  saveEmployeeShortNameToStorage(
+    { id: mapped.id, employeeCode: mapped.employeeCode },
+    empData.shortName
+  );
+  return mapped;
 }
 
 /**
@@ -1841,6 +1960,14 @@ export async function createEmployeeInSupabase(
 export async function bulkCreateEmployeesInSupabase(
   empList: Omit<Employee, 'id'>[]
 ): Promise<Employee[]> {
+  empList.forEach((empData) => {
+    if (empData.shortName) {
+      saveEmployeeShortNameToStorage(
+        { employeeCode: empData.employeeCode },
+        empData.shortName
+      );
+    }
+  });
   const payloads = empList.map((empData) => ({
     employee_code: empData.employeeCode,
     full_name: empData.fullName,
@@ -1851,6 +1978,7 @@ export async function bulkCreateEmployeesInSupabase(
     phone: packPhoneWithFamilyInfo(empData.phone, empData.familyInfo, {
       carriedOverLeave: empData.carriedOverLeave,
       openingUsedLeave: empData.openingUsedLeave,
+      shortName: empData.shortName,
     }),
     address: empData.address || null,
     department: empData.department || null,
@@ -1881,6 +2009,10 @@ export async function updateEmployeeInSupabase(
   id: string,
   empData: Omit<Employee, 'id'>
 ): Promise<Employee> {
+  saveEmployeeShortNameToStorage(
+    { id, employeeCode: empData.employeeCode },
+    empData.shortName
+  );
   const payload: Record<string, unknown> = {
     employee_code: empData.employeeCode,
     full_name: empData.fullName,
@@ -1891,6 +2023,7 @@ export async function updateEmployeeInSupabase(
     phone: packPhoneWithFamilyInfo(empData.phone, empData.familyInfo, {
       carriedOverLeave: empData.carriedOverLeave,
       openingUsedLeave: empData.openingUsedLeave,
+      shortName: empData.shortName,
     }),
     address: empData.address || null,
     department: empData.department || null,
@@ -1918,6 +2051,35 @@ export async function updateEmployeeInSupabase(
   }
 
   return mapSupabaseRowToEmployee(rows[0]);
+}
+
+/**
+ * Updates only an employee's shortName in localStorage (`hr_pro_emp_short_names_v1`)
+ * and persists it safely into Supabase `employees` (via packed phone metadata so
+ * missing `short_name` column never raises errors).
+ */
+export async function updateEmployeeShortNameInSupabase(
+  emp: Employee,
+  shortName: string
+): Promise<Employee> {
+  const cleanShortName = (shortName || '').trim();
+  saveEmployeeShortNameToStorage(
+    { id: emp.id, employeeCode: emp.employeeCode },
+    cleanShortName
+  );
+  const { id, ...rest } = emp;
+  const nextPayload: Omit<Employee, 'id'> = {
+    ...rest,
+    shortName: cleanShortName || undefined,
+  };
+  try {
+    return await updateEmployeeInSupabase(id, nextPayload);
+  } catch {
+    return {
+      ...emp,
+      shortName: cleanShortName || undefined,
+    };
+  }
 }
 
 /**

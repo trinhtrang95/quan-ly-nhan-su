@@ -28,6 +28,7 @@ import {
   Employee,
   LeaveRecord,
   LeaveRecordType,
+  UserAccount,
 } from '../../../types/hr';
 import {
   formatDateVN,
@@ -52,14 +53,24 @@ import { DEFAULT_PAGE_SIZE, paginateItems } from '../../../utils/paginationLogic
 import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 import {
   formatIsoDate,
+  resolveCurrentUserEmployee,
+  resolveDefaultShiftStartTime,
   shiftCalendarMonth,
 } from '../../../utils/leaveCalendarLogic';
+import {
+  applyRealtimeWorkShiftPayload,
+  fetchWorkShifts,
+  subscribeToWorkShiftsRealtime,
+} from '../../../services/settingsService';
+import { WorkShift } from '../../../utils/workScheduleLogic';
 import { LeaveCalendarView } from './LeaveCalendarView';
 
 interface LeaveLateLogViewProps {
   records: LeaveRecord[];
   employees: Employee[];
   groups: DepartmentGroup[];
+  activeCompanyId?: string | null;
+  currentUser?: UserAccount | null;
   isAdmin?: boolean;
   initialTypeFilter?: string;
   onOpenAddRecord: () => void;
@@ -73,6 +84,7 @@ interface LeaveLateLogViewProps {
   onDeleteRecord: (rec: LeaveRecord) => void;
   onInspectAttachment: (url: string, title: string) => void;
   onExportExcel: (filteredRecords: LeaveRecord[]) => void;
+  onUpdateEmployeeShortName?: (emp: Employee, shortName: string) => Promise<void> | void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -92,6 +104,8 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   records,
   employees,
   groups,
+  activeCompanyId = null,
+  currentUser = null,
   isAdmin = true,
   initialTypeFilter = 'ALL',
   onOpenAddRecord,
@@ -102,6 +116,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   onDeleteRecord,
   onInspectAttachment,
   onExportExcel,
+  onUpdateEmployeeShortName,
   onShowToast,
 }) => {
   const { getSymbolForRecord, leaveSymbols } = useAttendanceSymbols();
@@ -167,6 +182,42 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
       setTypeFilter(initialTypeFilter);
     }
   }, [initialTypeFilter]);
+
+  const [workShifts, setWorkShifts] = useState<WorkShift[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const loadShifts = async () => {
+      try {
+        const res = await fetchWorkShifts(activeCompanyId);
+        if (active) {
+          setWorkShifts(res.shifts);
+        }
+      } catch {
+        // Fallback to 07:30 handled by resolveDefaultShiftStartTime
+      }
+    };
+    void loadShifts();
+
+    const unsubscribe = subscribeToWorkShiftsRealtime((event) => {
+      setWorkShifts((prev) => applyRealtimeWorkShiftPayload(prev, event));
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [activeCompanyId]);
+
+  const defaultShiftStartTime = useMemo(
+    () => resolveDefaultShiftStartTime(workShifts),
+    [workShifts]
+  );
+
+  const currentUserEmp = useMemo(
+    () => resolveCurrentUserEmployee(currentUser, employees),
+    [currentUser, employees]
+  );
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -537,7 +588,11 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
           records={records}
           departmentFilter="ALL"
           searchQuery={searchQuery}
+          defaultShiftStartTime={defaultShiftStartTime}
+          currentUser={currentUser}
+          currentUserEmp={currentUserEmp}
           isAdmin={isAdmin}
+          onUpdateEmployeeShortName={onUpdateEmployeeShortName}
           onPrevMonth={() => {
             const next = shiftCalendarMonth(calendarYear, calendarMonth, -1);
             setCalendarYear(next.year);

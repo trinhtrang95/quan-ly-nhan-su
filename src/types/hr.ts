@@ -47,6 +47,7 @@ export interface Employee {
   companyId?: string | null;
   employeeCode: string; // Mã nhân viên (VD: NV001)
   fullName: string;     // Họ tên
+  shortName?: string;   // Tên gọi tắt hiển thị trên Lịch & Báo cáo quân số
   dob: string;          // Ngày tháng năm sinh (YYYY-MM-DD)
   gender: Gender;       // Giới tính
   cccd: string;         // Số CCCD

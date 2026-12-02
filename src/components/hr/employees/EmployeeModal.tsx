@@ -57,6 +57,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
   const [employeeCode, setEmployeeCode] = useState('');
   const [fullName, setFullName] = useState('');
+  const [shortName, setShortName] = useState('');
   const [dob, setDob] = useState('');
   const [gender, setGender] = useState<Gender>('');
   const [cccd, setCccd] = useState('');
@@ -132,6 +133,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
 
       setEmployeeCode(editingEmployee.employeeCode);
       setFullName(editingEmployee.fullName);
+      setShortName(editingEmployee.shortName || '');
       setDob(editingEmployee.dob || '');
       setGender(editingEmployee.gender || '');
       setCccd(editingEmployee.cccd || '');
@@ -149,6 +151,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     } else {
       setEmployeeCode(nextSuggestedCode);
       setFullName('');
+      setShortName('');
       setDob('');
       setGender('');
       setCccd('');
@@ -283,6 +286,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       {
         employeeCode: cleanCode,
         fullName: cleanName,
+        shortName: shortName.trim(),
         dob: dob.trim(),
         gender,
         cccd: cccd.trim(),
@@ -376,7 +380,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
               </div>
             </div>
 
-            <div className="md:col-span-3">
+            <div className="md:col-span-2">
               <label
                 htmlFor="emp-code-input"
                 className="block text-[11px] font-semibold text-slate-700 mb-1"
@@ -394,7 +398,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
               />
             </div>
 
-            <div className="md:col-span-6">
+            <div className="md:col-span-4">
               <label
                 htmlFor="emp-name-input"
                 className="block text-[11px] font-bold text-slate-900 mb-1"
@@ -409,6 +413,26 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="VD: Nguyễn Văn An"
                 className="w-full px-2.5 py-1.5 text-xs font-bold text-slate-900 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
+              />
+            </div>
+
+            <div className="md:col-span-3">
+              <label
+                htmlFor="emp-short-name-input"
+                className="block text-[11px] font-semibold text-slate-700 mb-1 truncate"
+                title="Tên gọi tắt (Lịch & Báo cáo)"
+              >
+                Tên gọi tắt (Lịch &amp; Báo cáo)
+              </label>
+              <input
+                id="emp-short-name-input"
+                data-testid="emp-short-name-input"
+                type="text"
+                value={shortName}
+                onChange={(e) => setShortName(e.target.value)}
+                placeholder="VD: Mạnh Chiến, Đoàn Chiến... (bỏ trống sẽ lấy Tên cuối)"
+                title="VD: Mạnh Chiến, Đoàn Chiến... (bỏ trống sẽ lấy Tên cuối)"
+                className="w-full px-2.5 py-1.5 text-xs font-medium text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
               />
             </div>
           </div>

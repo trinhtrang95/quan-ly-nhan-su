@@ -8,13 +8,20 @@ import {
   Copy,
   Eye,
   Pencil,
+  Plus,
   UserX,
   X,
 } from 'lucide-react';
-import { Employee, LeaveRecord, LeaveRecordType } from '../../../types/hr';
+import {
+  Employee,
+  LeaveRecord,
+  LeaveRecordType,
+  UserAccount,
+} from '../../../types/hr';
 import {
   buildCalendarDayCopyText,
   buildLeaveCalendarGrid,
+  DEFAULT_SHIFT_START_TIME,
   LEAVE_CALENDAR_WEEKDAYS,
   LeaveCalendarCell,
 } from '../../../utils/leaveCalendarLogic';
@@ -34,6 +41,9 @@ export interface LeaveCalendarViewProps {
   records: LeaveRecord[];
   departmentFilter?: string;
   searchQuery?: string;
+  defaultShiftStartTime?: string;
+  currentUser?: UserAccount | null;
+  currentUserEmp?: Employee | null;
   isAdmin?: boolean;
   onPrevMonth: () => void;
   onNextMonth: () => void;
@@ -41,6 +51,7 @@ export interface LeaveCalendarViewProps {
   onQuickAddForDate: (dateStr: string) => void;
   onEditRecord: (rec: LeaveRecord) => void;
   onInspectAttachment: (url: string, title: string) => void;
+  onUpdateEmployeeShortName?: (emp: Employee, shortName: string) => Promise<void> | void;
   onShowToast?: (msg: string) => void;
 }
 
@@ -52,6 +63,9 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
   records,
   departmentFilter = 'ALL',
   searchQuery = '',
+  defaultShiftStartTime = DEFAULT_SHIFT_START_TIME,
+  currentUser = null,
+  currentUserEmp,
   isAdmin = true,
   onPrevMonth,
   onNextMonth,
@@ -59,6 +73,7 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
   onQuickAddForDate,
   onEditRecord,
   onInspectAttachment,
+  onUpdateEmployeeShortName,
   onShowToast,
 }) => {
   const { getSymbolForRecord } = useAttendanceSymbols();
@@ -66,8 +81,18 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
   const [selectedDetailDateStr, setSelectedDetailDateStr] = useState<
     string | null
   >(null);
+  const [editingShortNameKey, setEditingShortNameKey] = useState<string | null>(
+    null
+  );
+  const [shortNameDraft, setShortNameDraft] = useState<string>('');
+  const [isSavingShortName, setIsSavingShortName] = useState<boolean>(false);
   const [copiedDateStr, setCopiedDateStr] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setEditingShortNameKey(null);
+    setShortNameDraft('');
+  }, [selectedDetailDateStr]);
 
   useEffect(() => {
     return () => {
@@ -87,8 +112,22 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
         todayIso,
         departmentFilter,
         searchQuery,
+        defaultShiftStartTime,
+        currentUser,
+        currentUserEmp,
       }),
-    [year, month, employees, records, todayIso, departmentFilter, searchQuery]
+    [
+      year,
+      month,
+      employees,
+      records,
+      todayIso,
+      departmentFilter,
+      searchQuery,
+      defaultShiftStartTime,
+      currentUser,
+      currentUserEmp,
+    ]
   );
 
   const rowCount = Math.max(4, Math.ceil(cells.length / 7));
@@ -115,7 +154,11 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
       : 'Phòng kỹ thuật';
 
   const handleCopyDayReport = async (cell: LeaveCalendarCell) => {
-    const text = buildCalendarDayCopyText(cell, unitLabel);
+    const text = buildCalendarDayCopyText(
+      cell,
+      unitLabel,
+      defaultShiftStartTime
+    );
     let copied = false;
 
     try {
@@ -162,6 +205,21 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
       );
     } else {
       onShowToast?.('Không thể sao chép vào clipboard. Vui lòng thử lại.');
+    }
+  };
+
+  const handleSaveInlineShortName = async (emp: Employee) => {
+    if (!onUpdateEmployeeShortName) {
+      setEditingShortNameKey(null);
+      return;
+    }
+    setIsSavingShortName(true);
+    try {
+      await onUpdateEmployeeShortName(emp, shortNameDraft);
+      setEditingShortNameKey(null);
+      setShortNameDraft('');
+    } finally {
+      setIsSavingShortName(false);
     }
   };
 
@@ -317,28 +375,50 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                   {cell.day}
                 </span>
 
-                {cell.showSummary && (
-                  <button
-                    type="button"
-                    data-testid={`calendar-copy-btn-${cell.dateStr}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void handleCopyDayReport(cell);
-                    }}
-                    title={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
-                    aria-label={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
-                    className={`w-5 h-5 rounded-md inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
-                      copiedDateStr === cell.dateStr
-                        ? 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 opacity-100'
-                        : 'text-slate-400 hover:bg-blue-50 hover:text-[#14539E] opacity-75 group-hover:opacity-100'
-                    }`}
-                  >
-                    {copiedDateStr === cell.dateStr ? (
-                      <Check className="w-3 h-3 stroke-[2.5]" />
-                    ) : (
-                      <Copy className="w-3 h-3" />
+                {cell.inCurrentMonth && (
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`calendar-add-btn-${cell.dateStr}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQuickAddForDate(cell.dateStr);
+                      }}
+                      title={`Tạo đơn nghỉ / đi muộn ngày ${formatDateVN(cell.dateStr)}`}
+                      aria-label={`Tạo đơn nghỉ / đi muộn ngày ${formatDateVN(cell.dateStr)}`}
+                      className={`w-6 h-6 rounded-md text-slate-400 hover:text-[#14539E] hover:bg-blue-50 inline-flex items-center justify-center transition-colors cursor-pointer ${
+                        cell.showSummary
+                          ? ''
+                          : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                      }`}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+
+                    {cell.showSummary && (
+                      <button
+                        type="button"
+                        data-testid={`calendar-copy-btn-${cell.dateStr}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleCopyDayReport(cell);
+                        }}
+                        title={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
+                        aria-label={`Copy báo cáo quân số ngày ${formatDateVN(cell.dateStr)}`}
+                        className={`w-6 h-6 rounded-md inline-flex items-center justify-center transition-all cursor-pointer shrink-0 ${
+                          copiedDateStr === cell.dateStr
+                            ? 'bg-emerald-50 text-emerald-600 ring-1 ring-emerald-200 opacity-100'
+                            : 'text-slate-400 hover:bg-blue-50 hover:text-[#14539E] opacity-75 group-hover:opacity-100'
+                        }`}
+                      >
+                        {copiedDateStr === cell.dateStr ? (
+                          <Check className="w-3 h-3 stroke-[2.5]" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </div>
                 )}
               </div>
 
@@ -347,7 +427,10 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                 <button
                   type="button"
                   data-testid={`calendar-status-btn-${cell.dateStr}`}
-                  onClick={() => setSelectedDetailDateStr(cell.dateStr)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedDetailDateStr(cell.dateStr);
+                  }}
                   aria-label={`Xem chi tiết hiện trạng ngày ${formatDateVN(cell.dateStr)}`}
                   className="flex flex-col gap-0.5 text-left self-stretch cursor-pointer hover:bg-slate-50/90 rounded-md p-1 -m-1 transition-colors overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-[#14539E]"
                 >
@@ -559,12 +642,14 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                       const colorToken = getSymbolColorToken(sym.color);
                       const meta =
                         LEAVE_TYPE_META[entry.record.type as LeaveRecordType];
+                      const editKey = `leave:${entry.record.id}`;
+                      const isEditingThis = editingShortNameKey === editKey;
                       return (
                         <div
                           key={entry.record.id}
                           className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-2"
                         >
-                          <div className="min-w-0 space-y-1">
+                          <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-xs font-bold text-slate-900">
                                 {entry.employee.fullName}
@@ -573,7 +658,88 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                                 ({entry.employee.employeeCode} ·{' '}
                                 {entry.employee.department})
                               </span>
+                              {onUpdateEmployeeShortName && (
+                                <button
+                                  type="button"
+                                  data-testid={`calendar-edit-shortname-btn-${entry.employee.id}`}
+                                  onClick={() => {
+                                    if (isEditingThis) {
+                                      setEditingShortNameKey(null);
+                                      setShortNameDraft('');
+                                    } else {
+                                      setEditingShortNameKey(editKey);
+                                      setShortNameDraft(
+                                        entry.employee.shortName || ''
+                                      );
+                                    }
+                                  }}
+                                  title="Đặt tên gọi tắt hiển thị trên Lịch"
+                                  aria-label={`Đặt tên gọi tắt hiển thị trên Lịch cho ${entry.employee.fullName}`}
+                                  className={`w-5 h-5 rounded inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                    isEditingThis
+                                      ? 'bg-blue-100 text-[#14539E]'
+                                      : 'text-slate-400 hover:text-[#14539E] hover:bg-blue-50'
+                                  }`}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                              )}
+                              <span className="text-[10.5px] font-medium text-[#14539E] bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded">
+                                Lịch: {entry.shortName}
+                              </span>
                             </div>
+
+                            {isEditingThis && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  data-testid={`calendar-shortname-input-${entry.employee.id}`}
+                                  value={shortNameDraft}
+                                  onChange={(e) =>
+                                    setShortNameDraft(e.target.value)
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      void handleSaveInlineShortName(
+                                        entry.employee
+                                      );
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      setEditingShortNameKey(null);
+                                      setShortNameDraft('');
+                                    }
+                                  }}
+                                  placeholder="VD: Đoàn Chiến, Mạnh Chiến..."
+                                  className="h-7 px-2 text-xs rounded-md border border-blue-300 bg-white focus:outline-none focus:border-[#14539E] min-w-[180px] flex-1"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isSavingShortName}
+                                  data-testid={`calendar-shortname-save-${entry.employee.id}`}
+                                  onClick={() =>
+                                    void handleSaveInlineShortName(
+                                      entry.employee
+                                    )
+                                  }
+                                  className="h-7 px-2.5 rounded-md bg-[#14539E] hover:bg-[#0F3E77] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                >
+                                  Lưu
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingShortNameKey(null);
+                                    setShortNameDraft('');
+                                  }}
+                                  className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-[11px] font-medium cursor-pointer"
+                                >
+                                  Hủy
+                                </button>
+                              </div>
+                            )}
+
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold leading-none ${getSymbolBadgeClasses(
@@ -649,12 +815,15 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                     </span>
                   </div>
                   <div className="space-y-2">
-                    {selectedDetailCell.lateEntries.map((entry) => (
+                    {selectedDetailCell.lateEntries.map((entry) => {
+                      const editKey = `late:${entry.record.id}`;
+                      const isEditingThis = editingShortNameKey === editKey;
+                      return (
                       <div
                         key={entry.record.id}
                         className="p-3 rounded-lg border border-amber-200/80 bg-amber-50/40 flex items-start justify-between gap-2"
                       >
-                        <div className="min-w-0 space-y-1">
+                        <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-xs font-bold text-slate-900">
                               {entry.employee.fullName}
@@ -663,7 +832,86 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                               ({entry.employee.employeeCode} ·{' '}
                               {entry.employee.department})
                             </span>
+                            {onUpdateEmployeeShortName && (
+                              <button
+                                type="button"
+                                data-testid={`calendar-edit-shortname-btn-${entry.employee.id}`}
+                                onClick={() => {
+                                  if (isEditingThis) {
+                                    setEditingShortNameKey(null);
+                                    setShortNameDraft('');
+                                  } else {
+                                    setEditingShortNameKey(editKey);
+                                    setShortNameDraft(
+                                      entry.employee.shortName || ''
+                                    );
+                                  }
+                                }}
+                                title="Đặt tên gọi tắt hiển thị trên Lịch"
+                                aria-label={`Đặt tên gọi tắt hiển thị trên Lịch cho ${entry.employee.fullName}`}
+                                className={`w-5 h-5 rounded inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                  isEditingThis
+                                    ? 'bg-blue-100 text-[#14539E]'
+                                    : 'text-slate-400 hover:text-[#14539E] hover:bg-blue-50'
+                                }`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                            <span className="text-[10.5px] font-medium text-[#14539E] bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded">
+                              Lịch: {entry.shortName}
+                            </span>
                           </div>
+
+                          {isEditingThis && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <input
+                                type="text"
+                                autoFocus
+                                data-testid={`calendar-shortname-input-${entry.employee.id}`}
+                                value={shortNameDraft}
+                                onChange={(e) =>
+                                  setShortNameDraft(e.target.value)
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void handleSaveInlineShortName(
+                                      entry.employee
+                                    );
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    setEditingShortNameKey(null);
+                                    setShortNameDraft('');
+                                  }
+                                }}
+                                placeholder="VD: Đoàn Chiến, Mạnh Chiến..."
+                                className="h-7 px-2 text-xs rounded-md border border-blue-300 bg-white focus:outline-none focus:border-[#14539E] min-w-[180px] flex-1"
+                              />
+                              <button
+                                type="button"
+                                disabled={isSavingShortName}
+                                data-testid={`calendar-shortname-save-${entry.employee.id}`}
+                                onClick={() =>
+                                  void handleSaveInlineShortName(entry.employee)
+                                }
+                                className="h-7 px-2.5 rounded-md bg-[#14539E] hover:bg-[#0F3E77] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                Lưu
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingShortNameKey(null);
+                                  setShortNameDraft('');
+                                }}
+                                className="h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 text-[11px] font-medium cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          )}
+
                           <div className="text-xs font-mono font-semibold text-amber-800">
                             Giờ vào: {entry.checkInTime} (muộn{' '}
                             {entry.record.amount} giờ)
@@ -709,7 +957,8 @@ export const LeaveCalendarView: React.FC<LeaveCalendarViewProps> = ({
                           )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
