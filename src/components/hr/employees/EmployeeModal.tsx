@@ -16,7 +16,10 @@ import {
   WorkStatus,
 } from '../../../types/hr';
 import { createAvatarSvgDataUri, INITIAL_POSITIONS } from '../../../data/mockData';
-import { uploadImageToHrBucket } from '../../../services/hrService';
+import {
+  EmployeeActivityHistoryResult,
+  uploadImageToHrBucket,
+} from '../../../services/hrService';
 import {
   ALL_COMMUNES_SUGGESTIONS,
   ALL_PROVINCE_OPTIONS,
@@ -24,6 +27,20 @@ import {
   fetchCommunesForProvince,
   parseAddressIntoParts,
 } from '../../../utils/vnAddressData';
+
+const RESIGN_REASON_SUGGESTIONS = [
+  'Tự nguyện xin nghỉ',
+  'Hết hạn hợp đồng',
+  'Điều chuyển',
+  'Khác',
+];
+
+function getTodayIsoLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
 
 interface EmployeeModalProps {
   isOpen: boolean;
@@ -37,6 +54,8 @@ interface EmployeeModalProps {
   onClose: () => void;
   onSave: (employeeData: Omit<Employee, 'id'>, existingId?: string) => void;
   onDelete?: (emp: Employee) => void;
+  onCheckEmployeeActivity?: (emp: Employee) => Promise<EmployeeActivityHistoryResult>;
+  onQuickMarkResigned?: (emp: Employee) => Promise<void> | void;
 }
 
 export const EmployeeModal: React.FC<EmployeeModalProps> = ({
@@ -51,6 +70,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   onClose,
   onSave,
   onDelete,
+  onCheckEmployeeActivity,
+  onQuickMarkResigned,
 }) => {
   const effectivePositions =
     positions && positions.length > 0 ? positions : INITIAL_POSITIONS;
@@ -81,10 +102,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   const [position, setPosition] = useState('');
   const [joinDate, setJoinDate] = useState('');
   const [status, setStatus] = useState<WorkStatus>('Đang làm việc');
+  const [resignDate, setResignDate] = useState('');
+  const [resignReason, setResignReason] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false);
+  const [isCheckingActivity, setIsCheckingActivity] = useState(false);
+  const [deleteActivityCheck, setDeleteActivityCheck] =
+    useState<EmployeeActivityHistoryResult | null>(null);
+  const [isMarkingResigned, setIsMarkingResigned] = useState(false);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -118,6 +145,9 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     if (!isOpen) return;
     setErrorMsg('');
     setIsConfirmDeleteOpen(false);
+    setIsCheckingActivity(false);
+    setDeleteActivityCheck(null);
+    setIsMarkingResigned(false);
     setIsUploadingAvatar(false);
     setIsProvinceDropdownOpen(false);
     setIsCommuneDropdownOpen(false);
@@ -147,6 +177,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       setPosition(editingEmployee.position || '');
       setJoinDate(editingEmployee.joinDate || '');
       setStatus(editingEmployee.status);
+      setResignDate(
+        editingEmployee.status === 'Đã nghỉ việc'
+          ? editingEmployee.resignDate || ''
+          : ''
+      );
+      setResignReason(
+        editingEmployee.status === 'Đã nghỉ việc'
+          ? editingEmployee.resignReason || ''
+          : ''
+      );
       setAvatarUrl(editingEmployee.avatarUrl || '');
     } else {
       setEmployeeCode(nextSuggestedCode);
@@ -170,6 +210,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       setPosition('');
       setJoinDate('');
       setStatus('Đang làm việc');
+      setResignDate('');
+      setResignReason('');
       setAvatarUrl('');
     }
   }, [isOpen, editingEmployee, nextSuggestedCode, groups, defaultDepartment]);
@@ -277,10 +319,20 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
       addressProvince
     );
 
+    if (status === 'Đã nghỉ việc' && !resignDate.trim()) {
+      setErrorMsg('Vui lòng chọn Ngày nghỉ việc khi trạng thái là "Đã nghỉ việc".');
+      return;
+    }
+
     const preservedAnnualLeave =
       editingEmployee?.standardAnnualLeave !== undefined
         ? editingEmployee.standardAnnualLeave
         : defaultAnnualLeaveQuota;
+
+    const cleanResignDate =
+      status === 'Đã nghỉ việc' ? resignDate.trim() : '';
+    const cleanResignReason =
+      status === 'Đã nghỉ việc' ? resignReason.trim() : '';
 
     onSave(
       {
@@ -299,6 +351,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         joinDate: joinDate.trim(),
         standardAnnualLeave: preservedAnnualLeave,
         status,
+        resignDate: cleanResignDate || undefined,
+        resignReason: cleanResignReason || undefined,
         avatarUrl: getPreviewAvatar(),
       },
       editingEmployee?.id
@@ -784,7 +838,16 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
               <select
                 id="emp-status-select"
                 value={status}
-                onChange={(e) => setStatus(e.target.value as WorkStatus)}
+                onChange={(e) => {
+                  const nextStatus = e.target.value as WorkStatus;
+                  setStatus(nextStatus);
+                  if (nextStatus === 'Đã nghỉ việc') {
+                    setResignDate((prev) => prev || getTodayIsoLocal());
+                  } else {
+                    setResignDate('');
+                    setResignReason('');
+                  }
+                }}
                 className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 focus:outline-none focus:border-[#0D9488] bg-white"
               >
                 <option value="Đang làm việc">Đang làm việc</option>
@@ -796,6 +859,73 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
             </div>
           </div>
 
+          {status === 'Đã nghỉ việc' && (
+            <div
+              data-testid="emp-resign-fields-box"
+              className="bg-rose-50/60 border border-rose-200 rounded-xl p-3 space-y-2.5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="emp-resign-date-input"
+                    className="block text-[11px] font-semibold text-rose-800 mb-1"
+                  >
+                    Ngày nghỉ việc <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="emp-resign-date-input"
+                    type="date"
+                    required
+                    value={resignDate}
+                    onChange={(e) => setResignDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-rose-200 bg-white focus:outline-none focus:border-rose-400"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="emp-resign-reason-input"
+                    className="block text-[11px] font-semibold text-rose-800 mb-1"
+                  >
+                    Lý do nghỉ việc
+                  </label>
+                  <input
+                    id="emp-resign-reason-input"
+                    type="text"
+                    list="resign-reason-suggestions"
+                    value={resignReason}
+                    onChange={(e) => setResignReason(e.target.value)}
+                    placeholder="VD: Tự nguyện xin nghỉ..."
+                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-rose-200 bg-white focus:outline-none focus:border-rose-400"
+                  />
+                  <datalist id="resign-reason-suggestions">
+                    {RESIGN_REASON_SUGGESTIONS.map((item) => (
+                      <option key={item} value={item} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] font-medium text-rose-700">
+                  Gợi ý nhanh:
+                </span>
+                {RESIGN_REASON_SUGGESTIONS.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => setResignReason(suggestion)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                      resignReason === suggestion
+                        ? 'bg-rose-600 text-white border-rose-600'
+                        : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-100'
+                    }`}
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Modal Footer: Nút Xóa nhân sự cách ly ở góc trái, nút Hủy & Lưu thay đổi ở góc phải */}
           <div className="pt-2.5 border-t border-slate-200 flex items-center justify-between gap-2.5">
             <div>
@@ -803,7 +933,19 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 <button
                   type="button"
                   data-testid="btn-modal-delete-employee"
-                  onClick={() => setIsConfirmDeleteOpen(true)}
+                  onClick={async () => {
+                    setIsConfirmDeleteOpen(true);
+                    setDeleteActivityCheck(null);
+                    if (onCheckEmployeeActivity) {
+                      setIsCheckingActivity(true);
+                      try {
+                        const res = await onCheckEmployeeActivity(editingEmployee);
+                        setDeleteActivityCheck(res);
+                      } finally {
+                        setIsCheckingActivity(false);
+                      }
+                    }
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 hover:border-red-300 text-xs font-semibold transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -832,7 +974,7 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
         </form>
       </div>
 
-      {/* Popup Xác nhận 2 lớp (Double Confirmation Dialog) */}
+      {/* Popup Xác nhận 2 lớp + Kiểm tra dữ liệu lịch sử */}
       {isConfirmDeleteOpen && editingEmployee && onDelete && (
         <div
           role="alertdialog"
@@ -843,27 +985,68 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
           onClick={() => setIsConfirmDeleteOpen(false)}
         >
           <div
-            className="bg-white rounded-2xl border border-red-200 shadow-2xl w-full max-w-md overflow-hidden"
+            className={`bg-white rounded-2xl border shadow-2xl w-full max-w-md overflow-hidden ${
+              deleteActivityCheck?.hasActivity
+                ? 'border-amber-200'
+                : 'border-red-200'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 bg-red-50/70 border-b border-red-100 flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+            <div
+              className={`px-5 py-4 border-b flex items-center gap-2.5 ${
+                deleteActivityCheck?.hasActivity
+                  ? 'bg-amber-50/80 border-amber-100'
+                  : 'bg-red-50/70 border-red-100'
+              }`}
+            >
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  deleteActivityCheck?.hasActivity
+                    ? 'bg-amber-100 text-amber-700'
+                    : 'bg-red-100 text-red-600'
+                }`}
+              >
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h4
                 id="modal-confirm-delete-emp-title"
                 className="text-sm sm:text-base font-bold text-slate-900"
               >
-                ⚠️ Xác nhận xóa dữ liệu
+                {deleteActivityCheck?.hasActivity
+                  ? 'Không thể xóa vĩnh viễn nhân sự'
+                  : '⚠️ Xác nhận xóa dữ liệu'}
               </h4>
             </div>
 
-            <div className="p-5 text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Bạn có chắc chắn muốn xóa toàn bộ hồ sơ của nhân sự{' '}
-              <strong className="font-bold text-slate-900">
-                {editingEmployee.fullName}
-              </strong>
-              ? Thao tác này là vĩnh viễn và không thể hoàn tác.
+            <div className="p-5 text-xs sm:text-sm text-slate-600 leading-relaxed space-y-2.5">
+              {isCheckingActivity ? (
+                <div className="flex items-center gap-2 text-slate-600 py-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0D9488]" />
+                  <span>Đang kiểm tra dữ liệu chấm công, tăng ca và đơn nghỉ...</span>
+                </div>
+              ) : deleteActivityCheck?.hasActivity ? (
+                <>
+                  <p className="text-slate-800 font-medium">
+                    Nhân sự {editingEmployee.fullName} đã có dữ liệu chấm công/tăng
+                    ca/đơn nghỉ trong lịch sử nên không thể xóa vĩnh viễn để
+                    tránh sai lệch báo cáo. Vui lòng chuyển trạng thái sang
+                    &apos;Đã nghỉ việc&apos;!
+                  </p>
+                  {deleteActivityCheck.reasons.length > 0 && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                      Dữ liệu ghi nhận: {deleteActivityCheck.reasons.join(' • ')}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p>
+                  Bạn có chắc chắn muốn xóa toàn bộ hồ sơ của nhân sự{' '}
+                  <strong className="font-bold text-slate-900">
+                    {editingEmployee.fullName}
+                  </strong>
+                  ? Thao tác này là vĩnh viễn và không thể hoàn tác.
+                </p>
+              )}
             </div>
 
             <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
@@ -874,21 +1057,63 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 onClick={() => setIsConfirmDeleteOpen(false)}
                 className="px-4 py-2 rounded-lg border-2 border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-teal-500 shadow-xs"
               >
-                Hủy bỏ
+                {deleteActivityCheck?.hasActivity ? 'Đóng' : 'Hủy bỏ'}
               </button>
-              <button
-                type="button"
-                data-testid="btn-modal-confirm-delete"
-                onClick={() => {
-                  setIsConfirmDeleteOpen(false);
-                  onClose();
-                  onDelete(editingEmployee);
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Xác nhận xóa</span>
-              </button>
+              {!isCheckingActivity && deleteActivityCheck?.hasActivity ? (
+                <button
+                  type="button"
+                  disabled={isMarkingResigned}
+                  data-testid="btn-modal-quick-mark-resigned"
+                  onClick={async () => {
+                    setIsMarkingResigned(true);
+                    try {
+                      if (onQuickMarkResigned) {
+                        await onQuickMarkResigned(editingEmployee);
+                      } else {
+                        const { id, ...rest } = editingEmployee;
+                        onSave(
+                          {
+                            ...rest,
+                            status: 'Đã nghỉ việc',
+                            resignDate:
+                              editingEmployee.resignDate || getTodayIsoLocal(),
+                            resignReason:
+                              editingEmployee.resignReason ||
+                              'Tự nguyện xin nghỉ',
+                          },
+                          id
+                        );
+                      }
+                      setIsConfirmDeleteOpen(false);
+                      onClose();
+                    } finally {
+                      setIsMarkingResigned(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                >
+                  <span>
+                    {isMarkingResigned
+                      ? 'Đang cập nhật...'
+                      : 'Chuyển sang Đã nghỉ việc ngay'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isCheckingActivity}
+                  data-testid="btn-modal-confirm-delete"
+                  onClick={() => {
+                    setIsConfirmDeleteOpen(false);
+                    onClose();
+                    onDelete(editingEmployee);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Xác nhận xóa</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

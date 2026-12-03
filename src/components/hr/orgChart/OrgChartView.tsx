@@ -23,6 +23,7 @@ import {
   resolveGroupTargetHeadcount,
 } from '../../../utils/orgChartLogic';
 import { EmployeeProfileDrawer } from '../employees/EmployeeProfileDrawer';
+import type { EmployeeActivityHistoryResult } from '../../../services/hrService';
 
 const GROUP_COLOR_OPTIONS = [
   '#0D9488',
@@ -44,6 +45,8 @@ interface OrgChartViewProps {
   onOpenAddEmployeeForGroup: (departmentName: string) => void;
   onOpenEditEmployee: (emp: Employee) => void;
   onDeleteEmployee?: (emp: Employee) => void;
+  onCheckEmployeeActivity?: (emp: Employee) => Promise<EmployeeActivityHistoryResult>;
+  onQuickMarkResigned?: (emp: Employee) => Promise<void> | void;
   onInspectAttachment?: (url: string, title: string) => void;
 }
 
@@ -58,6 +61,8 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
   onOpenAddEmployeeForGroup,
   onOpenEditEmployee,
   onDeleteEmployee,
+  onCheckEmployeeActivity,
+  onQuickMarkResigned,
   onInspectAttachment,
 }) => {
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -769,6 +774,8 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
           onOpenEditEmployee(emp);
         }}
         onDeleteEmployee={onDeleteEmployee}
+        onCheckEmployeeActivity={onCheckEmployeeActivity}
+        onQuickMarkResigned={onQuickMarkResigned}
         onInspectAttachment={onInspectAttachment}
       />
     </div>

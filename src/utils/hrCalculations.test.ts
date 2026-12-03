@@ -1375,6 +1375,163 @@ test('Chuyển giao Quỹ phép năm sang năm mới (2026 -> 01/01/2027): Tồn
   assert.equal(matrix2027[1].remainingAnnualLeave, 10);
 });
 
+test('Quản lý nhân sự nghỉ việc: pack/unpack RESIGN_META, cột bảng, bộ lọc ACTIVE, KPI & Lịch chấm công theo resignDate, và bảo vệ xóa cứng', async () => {
+  const {
+    calculateDepartmentDistribution,
+    filterEmployees,
+    isEmployeeActiveOnDate,
+  } = await import('./hrCalculations');
+  const {
+    packPhoneWithFamilyInfo,
+    unpackPhoneWithFamilyInfo,
+    mapSupabaseRowToEmployee,
+    checkEmployeeActivityHistory,
+  } = await import('./supabaseService');
+  const { getEmployeeColumnTextValue } = await import('./employeeColumns');
+  const { buildLeaveCalendarGrid } = await import('./leaveCalendarLogic');
+  const { prepareScannedOvertimeBlock } = await import('./overtimeImageImportLogic');
+
+  // 1. Metadata fallback packing/unpacking preserves phone, familyInfo, shortName, resignDate & resignReason
+  const packed = packPhoneWithFamilyInfo('0912345678', 'Bố: Nguyễn Văn A', {
+    carriedOverLeave: 1,
+    openingUsedLeave: 2,
+    shortName: 'Thép',
+    resignDate: '2026-11-15',
+    resignReason: 'Tự nguyện xin nghỉ',
+  });
+  const unpacked = unpackPhoneWithFamilyInfo(packed);
+  assert.equal(unpacked.phone, '0912345678');
+  assert.equal(unpacked.familyInfo, 'Bố: Nguyễn Văn A');
+  assert.equal(unpacked.shortName, 'Thép');
+  assert.equal(unpacked.resignDate, '2026-11-15');
+  assert.equal(unpacked.resignReason, 'Tự nguyện xin nghỉ');
+
+  const mappedFromFallback = mapSupabaseRowToEmployee({
+    id: 'emp-resign-1',
+    employee_code: 'NV888',
+    full_name: 'Đinh Nguyên Thép',
+    dob: null,
+    gender: 'Nam',
+    cccd: null,
+    phone: packed,
+    address: null,
+    department: 'AUTO 1',
+    position: 'Nhân viên',
+    join_date: '2023-01-01',
+    avatar_url: null,
+    annual_leave_quota: 12,
+    status: 'Đã nghỉ việc',
+  });
+  assert.equal(mappedFromFallback.resignDate, '2026-11-15');
+  assert.equal(mappedFromFallback.resignReason, 'Tự nguyện xin nghỉ');
+  assert.equal(
+    getEmployeeColumnTextValue(mappedFromFallback, 'resignDate'),
+    '15/11/2026'
+  );
+  assert.equal(
+    getEmployeeColumnTextValue(mappedFromFallback, 'resignReason'),
+    'Tự nguyện xin nghỉ'
+  );
+
+  // 2. Filter ACTIVE excludes resigned & temporary-off employees; 'Đã nghỉ việc' shows resigned only
+  const empActive: Employee = {
+    ...INITIAL_EMPLOYEES[0],
+    id: 'emp-act-1',
+    department: 'AUTO 1',
+    status: 'Đang làm việc',
+  };
+  const empProbation: Employee = {
+    ...INITIAL_EMPLOYEES[1],
+    id: 'emp-prob-1',
+    department: 'AUTO 1',
+    status: 'Đang thử việc',
+  };
+  const empResigned = mappedFromFallback;
+  const allSample = [empActive, empProbation, empResigned];
+
+  assert.deepEqual(
+    filterEmployees(allSample, '', 'ALL', 'ACTIVE').map((e) => e.id),
+    ['emp-act-1', 'emp-prob-1']
+  );
+  assert.deepEqual(
+    filterEmployees(allSample, '', 'ALL', 'Đã nghỉ việc').map((e) => e.id),
+    ['emp-resign-1']
+  );
+  assert.equal(filterEmployees(allSample, '', 'ALL', 'ALL').length, 3);
+
+  // 3. Date-aware headcount & Dashboard KPIs
+  assert.equal(isEmployeeActiveOnDate(empResigned, '2026-11-15'), true);
+  assert.equal(isEmployeeActiveOnDate(empResigned, '2026-11-16'), false);
+
+  const kpisAfterResign = calculateDashboardKPIs(
+    allSample,
+    [],
+    '2026-11-20',
+    11,
+    2026
+  );
+  assert.equal(kpisAfterResign.totalEmployees, 2);
+  assert.equal(kpisAfterResign.activeEmployees, 2);
+
+  const distAfterResign = calculateDepartmentDistribution(
+    allSample,
+    [{ id: 'g-auto1', name: 'AUTO 1', code: 'A1', color: '#0D9488' }],
+    '2026-11-20'
+  );
+  assert.equal(distAfterResign[0].count, 2);
+
+  // 4. Calendar grid updates daily headcount before vs after resignDate
+  const calCells = buildLeaveCalendarGrid({
+    year: 2026,
+    month: 11,
+    employees: allSample,
+    records: [],
+    todayIso: '2026-11-20',
+  });
+  const nov15 = calCells.find((c) => c.dateStr === '2026-11-15')!;
+  const nov16 = calCells.find((c) => c.dateStr === '2026-11-16')!;
+  assert.equal(nov15.totalActive, 3);
+  assert.equal(nov16.totalActive, 2);
+
+  // 5. Overtime AI scan skips resigned employees
+  const preparedOt = prepareScannedOvertimeBlock({
+    block: {
+      reasonVi: 'Tăng ca bảo trì',
+      reasonKr: '',
+      startTime: '16:10',
+      endTime: '18:10',
+      matchedParticipants: [
+        { rawName: empActive.fullName, employeeId: empActive.id, startTime: '16:10', endTime: '18:10' },
+        { rawName: empResigned.fullName, employeeId: empResigned.id, startTime: '16:10', endTime: '18:10' },
+      ],
+      unmatchedNames: [],
+    },
+    employees: allSample,
+    glossaryEntries: [],
+    leaveRecords: [],
+    defaultDate: '2026-11-20',
+  });
+  assert.ok(preparedOt);
+  assert.deepEqual(preparedOt.selectedEmployeeIds, [empActive.id]);
+
+  // 6. Hard-delete guard catches historical leave records
+  const hasLeaveHistory = await checkEmployeeActivityHistory(empResigned, [
+    {
+      id: 'leave-hist-1',
+      employeeId: empResigned.id,
+      type: 'annual_leave',
+      startDate: '2026-11-10',
+      endDate: '2026-11-10',
+      amount: 1,
+      reason: 'Nghỉ phép',
+      createdAt: '2026-11-10',
+      approvedBy: 'HR',
+    },
+  ]);
+  assert.equal(hasLeaveHistory.hasActivity, true);
+  assert.ok(hasLeaveHistory.leaveLogCount >= 1);
+});
+
 
 
 

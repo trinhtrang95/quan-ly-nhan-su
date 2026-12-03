@@ -1557,6 +1557,24 @@ export function calculateMonthlyAttendanceMatrix(
 }
 
 /**
+ * Kiểm tra nhân sự còn hoạt động tại một ngày YYYY-MM-DD cụ thể.
+ * - Nếu Đã nghỉ việc: vẫn tính nếu targetIsoDate <= resignDate; sau ngày nghỉ việc (hoặc không có resignDate) => false.
+ * - Ngược lại: tính Đang làm việc / Đang thử việc.
+ */
+export function isEmployeeActiveOnDate(
+  emp: Pick<Employee, 'status' | 'resignDate'>,
+  targetIsoDate?: string
+): boolean {
+  if (emp.status === 'Đã nghỉ việc') {
+    if (targetIsoDate && emp.resignDate) {
+      return targetIsoDate <= emp.resignDate;
+    }
+    return false;
+  }
+  return emp.status === 'Đang làm việc' || emp.status === 'Đang thử việc';
+}
+
+/**
 - Calculates the 5 KPI stat cards on the Dashboard
 - Low leave threshold: remaining annual leave <= 2 days
  */
@@ -1574,22 +1592,30 @@ export function calculateDashboardKPIs(
     todayDateStr ||
     `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-  const totalEmployees = employees.length;
-  const activeEmployees = employees.filter(
-    (e) => e.status === 'Đang làm việc' || e.status === 'Đang thử việc'
+  const currentHeadcountEmployees = employees.filter(
+    (e) =>
+      e.status !== 'Đã nghỉ việc' ||
+      isEmployeeActiveOnDate(e, resolvedTodayStr)
+  );
+  const currentHeadcountIds = new Set(currentHeadcountEmployees.map((e) => e.id));
+
+  const totalEmployees = currentHeadcountEmployees.length;
+  const activeEmployees = employees.filter((e) =>
+    isEmployeeActiveOnDate(e, resolvedTodayStr)
   ).length;
 
-  // Employees on leave today (excluding late_early which is still working that day)
+  // Employees on leave today (excluding late_early which is still working that day, and excluding already-resigned staff)
   const onLeaveTodayEmpIds = new Set<string>();
   for (const rec of records) {
     if (
+      currentHeadcountIds.has(rec.employeeId) &&
       rec.type !== 'late_early' &&
       isDateInRange(resolvedTodayStr, rec.startDate, rec.endDate)
     ) {
       onLeaveTodayEmpIds.add(rec.employeeId);
     }
   }
-  const onLeaveTodayNames = employees
+  const onLeaveTodayNames = currentHeadcountEmployees
     .filter((e) => onLeaveTodayEmpIds.has(e.id))
     .map((e) => e.fullName);
 
@@ -1606,9 +1632,9 @@ export function calculateDashboardKPIs(
     }
   }
 
-  // Employees with remaining annual leave <= 2 days in resolvedYear
+  // Employees with remaining annual leave <= 2 days in resolvedYear (only active / non-resigned staff)
   const matrixRows = calculateAnnualMatrixReport(
-    employees,
+    currentHeadcountEmployees,
     records,
     resolvedYear,
     'ALL',
@@ -1632,16 +1658,22 @@ export function calculateDashboardKPIs(
 }
 
 /**
-- Calculates horizontal bar distribution of employees by Department/Group
+- Calculates horizontal bar distribution of employees by Department/Group (excluding resigned employees)
  */
 export function calculateDepartmentDistribution(
   employees: Employee[],
-  groups: DepartmentGroup[]
+  groups: DepartmentGroup[],
+  referenceDateStr?: string
 ): DistributionItem[] {
-  const total = employees.length || 1;
+  const scopedEmployees = employees.filter(
+    (emp) =>
+      emp.status !== 'Đã nghỉ việc' ||
+      (referenceDateStr ? isEmployeeActiveOnDate(emp, referenceDateStr) : false)
+  );
+  const total = scopedEmployees.length || 1;
   const countsMap = new Map<string, number>();
 
-  for (const emp of employees) {
+  for (const emp of scopedEmployees) {
     const key = (emp.department || '').trim();
     countsMap.set(key, (countsMap.get(key) || 0) + 1);
   }
@@ -1732,7 +1764,11 @@ export function filterEmployees(
         return false;
       }
     }
-    if (genderOrStatusFilter !== 'ALL') {
+    if (genderOrStatusFilter === 'ACTIVE') {
+      if (emp.status !== 'Đang làm việc' && emp.status !== 'Đang thử việc') {
+        return false;
+      }
+    } else if (genderOrStatusFilter !== 'ALL') {
       if (
         emp.gender !== genderOrStatusFilter &&
         emp.status !== genderOrStatusFilter

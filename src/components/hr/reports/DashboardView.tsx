@@ -19,7 +19,12 @@ import {
   LeaveRecord,
   UserAccount,
 } from '../../../types/hr';
-import { formatDateVN, isDateInRange, LEAVE_TYPE_META } from '../../../utils/hrCalculations';
+import {
+  formatDateVN,
+  isDateInRange,
+  isEmployeeActiveOnDate,
+  LEAVE_TYPE_META,
+} from '../../../utils/hrCalculations';
 import { StandardPageToolbar } from '../../common/StandardPageToolbar';
 
 interface DashboardViewProps {
@@ -72,13 +77,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   ).padStart(2, '0')}-${String(currentTime.getDate()).padStart(2, '0')}`;
 
   // 1. Active employees & working today calculation
-  const activeEmployeesCount = employees.filter(
-    (e) => e.status === 'Đang làm việc' || e.status === 'Đang thử việc'
-  ).length;
+  const activeEmployeesList = employees.filter((e) =>
+    isEmployeeActiveOnDate(e, todayStr)
+  );
+  const activeEmployeesCount = activeEmployeesList.length;
+  const activeHeadcountEmpIds = new Set(
+    employees
+      .filter(
+        (e) =>
+          e.status !== 'Đã nghỉ việc' || isEmployeeActiveOnDate(e, todayStr)
+      )
+      .map((e) => e.id)
+  );
 
   // 2. Leave today records (Phép năm, Không lương, Chế độ)
   const leaveTodayRecords = records.filter(
     (r) =>
+      activeHeadcountEmpIds.has(r.employeeId) &&
       r.type !== 'late_early' &&
       isDateInRange(todayStr, r.startDate, r.endDate || r.startDate)
   );
@@ -90,6 +105,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // 3. Late today records (Đi muộn / Về sớm hôm nay)
   const lateTodayRecords = records.filter(
     (r) =>
+      activeHeadcountEmpIds.has(r.employeeId) &&
       r.type === 'late_early' &&
       isDateInRange(todayStr, r.startDate, r.endDate || r.startDate)
   );
@@ -478,7 +494,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
                   <span className="text-base xl:text-lg font-extrabold text-slate-900 font-mono leading-none">
-                    {kpis.totalEmployees}
+                    {departmentDist.reduce((sum, item) => sum + item.count, 0) ||
+                      kpis.totalEmployees}
                   </span>
                   <span className="text-[8px] font-semibold text-slate-500 uppercase tracking-wider mt-0.5">
                     Nhân sự

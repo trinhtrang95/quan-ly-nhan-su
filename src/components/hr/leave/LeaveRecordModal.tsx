@@ -180,8 +180,12 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
   }, [employees, leaveRecords, targetYear, isOpen, balanceRev]);
 
   const sortedEmployees = useMemo(() => {
-    return sortEmployees(employees, null, null);
-  }, [employees]);
+    const eligible = employees.filter(
+      (e) =>
+        e.status !== 'Đã nghỉ việc' || editingRecord?.employeeId === e.id
+    );
+    return sortEmployees(eligible, null, null);
+  }, [employees, editingRecord?.employeeId]);
 
   useEffect(() => {
     if (!isOpen) return;

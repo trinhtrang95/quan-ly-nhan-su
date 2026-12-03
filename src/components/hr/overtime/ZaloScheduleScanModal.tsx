@@ -297,14 +297,17 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     const aiSet = new Set(activeBlock?.aiDetectedEmployeeIds || []);
     const selectedSet = new Set(activeBlock?.selectedEmployeeIds || []);
 
-    const scopedRaw = targetGroupKey
-      ? employees.filter(
-          (emp) =>
-            normalizeOvertimeGroupKey(emp.department) === targetGroupKey ||
-            aiSet.has(emp.id) ||
-            selectedSet.has(emp.id)
-        )
-      : employees;
+    const scopedRaw = employees.filter((emp) => {
+      if (emp.status === 'Đã nghỉ việc' && !selectedSet.has(emp.id)) {
+        return false;
+      }
+      if (!targetGroupKey) return true;
+      return (
+        normalizeOvertimeGroupKey(emp.department) === targetGroupKey ||
+        aiSet.has(emp.id) ||
+        selectedSet.has(emp.id)
+      );
+    });
     const scoped = sortEmployees(scopedRaw, null, null);
 
     if (aiSet.size === 0) return scoped;

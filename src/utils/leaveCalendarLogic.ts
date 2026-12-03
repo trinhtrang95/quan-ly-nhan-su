@@ -1,5 +1,9 @@
 import { Employee, LeaveRecord, LeaveRecordType, UserAccount } from '../types/hr';
-import { LEAVE_TYPE_META, parseComparableDate } from './hrCalculations';
+import {
+  isEmployeeActiveOnDate,
+  LEAVE_TYPE_META,
+  parseComparableDate,
+} from './hrCalculations';
 
 export const LEAVE_CALENDAR_WEEKDAYS = [
   { key: 'mon', label: 'T2', isSunday: false },
@@ -289,8 +293,11 @@ export function buildCalendarDayCopyText(
   return lines.join('\n');
 }
 
-export function isActiveEmployeeForAttendance(emp: Employee): boolean {
-  return emp.status === 'Đang làm việc' || emp.status === 'Đang thử việc';
+export function isActiveEmployeeForAttendance(
+  emp: Employee,
+  targetIsoDate?: string
+): boolean {
+  return isEmployeeActiveOnDate(emp, targetIsoDate);
 }
 
 export function isRecordCoveringDate(record: LeaveRecord, dateStr: string): boolean {
@@ -354,15 +361,20 @@ export function buildLeaveCalendarGrid(params: {
 
   const empMap = new Map<string, Employee>(employees.map((e) => [e.id, e]));
 
-  const scopedActiveEmployees = employees.filter((emp) => {
-    if (!isActiveEmployeeForAttendance(emp)) return false;
+  const scopedEligibleEmployees = employees.filter((emp) => {
+    if (emp.status === 'Đã nghỉ việc' && !emp.resignDate) return false;
+    if (
+      emp.status !== 'Đã nghỉ việc' &&
+      emp.status !== 'Đang làm việc' &&
+      emp.status !== 'Đang thử việc'
+    ) {
+      return false;
+    }
     if (departmentFilter !== 'ALL' && emp.department !== departmentFilter) {
       return false;
     }
     return true;
   });
-
-  const totalActive = scopedActiveEmployees.length;
 
   // Determine Monday-based leading offset for the 1st of month
   const firstDay = new Date(year, month - 1, 1);
@@ -418,6 +430,10 @@ export function buildLeaveCalendarGrid(params: {
     const isFuture = dateStr > todayIso;
     const isSunday = d.getDay() === 0;
 
+    const totalActive = scopedEligibleEmployees.filter((emp) =>
+      isActiveEmployeeForAttendance(emp, dateStr)
+    ).length;
+
     const leaveEntries: LeaveCalendarEntry[] = [];
     const lateEntries: LeaveCalendarEntry[] = [];
     const onLeaveEmpIds = new Set<string>();
@@ -447,7 +463,7 @@ export function buildLeaveCalendarGrid(params: {
         }
       } else {
         // Always track all active leaves for full department headcount (Phòng kỹ thuật : X/34)
-        if (isActiveEmployeeForAttendance(emp)) {
+        if (isActiveEmployeeForAttendance(emp, dateStr)) {
           onLeaveEmpIds.add(emp.id);
         }
         // Only add to displayed list if matching searchQuery (avoiding duplicate employee names per day)

@@ -13,6 +13,7 @@ import {
   FileCheck2,
   Trash2,
   AlertTriangle,
+  Loader2,
 } from 'lucide-react';
 import { Employee, LeaveRecord, WorkStatus } from '../../../types/hr';
 import {
@@ -20,6 +21,7 @@ import {
   formatDateVN,
   LEAVE_TYPE_META,
 } from '../../../utils/hrCalculations';
+import type { EmployeeActivityHistoryResult } from '../../../services/hrService';
 
 interface EmployeeProfileDrawerProps {
   employee: Employee | null;
@@ -28,6 +30,8 @@ interface EmployeeProfileDrawerProps {
   onClose: () => void;
   onEditEmployee: (emp: Employee) => void;
   onDeleteEmployee?: (emp: Employee) => void;
+  onCheckEmployeeActivity?: (emp: Employee) => Promise<EmployeeActivityHistoryResult>;
+  onQuickMarkResigned?: (emp: Employee) => Promise<void> | void;
   onInspectAttachment?: (url: string, title: string) => void;
 }
 
@@ -61,14 +65,23 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
   onClose,
   onEditEmployee,
   onDeleteEmployee,
+  onCheckEmployeeActivity,
+  onQuickMarkResigned,
   onInspectAttachment,
 }) => {
   const currentYear = new Date().getFullYear();
   const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false);
+  const [isCheckingActivity, setIsCheckingActivity] = useState(false);
+  const [deleteActivityCheck, setDeleteActivityCheck] =
+    useState<EmployeeActivityHistoryResult | null>(null);
+  const [isMarkingResigned, setIsMarkingResigned] = useState(false);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setIsConfirmDeleteOpen(false);
+    setIsCheckingActivity(false);
+    setDeleteActivityCheck(null);
+    setIsMarkingResigned(false);
   }, [employee?.id]);
 
   useEffect(() => {
@@ -320,6 +333,32 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
                   {addressDisplay}
                 </div>
               </div>
+
+              {(employee.status === 'Đã nghỉ việc' ||
+                employee.resignDate ||
+                employee.resignReason) && (
+                <div className="col-span-2 pt-2.5 border-t border-rose-200/80 bg-rose-50/70 -mx-1 px-3 py-2 rounded-lg">
+                  <div className="text-rose-700 font-bold text-[11px] uppercase tracking-wider mb-1">
+                    Thông tin nghỉ việc
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <span className="text-rose-600/80">Ngày nghỉ việc: </span>
+                      <span className="font-mono font-semibold text-rose-900">
+                        {employee.resignDate
+                          ? formatDateVN(employee.resignDate)
+                          : '-'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-rose-600/80">Lý do: </span>
+                      <span className="font-semibold text-rose-900">
+                        {(employee.resignReason || '').trim() || '-'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -463,7 +502,19 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
               <button
                 type="button"
                 data-testid="btn-drawer-delete-employee"
-                onClick={() => setIsConfirmDeleteOpen(true)}
+                onClick={async () => {
+                  setIsConfirmDeleteOpen(true);
+                  setDeleteActivityCheck(null);
+                  if (onCheckEmployeeActivity) {
+                    setIsCheckingActivity(true);
+                    try {
+                      const res = await onCheckEmployeeActivity(employee);
+                      setDeleteActivityCheck(res);
+                    } finally {
+                      setIsCheckingActivity(false);
+                    }
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-white text-red-600 hover:bg-red-50 hover:border-red-300 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -499,7 +550,7 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
         </div>
       </div>
 
-      {/* 6. Popup Xác nhận 2 lớp (Double Confirmation Dialog) */}
+      {/* 6. Popup Xác nhận 2 lớp + Kiểm tra dữ liệu lịch sử */}
       {isConfirmDeleteOpen && (
         <div
           role="alertdialog"
@@ -513,27 +564,68 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
           }}
         >
           <div
-            className="bg-white rounded-2xl border border-red-200 shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            className={`bg-white rounded-2xl border shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150 ${
+              deleteActivityCheck?.hasActivity
+                ? 'border-amber-200'
+                : 'border-red-200'
+            }`}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 bg-red-50/70 border-b border-red-100 flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+            <div
+              className={`px-5 py-4 border-b flex items-center gap-2.5 ${
+                deleteActivityCheck?.hasActivity
+                  ? 'bg-amber-50/80 border-amber-100'
+                  : 'bg-red-50/70 border-red-100'
+              }`}
+            >
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  deleteActivityCheck?.hasActivity
+                    ? 'bg-amber-100 text-amber-700'
+                    : 'bg-red-100 text-red-600'
+                }`}
+              >
                 <AlertTriangle className="w-5 h-5" />
               </div>
               <h4
                 id="confirm-delete-emp-title"
                 className="text-sm sm:text-base font-bold text-slate-900"
               >
-                ⚠️ Xác nhận xóa dữ liệu
+                {deleteActivityCheck?.hasActivity
+                  ? 'Không thể xóa vĩnh viễn nhân sự'
+                  : '⚠️ Xác nhận xóa dữ liệu'}
               </h4>
             </div>
 
-            <div className="p-5 text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Bạn có chắc chắn muốn xóa toàn bộ hồ sơ của nhân sự{' '}
-              <strong className="font-bold text-slate-900">
-                {employee.fullName}
-              </strong>
-              ? Thao tác này là vĩnh viễn và không thể hoàn tác.
+            <div className="p-5 text-xs sm:text-sm text-slate-600 leading-relaxed space-y-2.5">
+              {isCheckingActivity ? (
+                <div className="flex items-center gap-2 text-slate-600 py-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0D9488]" />
+                  <span>Đang kiểm tra dữ liệu chấm công, tăng ca và đơn nghỉ...</span>
+                </div>
+              ) : deleteActivityCheck?.hasActivity ? (
+                <>
+                  <p className="text-slate-800 font-medium">
+                    Nhân sự {employee.fullName} đã có dữ liệu chấm công/tăng
+                    ca/đơn nghỉ trong lịch sử nên không thể xóa vĩnh viễn để
+                    tránh sai lệch báo cáo. Vui lòng chuyển trạng thái sang
+                    &apos;Đã nghỉ việc&apos;!
+                  </p>
+                  {deleteActivityCheck.reasons.length > 0 && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                      Dữ liệu ghi nhận: {deleteActivityCheck.reasons.join(' • ')}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p>
+                  Bạn có chắc chắn muốn xóa toàn bộ hồ sơ của nhân sự{' '}
+                  <strong className="font-bold text-slate-900">
+                    {employee.fullName}
+                  </strong>
+                  ? Thao tác này là vĩnh viễn và không thể hoàn tác.
+                </p>
+              )}
             </div>
 
             <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
@@ -544,17 +636,45 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
                 onClick={() => setIsConfirmDeleteOpen(false)}
                 className="px-4 py-2 rounded-lg border-2 border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-teal-500 shadow-xs"
               >
-                Hủy bỏ
+                {deleteActivityCheck?.hasActivity ? 'Đóng' : 'Hủy bỏ'}
               </button>
-              <button
-                type="button"
-                data-testid="btn-confirm-delete-employee"
-                onClick={handleConfirmPermanentDelete}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Xác nhận xóa</span>
-              </button>
+              {!isCheckingActivity &&
+              deleteActivityCheck?.hasActivity &&
+              onQuickMarkResigned ? (
+                <button
+                  type="button"
+                  disabled={isMarkingResigned}
+                  data-testid="btn-drawer-quick-mark-resigned"
+                  onClick={async () => {
+                    setIsMarkingResigned(true);
+                    try {
+                      await onQuickMarkResigned(employee);
+                      setIsConfirmDeleteOpen(false);
+                      onClose();
+                    } finally {
+                      setIsMarkingResigned(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                >
+                  <span>
+                    {isMarkingResigned
+                      ? 'Đang cập nhật...'
+                      : 'Chuyển sang Đã nghỉ việc ngay'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isCheckingActivity}
+                  data-testid="btn-confirm-delete-employee"
+                  onClick={handleConfirmPermanentDelete}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold transition-colors shadow-xs cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Xác nhận xóa</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

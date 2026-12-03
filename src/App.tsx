@@ -42,6 +42,7 @@ import {
 import {
   bulkCreateEmployeesInSupabase,
   bulkCreateLeaveLogsInSupabase,
+  checkEmployeeActivityHistory,
   createEmployeeInSupabase,
   createLeaveLogInSupabase,
   deleteEmployeesFromSupabase,
@@ -55,6 +56,7 @@ import {
   updateLeaveLogInSupabase,
   upsertLeaveLogsInSupabase,
 } from './services/hrService';
+import type { EmployeeActivityHistoryResult } from './services/hrService';
 import {
   clearAllDataInSupabase,
   createAppUserInSupabase,
@@ -451,6 +453,10 @@ function AppContent() {
   const [empModalDefaultDept, setEmpModalDefaultDept] = useState<string | undefined>(
     undefined
   );
+  const [blockedDeleteState, setBlockedDeleteState] = useState<{
+    employee: Employee;
+    result: EmployeeActivityHistoryResult;
+  } | null>(null);
 
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
 
@@ -804,7 +810,8 @@ function AppContent() {
   );
   const departmentDist = calculateDepartmentDistribution(
     companyEmployees,
-    effectiveGroups
+    effectiveGroups,
+    realTodayIso
   );
   const leaveTypeDist = calculateMonthlyLeaveTypeDistribution(
     companyRecords,
@@ -925,8 +932,41 @@ function AppContent() {
     );
   };
 
+  const handleCheckEmployeeActivity = async (
+    emp: Employee
+  ): Promise<EmployeeActivityHistoryResult> => {
+    return checkEmployeeActivityHistory(emp, records);
+  };
+
+  const handleQuickMarkResigned = async (emp: Employee) => {
+    if (!isAdmin) return;
+    const { id, ...rest } = emp;
+    const nextResignDate = (emp.resignDate || '').trim() || realTodayIso;
+    const nextResignReason =
+      (emp.resignReason || '').trim() || 'Tự nguyện xin nghỉ';
+    await handleSaveEmployee(
+      {
+        ...rest,
+        status: 'Đã nghỉ việc',
+        resignDate: nextResignDate,
+        resignReason: nextResignReason,
+      },
+      id
+    );
+    setBlockedDeleteState(null);
+    showToast(
+      `Đã chuyển trạng thái "${emp.fullName}" sang Đã nghỉ việc (bảo toàn 100% dữ liệu lịch sử).`
+    );
+  };
+
   const handleDeleteSingleEmployee = async (emp: Employee) => {
     if (!isAdmin) return;
+    const activity = await checkEmployeeActivityHistory(emp, records);
+    if (activity.hasActivity) {
+      setBlockedDeleteState({ employee: emp, result: activity });
+      return;
+    }
+
     localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
     setEmployees((prev) => prev.filter((e) => e.id !== emp.id));
     setRecords((prev) => prev.filter((r) => r.employeeId !== emp.id));
@@ -944,18 +984,50 @@ function AppContent() {
 
   const handleDeleteSelectedEmployees = async () => {
     if (!isAdmin || selectedEmpIds.length === 0) return;
-    localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
-    const idsToDelete = [...selectedEmpIds];
-    const idSet = new Set(idsToDelete);
-    setEmployees((prev) => prev.filter((e) => !idSet.has(e.id)));
-    setRecords((prev) => prev.filter((r) => !idSet.has(r.employeeId)));
-    setSelectedEmpIds([]);
+    const selectedEmployees = employees.filter((e) =>
+      selectedEmpIds.includes(e.id)
+    );
+    const deletableIds: string[] = [];
+    let firstBlocked: {
+      employee: Employee;
+      result: EmployeeActivityHistoryResult;
+    } | null = null;
 
-    try {
-      await deleteEmployeesFromSupabase(idsToDelete);
-      showToast(`Đã xóa ${idsToDelete.length} hồ sơ nhân sự trên Supabase Cloud.`);
-    } catch {
-      showToast(`Đã xóa ${idsToDelete.length} hồ sơ nhân sự được chọn.`);
+    for (const emp of selectedEmployees) {
+      const activity = await checkEmployeeActivityHistory(emp, records);
+      if (activity.hasActivity) {
+        if (!firstBlocked) {
+          firstBlocked = { employee: emp, result: activity };
+        }
+      } else {
+        deletableIds.push(emp.id);
+      }
+    }
+
+    if (firstBlocked && deletableIds.length === 0) {
+      setBlockedDeleteState(firstBlocked);
+      return;
+    }
+
+    if (deletableIds.length > 0) {
+      localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
+      const idSet = new Set(deletableIds);
+      setEmployees((prev) => prev.filter((e) => !idSet.has(e.id)));
+      setRecords((prev) => prev.filter((r) => !idSet.has(r.employeeId)));
+      setSelectedEmpIds((prev) => prev.filter((id) => !idSet.has(id)));
+
+      try {
+        await deleteEmployeesFromSupabase(deletableIds);
+        showToast(
+          `Đã xóa ${deletableIds.length} hồ sơ nhân sự trên Supabase Cloud.`
+        );
+      } catch {
+        showToast(`Đã xóa ${deletableIds.length} hồ sơ nhân sự được chọn.`);
+      }
+    }
+
+    if (firstBlocked) {
+      setBlockedDeleteState(firstBlocked);
     }
   };
 
@@ -1971,6 +2043,8 @@ function AppContent() {
                   setIsEmpModalOpen(true);
                 }}
                 onDeleteEmployee={isAdmin ? handleDeleteSingleEmployee : undefined}
+                onCheckEmployeeActivity={handleCheckEmployeeActivity}
+                onQuickMarkResigned={isAdmin ? handleQuickMarkResigned : undefined}
                 onInspectAttachment={(url, title) =>
                   setLightboxImage({ url, title })
                 }
@@ -1991,6 +2065,8 @@ function AppContent() {
                 onToggleSelectAll={handleToggleSelectAllEmployees}
                 onDeleteSelected={handleDeleteSelectedEmployees}
                 onDeleteSingle={handleDeleteSingleEmployee}
+                onCheckEmployeeActivity={handleCheckEmployeeActivity}
+                onQuickMarkResigned={isAdmin ? handleQuickMarkResigned : undefined}
                 onOpenAddEmployee={() => {
                   if (!isAdmin) return;
                   setEditingEmployee(null);
@@ -2355,7 +2431,58 @@ function AppContent() {
         }}
         onSave={handleSaveEmployee}
         onDelete={isAdmin ? handleDeleteSingleEmployee : undefined}
+        onCheckEmployeeActivity={handleCheckEmployeeActivity}
+        onQuickMarkResigned={isAdmin ? handleQuickMarkResigned : undefined}
       />
+
+      {blockedDeleteState && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          className="fixed inset-0 z-60 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setBlockedDeleteState(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-amber-200 shadow-2xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-amber-50/80 border-b border-amber-100">
+              <h4 className="text-sm sm:text-base font-bold text-slate-900">
+                Không thể xóa vĩnh viễn nhân sự
+              </h4>
+            </div>
+            <div className="p-5 text-xs sm:text-sm text-slate-700 leading-relaxed space-y-2.5">
+              <p className="font-medium text-slate-800">
+                Nhân sự {blockedDeleteState.employee.fullName} đã có dữ liệu chấm
+                công/tăng ca/đơn nghỉ trong lịch sử nên không thể xóa vĩnh viễn để
+                tránh sai lệch báo cáo. Vui lòng chuyển trạng thái sang &apos;Đã
+                nghỉ việc&apos;!
+              </p>
+              {blockedDeleteState.result.reasons.length > 0 && (
+                <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+                  Dữ liệu ghi nhận: {blockedDeleteState.result.reasons.join(' • ')}
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setBlockedDeleteState(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickMarkResigned(blockedDeleteState.employee)}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Chuyển sang Đã nghỉ việc ngay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <GroupManageModal
         isOpen={isGroupModalOpen}

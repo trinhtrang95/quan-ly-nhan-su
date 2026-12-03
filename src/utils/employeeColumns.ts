@@ -615,9 +615,9 @@ export function getEmployeeColumnTextValue(
     case 'status':
       return (emp.status || 'Đang làm việc').trim() || '-';
     case 'resignDate':
-      return '-';
+      return emp.resignDate ? formatDateVN(emp.resignDate) : '-';
     case 'resignReason':
-      return emp.status === 'Đã nghỉ việc' ? 'Theo nguyện vọng cá nhân' : '-';
+      return (emp.resignReason || '').trim() || '-';
     case 'gender':
       return (emp.gender || '').trim() || '-';
     case 'dob':

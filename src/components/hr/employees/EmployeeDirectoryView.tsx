@@ -17,10 +17,12 @@ import { DepartmentGroup, Employee, LeaveRecord } from '../../../types/hr';
 import {
   EmployeeSortField,
   filterEmployees,
+  formatDateVN,
   getDepartmentPriorityRank,
   SortDirection,
   sortEmployees,
 } from '../../../utils/hrCalculations';
+import type { EmployeeActivityHistoryResult } from '../../../services/hrService';
 import {
   ALL_EMPLOYEE_COLUMNS,
   calculateSeniorityLabel,
@@ -70,6 +72,8 @@ interface EmployeeDirectoryViewProps {
   ) => void;
   onDownloadTemplate: () => void;
   onImportExcelFile: (file: File) => void;
+  onCheckEmployeeActivity?: (emp: Employee) => Promise<EmployeeActivityHistoryResult>;
+  onQuickMarkResigned?: (emp: Employee) => Promise<void> | void;
   onInspectAttachment?: (url: string, title: string) => void;
 }
 
@@ -89,11 +93,13 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
   onExportExcel,
   onDownloadTemplate,
   onImportExcelFile,
+  onCheckEmployeeActivity,
+  onQuickMarkResigned,
   onInspectAttachment,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
-  const [genderStatusFilter, setGenderStatusFilter] = useState('ALL');
+  const [genderStatusFilter, setGenderStatusFilter] = useState('ACTIVE');
   const [sortField, setSortField] = useState<EmployeeSortField>(null);
   const [sortDirection, setSortDirection] = useState<SortDirection>(null);
   const [drawerEmployeeId, setDrawerEmployeeId] = useState<string | null>(null);
@@ -289,6 +295,11 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
         : 'text-left';
 
     if (col.id === 'status') {
+      const showResignSubDate =
+        (genderStatusFilter === 'Đã nghỉ việc' ||
+          genderStatusFilter === 'ALL') &&
+        emp.status === 'Đã nghỉ việc' &&
+        Boolean(emp.resignDate);
       return (
         <td
           key={col.id}
@@ -296,7 +307,14 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
             shouldExpand ? 'w-auto' : ''
           }`}
         >
-          {renderStatusBadge(emp.status)}
+          <div className="inline-flex flex-col items-center">
+            {renderStatusBadge(emp.status)}
+            {showResignSubDate && emp.resignDate && (
+              <span className="text-[10px] font-mono text-rose-600 mt-0.5">
+                Ngày nghỉ: {formatDateVN(emp.resignDate)}
+              </span>
+            )}
+          </div>
         </td>
       );
     }
@@ -466,32 +484,33 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
             <select
               value={genderStatusFilter}
               onChange={(e) => setGenderStatusFilter(e.target.value)}
-              aria-label="Lọc theo Giới tính hoặc Trạng thái"
-              className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[200px]"
+              aria-label="Lọc theo Trạng thái hoặc Giới tính"
+              className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[205px]"
             >
-              <option value="ALL">Tất cả Giới tính / Trạng thái</option>
+              <option value="ACTIVE">Đang làm việc (Mặc định)</option>
+              <option value="Đã nghỉ việc">Đã nghỉ việc</option>
+              <option value="ALL">Tất cả nhân sự</option>
               <optgroup label="Theo Giới tính">
                 <option value="Nam">Giới tính: Nam</option>
                 <option value="Nữ">Giới tính: Nữ</option>
               </optgroup>
-              <optgroup label="Theo Trạng thái làm việc">
+              <optgroup label="Trạng thái chi tiết">
                 <option value="Đang làm việc">Đang làm việc</option>
-                <option value="Tạm nghỉ">Tạm nghỉ</option>
                 <option value="Đang thử việc">Đang thử việc</option>
+                <option value="Tạm nghỉ">Tạm nghỉ</option>
                 <option value="Nghỉ thai sản">Nghỉ thai sản</option>
-                <option value="Đã nghỉ việc">Đã nghỉ việc</option>
               </optgroup>
             </select>
 
             {(searchQuery ||
               departmentFilter !== 'ALL' ||
-              genderStatusFilter !== 'ALL') && (
+              genderStatusFilter !== 'ACTIVE') && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
                   setDepartmentFilter('ALL');
-                  setGenderStatusFilter('ALL');
+                  setGenderStatusFilter('ACTIVE');
                 }}
                 aria-label="Đặt lại bộ lọc"
                 title="Đặt lại bộ lọc"
@@ -869,6 +888,8 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
         onClose={() => setDrawerEmployeeId(null)}
         onEditEmployee={onOpenEditEmployee}
         onDeleteEmployee={onDeleteSingle}
+        onCheckEmployeeActivity={onCheckEmployeeActivity}
+        onQuickMarkResigned={onQuickMarkResigned}
         onInspectAttachment={onInspectAttachment}
       />
     </div>

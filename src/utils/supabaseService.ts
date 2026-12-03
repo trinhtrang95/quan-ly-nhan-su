@@ -20,7 +20,7 @@ import {
   INITIAL_POSITIONS,
   INITIAL_USER_ACCOUNTS,
 } from '../data/mockData';
-import { formatDateVN, LEAVE_TYPE_META } from './hrCalculations';
+import { formatDateVN, LEAVE_TYPE_META, loadLeaveBalancesMap } from './hrCalculations';
 import { partitionLeaveRecordsForUpsert } from './leaveExcelImport';
 
 function resolveEnvVar(key: string, defaultVal: string): string {
@@ -162,6 +162,8 @@ export interface SupabaseEmployeeRow {
   carried_over_leave?: number | null;
   opening_used_leave?: number | null;
   status: string | null;
+  resign_date?: string | null;
+  resign_reason?: string | null;
   company_id?: string | null;
   created_at?: string;
 }
@@ -475,11 +477,15 @@ const OPENING_LEAVE_META_PREFIX = ' <!--LEAVE_OPENING:';
 const OPENING_LEAVE_META_SUFFIX = '-->';
 const SHORT_NAME_META_PREFIX = ' <!--SHORT_NAME:';
 const SHORT_NAME_META_SUFFIX = '-->';
+const RESIGN_META_PREFIX = ' <!--RESIGN_META:';
+const RESIGN_META_SUFFIX = '-->';
 
 export interface EmployeeOpeningLeaveMeta {
   carriedOverLeave?: number;
   openingUsedLeave?: number;
   shortName?: string;
+  resignDate?: string;
+  resignReason?: string;
 }
 
 export function packPhoneWithFamilyInfo(
@@ -490,6 +496,8 @@ export function packPhoneWithFamilyInfo(
   const cleanPhone = (phone || '').trim();
   const cleanFamily = (familyInfo || '').trim();
   const cleanShortName = (openingBalances?.shortName || '').trim();
+  const cleanResignDate = (openingBalances?.resignDate || '').trim();
+  const cleanResignReason = (openingBalances?.resignReason || '').trim();
 
   const openingPayload: { c?: number; u?: number } = {};
   if (
@@ -506,7 +514,18 @@ export function packPhoneWithFamilyInfo(
   }
   const hasOpeningMeta = Object.keys(openingPayload).length > 0;
 
-  if (!cleanPhone && !cleanFamily && !hasOpeningMeta && !cleanShortName) {
+  const resignPayload: { d?: string; r?: string } = {};
+  if (cleanResignDate) resignPayload.d = cleanResignDate;
+  if (cleanResignReason) resignPayload.r = cleanResignReason;
+  const hasResignMeta = Object.keys(resignPayload).length > 0;
+
+  if (
+    !cleanPhone &&
+    !cleanFamily &&
+    !hasOpeningMeta &&
+    !cleanShortName &&
+    !hasResignMeta
+  ) {
     return null;
   }
 
@@ -522,6 +541,11 @@ export function packPhoneWithFamilyInfo(
   if (cleanShortName) {
     packed += `${SHORT_NAME_META_PREFIX}${cleanShortName}${SHORT_NAME_META_SUFFIX}`;
   }
+  if (hasResignMeta) {
+    packed += `${RESIGN_META_PREFIX}${JSON.stringify(
+      resignPayload
+    )}${RESIGN_META_SUFFIX}`;
+  }
   return packed;
 }
 
@@ -531,6 +555,8 @@ export function unpackPhoneWithFamilyInfo(rawPhone?: string | null): {
   carriedOverLeave?: number;
   openingUsedLeave?: number;
   shortName?: string;
+  resignDate?: string;
+  resignReason?: string;
 } {
   if (!rawPhone) return { phone: '', familyInfo: '' };
 
@@ -538,6 +564,29 @@ export function unpackPhoneWithFamilyInfo(rawPhone?: string | null): {
   let carriedOverLeave: number | undefined;
   let openingUsedLeave: number | undefined;
   let shortName: string | undefined;
+  let resignDate: string | undefined;
+  let resignReason: string | undefined;
+
+  const resignMatch = working.match(
+    /\s*<!--RESIGN_META:([\s\S]*?)-->/
+  );
+  if (resignMatch) {
+    try {
+      const parsed = JSON.parse(resignMatch[1]) as {
+        d?: unknown;
+        r?: unknown;
+      };
+      if (typeof parsed?.d === 'string' && parsed.d.trim()) {
+        resignDate = parsed.d.trim();
+      }
+      if (typeof parsed?.r === 'string' && parsed.r.trim()) {
+        resignReason = parsed.r.trim();
+      }
+    } catch {
+      // Ignore malformed resign metadata
+    }
+    working = working.replace(resignMatch[0], '');
+  }
 
   const shortNameMatch = working.match(
     /\s*<!--SHORT_NAME:([\s\S]*?)-->/
@@ -579,6 +628,8 @@ export function unpackPhoneWithFamilyInfo(rawPhone?: string | null): {
       ...(carriedOverLeave !== undefined ? { carriedOverLeave } : {}),
       ...(openingUsedLeave !== undefined ? { openingUsedLeave } : {}),
       ...(shortName ? { shortName } : {}),
+      ...(resignDate ? { resignDate } : {}),
+      ...(resignReason ? { resignReason } : {}),
     };
   }
   const phone = working.slice(0, idx).trim();
@@ -596,6 +647,8 @@ export function unpackPhoneWithFamilyInfo(rawPhone?: string | null): {
     ...(carriedOverLeave !== undefined ? { carriedOverLeave } : {}),
     ...(openingUsedLeave !== undefined ? { openingUsedLeave } : {}),
     ...(shortName ? { shortName } : {}),
+    ...(resignDate ? { resignDate } : {}),
+    ...(resignReason ? { resignReason } : {}),
   };
 }
 
@@ -616,6 +669,8 @@ export function mapSupabaseRowToEmployee(row: SupabaseEmployeeRow): Employee {
     carriedOverLeave: unpackedCarriedOver,
     openingUsedLeave: unpackedOpeningUsed,
     shortName: unpackedShortName,
+    resignDate: unpackedResignDate,
+    resignReason: unpackedResignReason,
   } = unpackPhoneWithFamilyInfo(row.phone);
 
   const carriedOverLeave =
@@ -633,6 +688,10 @@ export function mapSupabaseRowToEmployee(row: SupabaseEmployeeRow): Employee {
       id: String(row.id),
       employeeCode: row.employee_code,
     });
+  const resolvedResignDate =
+    (row.resign_date || '').trim() || unpackedResignDate || '';
+  const resolvedResignReason =
+    (row.resign_reason || '').trim() || unpackedResignReason || '';
 
   return {
     id: String(row.id),
@@ -658,6 +717,8 @@ export function mapSupabaseRowToEmployee(row: SupabaseEmployeeRow): Employee {
     ...(carriedOverLeave !== undefined ? { carriedOverLeave } : {}),
     ...(openingUsedLeave !== undefined ? { openingUsedLeave } : {}),
     status: (row.status as WorkStatus) || 'Đang làm việc',
+    ...(resolvedResignDate ? { resignDate: resolvedResignDate } : {}),
+    ...(resolvedResignReason ? { resignReason: resolvedResignReason } : {}),
     avatarUrl:
       row.avatar_url || createAvatarSvgDataUri(initials, '#0F232E', '#0D9488'),
   };
@@ -1784,35 +1845,60 @@ export async function restoreFromBackupInSupabase(
 
   try {
     if (backupEmployees.length > 0) {
-      const empPayloads = backupEmployees.map((emp) => ({
-        employee_code: emp.employeeCode,
-        full_name: emp.fullName,
-        dob: emp.dob || null,
-        gender: emp.gender || null,
-        cccd: emp.cccd || null,
-        cccd_date: emp.cccdDate || null,
-        phone: packPhoneWithFamilyInfo(emp.phone, emp.familyInfo, {
-          carriedOverLeave: emp.carriedOverLeave,
-          openingUsedLeave: emp.openingUsedLeave,
-        }),
-        address: emp.address || null,
-        department: emp.department || null,
-        position: emp.position || null,
-        join_date: emp.joinDate || null,
-        avatar_url: emp.avatarUrl || null,
-        annual_leave_quota: emp.standardAnnualLeave,
-        status: emp.status,
-        company_id: emp.companyId || targetCompId,
-      }));
+      const empPayloads = backupEmployees.map((emp) => {
+        const isResigned = emp.status === 'Đã nghỉ việc';
+        const resignDate = isResigned ? (emp.resignDate || '').trim() : '';
+        const resignReason = isResigned ? (emp.resignReason || '').trim() : '';
+        return {
+          employee_code: emp.employeeCode,
+          full_name: emp.fullName,
+          dob: emp.dob || null,
+          gender: emp.gender || null,
+          cccd: emp.cccd || null,
+          cccd_date: emp.cccdDate || null,
+          phone: packPhoneWithFamilyInfo(emp.phone, emp.familyInfo, {
+            carriedOverLeave: emp.carriedOverLeave,
+            openingUsedLeave: emp.openingUsedLeave,
+            shortName: emp.shortName,
+            resignDate: resignDate || undefined,
+            resignReason: resignReason || undefined,
+          }),
+          address: emp.address || null,
+          department: emp.department || null,
+          position: emp.position || null,
+          join_date: emp.joinDate || null,
+          avatar_url: emp.avatarUrl || null,
+          annual_leave_quota: emp.standardAnnualLeave,
+          status: emp.status,
+          resign_date: resignDate || null,
+          resign_reason: resignReason || null,
+          company_id: emp.companyId || targetCompId,
+        };
+      });
 
-      const insertedEmps = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-        'employees?select=*',
-        {
-          method: 'POST',
-          headers: { Prefer: 'return=representation' },
-          body: JSON.stringify(empPayloads),
-        }
-      );
+      let insertedEmps: SupabaseEmployeeRow[] | null = null;
+      try {
+        insertedEmps = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+          'employees?select=*',
+          {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(empPayloads),
+          }
+        );
+      } catch {
+        const legacyPayloads = empPayloads.map(
+          ({ resign_date: _d, resign_reason: _r, ...rest }) => rest
+        );
+        insertedEmps = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+          'employees?select=*',
+          {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(legacyPayloads),
+          }
+        );
+      }
       if (insertedEmps) {
         finalEmployees = insertedEmps.map(mapSupabaseRowToEmployee);
       }
@@ -1902,17 +1988,11 @@ export async function restoreFromBackupInSupabase(
 /* ============================================================================
    EMPLOYEES & LEAVE LOGS CRUD
 ============================================================================ */
-/**
- * Inserts a new employee into Supabase `employees`
- */
-export async function createEmployeeInSupabase(
-  empData: Omit<Employee, 'id'>
-): Promise<Employee> {
-  saveEmployeeShortNameToStorage(
-    { employeeCode: empData.employeeCode },
-    empData.shortName
-  );
-  const payload = {
+function buildEmployeeDbPayload(empData: Omit<Employee, 'id'>) {
+  const isResigned = empData.status === 'Đã nghỉ việc';
+  const resignDate = isResigned ? (empData.resignDate || '').trim() : '';
+  const resignReason = isResigned ? (empData.resignReason || '').trim() : '';
+  return {
     employee_code: empData.employeeCode,
     full_name: empData.fullName,
     dob: empData.dob || null,
@@ -1923,6 +2003,8 @@ export async function createEmployeeInSupabase(
       carriedOverLeave: empData.carriedOverLeave,
       openingUsedLeave: empData.openingUsedLeave,
       shortName: empData.shortName,
+      resignDate: resignDate || undefined,
+      resignReason: resignReason || undefined,
     }),
     address: empData.address || null,
     department: empData.department || null,
@@ -1931,17 +2013,47 @@ export async function createEmployeeInSupabase(
     avatar_url: empData.avatarUrl || null,
     annual_leave_quota: empData.standardAnnualLeave,
     status: empData.status,
+    resign_date: resignDate || null,
+    resign_reason: resignReason || null,
+  };
+}
+
+/**
+ * Inserts a new employee into Supabase `employees`
+ */
+export async function createEmployeeInSupabase(
+  empData: Omit<Employee, 'id'>
+): Promise<Employee> {
+  saveEmployeeShortNameToStorage(
+    { employeeCode: empData.employeeCode },
+    empData.shortName
+  );
+  const fullPayload = {
+    ...buildEmployeeDbPayload(empData),
     company_id: empData.companyId || null,
   };
 
-  const rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-    'employees?select=*',
-    {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify([payload]),
-    }
-  );
+  let rows: SupabaseEmployeeRow[] | null = null;
+  try {
+    rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+      'employees?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([fullPayload]),
+      }
+    );
+  } catch {
+    const { resign_date: _d, resign_reason: _r, ...legacyPayload } = fullPayload;
+    rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+      'employees?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([legacyPayload]),
+      }
+    );
+  }
 
   if (!rows || rows.length === 0) {
     throw new Error('Failed to insert employee into Supabase');
@@ -1970,35 +2082,33 @@ export async function bulkCreateEmployeesInSupabase(
     }
   });
   const payloads = empList.map((empData) => ({
-    employee_code: empData.employeeCode,
-    full_name: empData.fullName,
-    dob: empData.dob || null,
-    gender: empData.gender || null,
-    cccd: empData.cccd || null,
-    cccd_date: empData.cccdDate || null,
-    phone: packPhoneWithFamilyInfo(empData.phone, empData.familyInfo, {
-      carriedOverLeave: empData.carriedOverLeave,
-      openingUsedLeave: empData.openingUsedLeave,
-      shortName: empData.shortName,
-    }),
-    address: empData.address || null,
-    department: empData.department || null,
-    position: empData.position || null,
-    join_date: empData.joinDate || null,
-    avatar_url: empData.avatarUrl || null,
-    annual_leave_quota: empData.standardAnnualLeave,
-    status: empData.status,
+    ...buildEmployeeDbPayload(empData),
     company_id: empData.companyId || null,
   }));
 
-  const rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-    'employees?select=*',
-    {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify(payloads),
-    }
-  );
+  let rows: SupabaseEmployeeRow[] | null = null;
+  try {
+    rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+      'employees?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(payloads),
+      }
+    );
+  } catch {
+    const legacyPayloads = payloads.map(
+      ({ resign_date: _d, resign_reason: _r, ...rest }) => rest
+    );
+    rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+      'employees?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(legacyPayloads),
+      }
+    );
+  }
 
   return (rows || []).map(mapSupabaseRowToEmployee);
 }
@@ -2015,37 +2125,33 @@ export async function updateEmployeeInSupabase(
     empData.shortName
   );
   const payload: Record<string, unknown> = {
-    employee_code: empData.employeeCode,
-    full_name: empData.fullName,
-    dob: empData.dob || null,
-    gender: empData.gender || null,
-    cccd: empData.cccd || null,
-    cccd_date: empData.cccdDate || null,
-    phone: packPhoneWithFamilyInfo(empData.phone, empData.familyInfo, {
-      carriedOverLeave: empData.carriedOverLeave,
-      openingUsedLeave: empData.openingUsedLeave,
-      shortName: empData.shortName,
-    }),
-    address: empData.address || null,
-    department: empData.department || null,
-    position: empData.position || null,
-    join_date: empData.joinDate || null,
-    avatar_url: empData.avatarUrl || null,
-    annual_leave_quota: empData.standardAnnualLeave,
-    status: empData.status,
+    ...buildEmployeeDbPayload(empData),
   };
   if (empData.companyId !== undefined) {
     payload.company_id = empData.companyId;
   }
 
-  const rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-    `employees?id=eq.${encodeURIComponent(id)}&select=*`,
-    {
-      method: 'PATCH',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify(payload),
-    }
-  );
+  let rows: SupabaseEmployeeRow[] | null = null;
+  try {
+    rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+      `employees?id=eq.${encodeURIComponent(id)}&select=*`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(payload),
+      }
+    );
+  } catch {
+    const { resign_date: _d, resign_reason: _r, ...legacyPayload } = payload;
+    rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
+      `employees?id=eq.${encodeURIComponent(id)}&select=*`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(legacyPayload),
+      }
+    );
+  }
 
   if (!rows || rows.length === 0) {
     throw new Error('Failed to update employee in Supabase');
@@ -2835,4 +2941,292 @@ export async function insertOvertimeRecords(
     created_at: new Date().toISOString(),
   }));
 }
+
+export interface EmployeeActivityHistoryResult {
+  hasActivity: boolean;
+  reasons: string[];
+  leaveLogCount: number;
+  overtimeItemCount: number;
+  leaveBalanceCount: number;
+}
+
+/**
+ * Kiểm tra nhân sự đã từng có phát sinh dữ liệu lịch sử hay chưa
+ * (`overtime_form_items` / `overtime_records`, `leave_logs`, `leave_balances`).
+ * Nếu đã có phát sinh, KHÔNG cho phép xóa cứng để bảo toàn 100% báo cáo quá khứ.
+ */
+export async function checkEmployeeActivityHistory(
+  employee: Pick<
+    Employee,
+    | 'id'
+    | 'employeeCode'
+    | 'fullName'
+    | 'carriedOverLeave'
+    | 'openingUsedLeave'
+  >,
+  localLeaveRecords: LeaveRecord[] = []
+): Promise<EmployeeActivityHistoryResult> {
+  const empId = String(employee.id || '').trim();
+  const empCode = String(employee.employeeCode || '').trim();
+  const empCodeUpper = empCode.toUpperCase();
+
+  // 1. Check leave_logs (local state + Supabase)
+  const localLeaveIds = new Set<string>();
+  for (const r of localLeaveRecords) {
+    if (r.employeeId === empId) {
+      localLeaveIds.add(r.id);
+    }
+  }
+  let remoteLeaveCount = 0;
+  if (empId) {
+    try {
+      let rows: Array<{ id: string; deleted_at?: string | null }> = [];
+      try {
+        rows = await supabaseRestFetch<
+          Array<{ id: string; deleted_at?: string | null }>
+        >(
+          `leave_logs?employee_id=eq.${encodeURIComponent(
+            empId
+          )}&select=id,deleted_at`
+        );
+      } catch {
+        rows = await supabaseRestFetch<Array<{ id: string }>>(
+          `leave_logs?employee_id=eq.${encodeURIComponent(empId)}&select=id`
+        );
+      }
+      const activeRemote = (rows || []).filter((r) => !r.deleted_at);
+      for (const r of activeRemote) {
+        localLeaveIds.add(r.id);
+      }
+      remoteLeaveCount = activeRemote.length;
+    } catch {
+      // Offline / network fallback relies on localLeaveRecords
+    }
+  }
+  const leaveLogCount = Math.max(localLeaveIds.size, remoteLeaveCount);
+
+  // 2. Check overtime_form_items (+ parent overtime_forms) + overtime_records + local fallback
+  let overtimeItemCount = 0;
+  try {
+    const matchedOtItems = new Map<
+      string,
+      { id: string; form_id?: string | null; deleted_at?: string | null }
+    >();
+
+    const fetchOtItemsByFilter = async (
+      filter: string
+    ): Promise<
+      Array<{ id: string; form_id?: string | null; deleted_at?: string | null }>
+    > => {
+      try {
+        return await supabaseRestFetch<
+          Array<{ id: string; form_id?: string | null; deleted_at?: string | null }>
+        >(`overtime_form_items?${filter}&select=id,form_id,deleted_at`);
+      } catch {
+        return await supabaseRestFetch<
+          Array<{ id: string; form_id?: string | null; deleted_at?: string | null }>
+        >(`overtime_form_items?${filter}&select=id,form_id`);
+      }
+    };
+
+    if (empId) {
+      const byId = await fetchOtItemsByFilter(
+        `employee_id=eq.${encodeURIComponent(empId)}`
+      ).catch(() => []);
+      for (const row of byId || []) {
+        if (!row.deleted_at) matchedOtItems.set(row.id, row);
+      }
+    }
+    if (empCode) {
+      const byCode = await fetchOtItemsByFilter(
+        `employee_code=eq.${encodeURIComponent(empCode)}`
+      ).catch(() => []);
+      for (const row of byCode || []) {
+        if (!row.deleted_at) matchedOtItems.set(row.id, row);
+      }
+    }
+
+    if (matchedOtItems.size > 0) {
+      const formIds = Array.from(
+        new Set(
+          Array.from(matchedOtItems.values())
+            .map((it) => it.form_id)
+            .filter((fid): fid is string => Boolean(fid))
+        )
+      );
+      if (formIds.length > 0) {
+        try {
+          const inClause = `(${formIds.map((fid) => `"${fid}"`).join(',')})`;
+          const forms = await supabaseRestFetch<
+            Array<{ id: string; deleted_at?: string | null }>
+          >(
+            `overtime_forms?id=in.${encodeURIComponent(
+              inClause
+            )}&select=id,deleted_at`
+          );
+          const deletedFormIds = new Set(
+            (forms || []).filter((f) => Boolean(f.deleted_at)).map((f) => f.id)
+          );
+          overtimeItemCount += Array.from(matchedOtItems.values()).filter(
+            (it) => !it.form_id || !deletedFormIds.has(it.form_id)
+          ).length;
+        } catch {
+          overtimeItemCount += matchedOtItems.size;
+        }
+      } else {
+        overtimeItemCount += matchedOtItems.size;
+      }
+    }
+  } catch {
+    // Ignore network error
+  }
+
+  // Also check flattened overtime_records table if available
+  if (empId) {
+    try {
+      const otRecs = await supabaseRestFetch<
+        Array<{ id: string; deleted_at?: string | null; is_deleted?: boolean }>
+      >(
+        `overtime_records?employee_id=eq.${encodeURIComponent(
+          empId
+        )}&select=id,deleted_at,is_deleted`
+      );
+      const activeRecs = (otRecs || []).filter(
+        (r) => !r.deleted_at && !r.is_deleted
+      );
+      if (activeRecs.length > overtimeItemCount) {
+        overtimeItemCount = activeRecs.length;
+      }
+    } catch {
+      // Table may not exist in all environments
+    }
+  }
+
+  // Check localStorage fallback for overtime forms & overtime_records
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const localFormsRaw = window.localStorage.getItem(
+        'hr_pro_overtime_forms_v1'
+      );
+      if (localFormsRaw) {
+        const localForms = JSON.parse(localFormsRaw) as Array<{
+          deleted_at?: string | null;
+          items?: Array<{
+            employee_id?: string;
+            employee_code?: string;
+            deleted_at?: string | null;
+          }>;
+        }>;
+        if (Array.isArray(localForms)) {
+          let localItems = 0;
+          for (const f of localForms) {
+            if (f?.deleted_at) continue;
+            for (const item of f?.items || []) {
+              if (item?.deleted_at) continue;
+              if (
+                (empId && item.employee_id === empId) ||
+                (empCodeUpper &&
+                  (item.employee_code || '').trim().toUpperCase() === empCodeUpper)
+              ) {
+                localItems += 1;
+              }
+            }
+          }
+          if (localItems > overtimeItemCount) {
+            overtimeItemCount = localItems;
+          }
+        }
+      }
+
+      const localOtRecsRaw = window.localStorage.getItem(
+        'hr_pro_overtime_records_v2'
+      );
+      if (localOtRecsRaw) {
+        const localOtRecs = JSON.parse(localOtRecsRaw) as OvertimeRecord[];
+        if (Array.isArray(localOtRecs)) {
+          const matchedLocalRecs = localOtRecs.filter(
+            (r) =>
+              !r.deleted_at &&
+              !r.is_deleted &&
+              ((empId && r.employee_id === empId) ||
+                (empCodeUpper &&
+                  (r.employee_code || '').trim().toUpperCase() === empCodeUpper))
+          ).length;
+          if (matchedLocalRecs > overtimeItemCount) {
+            overtimeItemCount = matchedLocalRecs;
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  // 3. Check leave_balances (Supabase optional table + localStorage map + employee opening meta)
+  let leaveBalanceCount = 0;
+  try {
+    if (empId) {
+      const balById = await supabaseRestFetch<Array<{ id: string }>>(
+        `leave_balances?employee_id=eq.${encodeURIComponent(empId)}&select=id`
+      ).catch(() => []);
+      leaveBalanceCount += (balById || []).length;
+    }
+    if (leaveBalanceCount === 0 && empCode) {
+      const balByCode = await supabaseRestFetch<Array<{ id: string }>>(
+        `leave_balances?employee_code=eq.${encodeURIComponent(
+          empCode
+        )}&select=id`
+      ).catch(() => []);
+      leaveBalanceCount += (balByCode || []).length;
+    }
+  } catch {
+    // Table may not exist
+  }
+
+  try {
+    const balMap = loadLeaveBalancesMap();
+    const localBal =
+      (empCodeUpper ? balMap[empCodeUpper] : undefined) ||
+      (empId ? balMap[empId] : undefined);
+    if (
+      localBal &&
+      (Number(localBal.carried_over || 0) > 0 ||
+        Number(localBal.used_leave || 0) > 0)
+    ) {
+      leaveBalanceCount = Math.max(leaveBalanceCount, 1);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (
+    (typeof employee.carriedOverLeave === 'number' &&
+      employee.carriedOverLeave > 0) ||
+    (typeof employee.openingUsedLeave === 'number' &&
+      employee.openingUsedLeave > 0)
+  ) {
+    leaveBalanceCount = Math.max(leaveBalanceCount, 1);
+  }
+
+  const reasons: string[] = [];
+  if (leaveLogCount > 0) {
+    reasons.push(`${leaveLogCount} đơn nghỉ phép / đi muộn`);
+  }
+  if (overtimeItemCount > 0) {
+    reasons.push(`${overtimeItemCount} lượt tăng ca`);
+  }
+  if (leaveBalanceCount > 0) {
+    reasons.push('Dữ liệu chốt số dư phép năm');
+  }
+
+  return {
+    hasActivity:
+      leaveLogCount > 0 || overtimeItemCount > 0 || leaveBalanceCount > 0,
+    reasons,
+    leaveLogCount,
+    overtimeItemCount,
+    leaveBalanceCount,
+  };
+}
+
 

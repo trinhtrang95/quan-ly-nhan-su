@@ -446,7 +446,17 @@ export function groupKpiCategories(items: DepartmentKpiItem[]): KpiCategoryTab[]
   return Array.from(map.values());
 }
 
-function isEmployeeActiveForKpi(emp: Employee): boolean {
+function isEmployeeActiveForKpi(
+  emp: Employee,
+  periodStartIso?: string
+): boolean {
+  if (emp.status === 'Đã nghỉ việc') {
+    const resignIso = normalizeDateIso(emp.resignDate);
+    if (periodStartIso && resignIso) {
+      return resignIso >= periodStartIso;
+    }
+    return false;
+  }
   return emp.status === 'Đang làm việc' || emp.status === 'Đang thử việc';
 }
 
@@ -920,7 +930,9 @@ export function calculateWorkHoursAllocation(params: {
     departmentFilter === 'ALL' ? '' : departmentFilter
   );
 
-  const activeEmployees = (employees || []).filter(isEmployeeActiveForKpi);
+  const activeEmployees = (employees || []).filter((emp) =>
+    isEmployeeActiveForKpi(emp, startDate)
+  );
 
   // Build quick lookup maps for OT items referencing employees
   const empById = new Map<string, Employee>();
@@ -1252,15 +1264,18 @@ export function calculateWorkHoursAllocation(params: {
     const dept = (emp.department || 'Chưa phân nhóm').trim() || 'Chưa phân nhóm';
     const subject = classifyEmployeeSubject(emp.position);
     const joinIso = normalizeDateIso(emp.joinDate || emp.join_date);
+    const resignIso =
+      emp.status === 'Đã nghỉ việc' ? normalizeDateIso(emp.resignDate) : '';
     const empDeductedLeaves = deductedLeavesByEmp.get(emp.id) || [];
     const empLateRecords = lateEarlyByEmp.get(emp.id) || [];
     const empOtMap = otWinnersByMemberDate.get(emp.id);
 
-    // Full-period standard admin hours (Mon-Sat non-holiday >= joinDate) for OT Allowance Budget
+    // Full-period standard admin hours (Mon-Sat non-holiday >= joinDate and <= resignDate) for OT Allowance Budget
     let empFullPeriodStdAdmin = 0;
     for (const isoDate of fullPeriodDates) {
       if (isHolidayOrSundayDate(isoDate)) continue;
       if (joinIso && isoDate < joinIso) continue;
+      if (resignIso && isoDate > resignIso) continue;
       empFullPeriodStdAdmin += 8;
     }
 
@@ -1282,8 +1297,8 @@ export function calculateWorkHoursAllocation(params: {
         continue;
       }
 
-      // Mon-Sat regular working day: check joinDate first
-      if (joinIso && isoDate < joinIso) {
+      // Mon-Sat regular working day: check joinDate / resignDate first
+      if ((joinIso && isoDate < joinIso) || (resignIso && isoDate > resignIso)) {
         empOt150Raw += rawOtHours;
         continue;
       }

@@ -164,6 +164,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 }) => {
   const reasonDropdownRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
+  const wasPrevDayMultiGroupRef = useRef(false);
   const lastEditSeedRef = useRef<OvertimeGroupEditSeed | null>(null);
   const [activeEditSeed, setActiveEditSeed] =
     useState<OvertimeGroupEditSeed | null>(editSeed);
@@ -295,6 +296,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   useEffect(() => {
     if (!isOpen) {
       wasOpenRef.current = false;
+      wasPrevDayMultiGroupRef.current = false;
       lastEditSeedRef.current = null;
       setSyncedPropEditSeed(null);
       setActiveEditSeed(null);
@@ -472,13 +474,17 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
   // Keep activePrevDayScope valid and promote single remaining group's config if shrinking from >=2 to 1 group
   useEffect(() => {
+    const wasMultiGroup = wasPrevDayMultiGroupRef.current;
+    wasPrevDayMultiGroupRef.current = isPrevDayMultiGroupActive;
+
     if (!isPrevDayMultiGroupActive) {
       if (isPrevDayMode && selectedDepartmentGroups.length === 1) {
         const onlyBucket = selectedDepartmentGroups[0];
         const onlyCfg = prevDayGroupConfigs[onlyBucket.groupKey];
         if (
           onlyCfg &&
-          (activePrevDayScope === onlyBucket.groupKey ||
+          (wasMultiGroup ||
+            activePrevDayScope === onlyBucket.groupKey ||
             (!reasonVi.trim() && Boolean(onlyCfg.reasonVi.trim())))
         ) {
           if (onlyCfg.startTime) {
@@ -494,6 +500,18 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           setIsKrManuallyEdited(
             Boolean(prevDayGroupKrManual[onlyBucket.groupKey])
           );
+          setPrevDayGroupConfigs((prev) => {
+            if (!prev[onlyBucket.groupKey]) return prev;
+            const next = { ...prev };
+            delete next[onlyBucket.groupKey];
+            return next;
+          });
+          setPrevDayGroupKrManual((prev) => {
+            if (!(onlyBucket.groupKey in prev)) return prev;
+            const next = { ...prev };
+            delete next[onlyBucket.groupKey];
+            return next;
+          });
         }
       }
       if (activePrevDayScope !== 'ALL') {
@@ -643,15 +661,22 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   ]);
 
   const filteredEmployees = useMemo(() => {
+    const activeSeedSet = new Set(activeEditSeed?.selectedEmployeeIds || []);
+    const selectedSet = new Set(selectedEmployeeIds);
     const normGroupKey = normalizeOvertimeGroupKey(selectedGroupFilter);
-    const subset =
-      !normGroupKey || selectedGroupFilter === 'ALL'
-        ? employees
-        : employees.filter(
-            (e) => normalizeOvertimeGroupKey(e.department) === normGroupKey
-          );
+    const subset = employees.filter((e) => {
+      if (
+        e.status === 'Đã nghỉ việc' &&
+        !activeSeedSet.has(e.id) &&
+        !selectedSet.has(e.id)
+      ) {
+        return false;
+      }
+      if (!normGroupKey || selectedGroupFilter === 'ALL') return true;
+      return normalizeOvertimeGroupKey(e.department) === normGroupKey;
+    });
     return sortEmployees(subset, null, null);
-  }, [employees, selectedGroupFilter]);
+  }, [employees, selectedGroupFilter, activeEditSeed?.selectedEmployeeIds, selectedEmployeeIds]);
 
   const selectableFilteredEmployees = useMemo(
     () =>

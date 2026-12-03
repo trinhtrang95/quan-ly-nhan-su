@@ -675,7 +675,12 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
   );
 
   const filteredEmployeesForInput = useMemo(() => {
-    const available = employees.filter((emp) => !alreadyRecordedIdsForCurrentDate.has(emp.id));
+    const selectedSet = new Set(currentSelectedEmployeeIds);
+    const available = employees.filter(
+      (emp) =>
+        (emp.status !== 'Đã nghỉ việc' || selectedSet.has(emp.id)) &&
+        !alreadyRecordedIdsForCurrentDate.has(emp.id)
+    );
     const normalizedGroup = (selectedGroupFilter || '').trim();
     const byGroup = !normalizedGroup || normalizedGroup === 'ALL'
       ? available
@@ -687,7 +692,7 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
                emp.employeeCode.toLowerCase().includes(query) ||
                emp.department.toLowerCase().includes(query)
     );
-  }, [employees, selectedGroupFilter, employeeSearchQuery, alreadyRecordedIdsForCurrentDate]);
+  }, [employees, currentSelectedEmployeeIds, selectedGroupFilter, employeeSearchQuery, alreadyRecordedIdsForCurrentDate]);
 
   const selectableFilteredEmployees = useMemo(
     () =>

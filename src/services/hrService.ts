@@ -13,6 +13,7 @@ export {
 export {
   bulkCreateEmployeesInSupabase,
   bulkCreateLeaveLogsInSupabase,
+  checkEmployeeActivityHistory,
   compressImageClientSide,
   createEmployeeInSupabase,
   createLeaveLogInSupabase,
@@ -40,6 +41,7 @@ export {
 export { subscribeToOrgChartRealtime } from '../utils/orgChartSupabase';
 export type { OrgChartRealtimeEvent } from '../utils/orgChartSupabase';
 export type {
+  EmployeeActivityHistoryResult,
   OvertimeBlockForFlatten,
   OvertimeParticipantForFlatten,
   OvertimeRecord,

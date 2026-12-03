@@ -63,6 +63,8 @@ export interface Employee {
   carriedOverLeave?: number;   // Phép năm cũ dồn sang (nếu có)
   openingUsedLeave?: number;   // Số ngày phép đã nghỉ chốt đầu kỳ (đến 31/10)
   status: WorkStatus;
+  resignDate?: string;         // Ngày nghỉ việc chính thức (YYYY-MM-DD)
+  resignReason?: string;       // Lý do nghỉ việc
   avatarUrl: string;
 }
 

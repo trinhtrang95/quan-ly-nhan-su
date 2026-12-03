@@ -131,7 +131,8 @@ export const BulkLeaveRecordModal: React.FC<BulkLeaveRecordModalProps> = ({
   }, [employees, leaveRecords, targetYear, isOpen, balanceRev]);
 
   const sortedEmployees = useMemo(() => {
-    return sortEmployees(employees, null, null);
+    const eligible = employees.filter((e) => e.status !== 'Đã nghỉ việc');
+    return sortEmployees(eligible, null, null);
   }, [employees]);
 
   // Đóng dropdown Combobox khi bấm ra ngoài
