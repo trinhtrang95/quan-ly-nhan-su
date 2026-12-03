@@ -4,6 +4,7 @@ import {
   computeConsecutiveReasonRuns,
   formatOvertimeDepartmentHeaderLabel,
   hasParticipantCustomReason,
+  orderPrevDayItemsByDepartmentGroup,
   sortOvertimeBlocksByStandardOrder,
 } from './overtimeFormsService';
 
@@ -471,23 +472,26 @@ export class OvertimeExportService {
       currentRowIndex += 2;
 
       let sequentialNo = 1;
+      const cleanShellDate = (overtimeDate || '').trim().slice(0, 10);
+      const isPrevDayDate = Boolean(
+        cleanShellDate && curDate && curDate < cleanShellDate
+      );
 
-      for (const block of dateBlocks) {
-        const orderedParticipants = resolveBlockParticipants(block);
-        const baseVi = (block.reasonVi || '').trim();
-        const baseKr = (block.reasonKr || '').trim();
-
+      const renderBlockParticipants = (
+        orderedParticipants: Array<{
+          employeeId: string;
+          startTime: string;
+          endTime: string;
+          reasonVi: string;
+          reasonKr: string;
+        }>
+      ) => {
         const { runs, rowMeta } = computeConsecutiveReasonRuns(
           orderedParticipants,
-          (p) => {
-            if (!hasParticipantCustomReason(p, baseVi, baseKr)) {
-              return { reasonVi: baseVi, reasonKr: baseKr };
-            }
-            return {
-              reasonVi: (p.reasonVi || '').trim() || baseVi,
-              reasonKr: (p.reasonKr || '').trim(),
-            };
-          }
+          (p) => ({
+            reasonVi: p.reasonVi,
+            reasonKr: p.reasonKr,
+          })
         );
 
         const startRow = currentRowIndex;
@@ -540,13 +544,13 @@ export class OvertimeExportService {
           );
           setCell(
             'F',
-            formatTimeToFormStyle(p.startTime || block.startTime),
-            isTimeBold(p.startTime || block.startTime)
+            formatTimeToFormStyle(p.startTime),
+            isTimeBold(p.startTime)
           );
           setCell(
             'G',
-            formatTimeToFormStyle(p.endTime || block.endTime),
-            isTimeBold(p.endTime || block.endTime)
+            formatTimeToFormStyle(p.endTime),
+            isTimeBold(p.endTime)
           );
           setCell('H', '');
           setCell('I', '');
@@ -560,6 +564,34 @@ export class OvertimeExportService {
           worksheet.mergeCells(`C${runStartRow}:E${runEndRow}`);
         }
         currentRowIndex = startRow + orderedParticipants.length;
+      };
+
+      const resolveBlockRows = (block: OvertimeExportTaskBlock) => {
+        const baseVi = (block.reasonVi || '').trim();
+        const baseKr = (block.reasonKr || '').trim();
+        return resolveBlockParticipants(block).map((p) => {
+          const hasCustom = hasParticipantCustomReason(p, baseVi, baseKr);
+          return {
+            employeeId: p.employeeId,
+            startTime: p.startTime || block.startTime,
+            endTime: p.endTime || block.endTime,
+            reasonVi: hasCustom ? (p.reasonVi || '').trim() || baseVi : baseVi,
+            reasonKr: hasCustom ? (p.reasonKr || '').trim() : baseKr,
+          };
+        });
+      };
+
+      if (isPrevDayDate && !preserveBlockOrder) {
+        const consolidated = orderPrevDayItemsByDepartmentGroup(
+          dateBlocks.flatMap((block) => resolveBlockRows(block)),
+          (p) => p.employeeId,
+          empById
+        );
+        renderBlockParticipants(consolidated);
+      } else {
+        for (const block of dateBlocks) {
+          renderBlockParticipants(resolveBlockRows(block));
+        }
       }
     }
 

@@ -863,6 +863,235 @@ export function analyzeOvertimeFormGroupStatus(
   return result;
 }
 
+export interface OvertimePrevDayGroupConfig {
+  groupKey: string;
+  department: string;
+  startTime: string;
+  endTime: string;
+  reasonVi: string;
+  reasonKr: string;
+}
+
+export interface SelectedDepartmentGroupBucket {
+  groupKey: string;
+  department: string;
+  employeeIds: string[];
+}
+
+/**
+ * Pure helper: groups selected employee IDs by normalized department name,
+ * preserving first-appearance department order and member order within each group.
+ */
+export function groupSelectedEmployeesByDepartment(
+  selectedEmployeeIds: string[],
+  employeeMap: Map<string, Employee>
+): SelectedDepartmentGroupBucket[] {
+  if (!Array.isArray(selectedEmployeeIds) || selectedEmployeeIds.length === 0) {
+    return [];
+  }
+  const buckets = new Map<string, SelectedDepartmentGroupBucket>();
+  for (const empId of selectedEmployeeIds) {
+    if (!empId) continue;
+    const rawDept = (employeeMap.get(empId)?.department || '').trim();
+    const groupKey = normalizeOvertimeGroupKey(rawDept) || '__other__';
+    const existing = buckets.get(groupKey);
+    if (existing) {
+      if (!existing.employeeIds.includes(empId)) {
+        existing.employeeIds.push(empId);
+      }
+    } else {
+      buckets.set(groupKey, {
+        groupKey,
+        department: rawDept || 'Khác',
+        employeeIds: [empId],
+      });
+    }
+  }
+  return Array.from(buckets.values());
+}
+
+/**
+ * Pure helper: groups items belonging to `Phát sinh hôm trước` cleanly by department
+ * (preserving first-appearance department order and internal order within each group)
+ * so consecutive reason runs (`rowSpan`) merge cleanly per group across A4 Preview, PNG, and Excel.
+ */
+export function orderPrevDayItemsByDepartmentGroup<T>(
+  items: T[],
+  getEmployeeId: (item: T) => string,
+  employeeMap: Map<string, Employee>
+): T[] {
+  if (!Array.isArray(items) || items.length <= 1) {
+    return Array.isArray(items) ? [...items] : [];
+  }
+  const buckets = new Map<string, T[]>();
+  for (const item of items) {
+    const empId = getEmployeeId(item);
+    const rawDept = (employeeMap.get(empId)?.department || '').trim();
+    const groupKey = normalizeOvertimeGroupKey(rawDept) || '__other__';
+    const list = buckets.get(groupKey);
+    if (list) {
+      list.push(item);
+    } else {
+      buckets.set(groupKey, [item]);
+    }
+  }
+  const ordered: T[] = [];
+  for (const list of buckets.values()) {
+    ordered.push(...list);
+  }
+  return ordered;
+}
+
+export interface BuildPrevDayMultiGroupPayloadParams {
+  overtimeDate: string;
+  selectedEmployeeIds: string[];
+  employeeMap: Map<string, Employee>;
+  sharedStartTime: string;
+  sharedEndTime: string;
+  sharedReasonVi: string;
+  sharedReasonKr: string;
+  groupConfigs: Record<string, OvertimePrevDayGroupConfig>;
+  customTimes: Record<string, { startTime: string; endTime: string }>;
+  customReasons: Record<string, { reasonVi: string; reasonKr: string }>;
+  preserveManualOrder?: boolean;
+}
+
+export interface BuildPrevDayMultiGroupPayloadResult {
+  payload: EditedGroupBlockInput;
+  missingReasonGroupKeys: string[];
+  missingReasonGroupLabels: string[];
+}
+
+/**
+ * Pure helper: resolves 3-tier precedence (individual custom > per-group config > shared fallback)
+ * for `Phát sinh hôm trước` with multiple groups in the same prior date, returning a clean
+ * `EditedGroupBlockInput` ordered by department group for seamless `rowSpan` merging.
+ */
+export function buildPrevDayMultiGroupPayload(
+  params: BuildPrevDayMultiGroupPayloadParams
+): BuildPrevDayMultiGroupPayloadResult {
+  const {
+    overtimeDate,
+    selectedEmployeeIds,
+    employeeMap,
+    sharedStartTime,
+    sharedEndTime,
+    sharedReasonVi,
+    sharedReasonKr,
+    groupConfigs,
+    customTimes,
+    customReasons,
+    preserveManualOrder = false,
+  } = params;
+
+  const normSharedStart = normalize24hTime(sharedStartTime, '16:10');
+  const normSharedEnd = normalize24hTime(sharedEndTime, '18:10');
+  const cleanSharedVi = (sharedReasonVi || '').trim();
+  const cleanSharedKr = (sharedReasonKr || '').trim();
+
+  const orderedIds = preserveManualOrder
+    ? [...selectedEmployeeIds]
+    : orderPrevDayItemsByDepartmentGroup(
+        selectedEmployeeIds,
+        (id) => id,
+        employeeMap
+      );
+
+  const missingReasonGroupKeys: string[] = [];
+  const missingReasonGroupLabels: string[] = [];
+  const missingKeySet = new Set<string>();
+
+  const resolvedPerEmp = orderedIds.map((empId) => {
+    const rawDept = (employeeMap.get(empId)?.department || '').trim();
+    const groupKey = normalizeOvertimeGroupKey(rawDept) || '__other__';
+    const grpCfg = groupConfigs[groupKey];
+
+    const grpStart = grpCfg?.startTime
+      ? normalize24hTime(grpCfg.startTime, normSharedStart)
+      : normSharedStart;
+    const grpEnd = grpCfg?.endTime
+      ? normalize24hTime(grpCfg.endTime, normSharedEnd)
+      : normSharedEnd;
+
+    const grpVi = (grpCfg?.reasonVi || '').trim();
+    const grpKr = (grpCfg?.reasonKr || '').trim();
+
+    const baseVi = grpVi || cleanSharedVi;
+    const baseKr = grpVi ? grpKr : cleanSharedKr;
+
+    const indTime = customTimes[empId];
+    const finalStart = indTime?.startTime
+      ? normalize24hTime(indTime.startTime, grpStart)
+      : grpStart;
+    const finalEnd = indTime?.endTime
+      ? normalize24hTime(indTime.endTime, grpEnd)
+      : grpEnd;
+
+    const indReason = customReasons[empId];
+    const indVi = (indReason?.reasonVi || '').trim();
+    const indKr = (indReason?.reasonKr || '').trim();
+
+    const finalVi = indVi || baseVi;
+    const finalKr = indVi || indKr ? indKr : baseKr;
+
+    if (!finalVi && !missingKeySet.has(groupKey)) {
+      missingKeySet.add(groupKey);
+      missingReasonGroupKeys.push(groupKey);
+      missingReasonGroupLabels.push(rawDept || 'Khác');
+    }
+
+    return {
+      empId,
+      startTime: finalStart,
+      endTime: finalEnd,
+      reasonVi: finalVi,
+      reasonKr: finalKr,
+    };
+  });
+
+  const primary = resolvedPerEmp[0];
+  const blockStart = primary?.startTime || normSharedStart;
+  const blockEnd = primary?.endTime || normSharedEnd;
+  const blockReasonVi = primary?.reasonVi || cleanSharedVi;
+  const blockReasonKr = primary?.reasonKr || cleanSharedKr;
+
+  const outCustomTimes: Record<string, { startTime: string; endTime: string }> = {};
+  const outCustomReasons: Record<string, { reasonVi: string; reasonKr: string }> = {};
+
+  for (const item of resolvedPerEmp) {
+    if (item.startTime !== blockStart || item.endTime !== blockEnd) {
+      outCustomTimes[item.empId] = {
+        startTime: item.startTime,
+        endTime: item.endTime,
+      };
+    }
+    if (
+      item.reasonVi !== blockReasonVi ||
+      (item.reasonKr && item.reasonKr !== blockReasonKr)
+    ) {
+      outCustomReasons[item.empId] = {
+        reasonVi: item.reasonVi || blockReasonVi,
+        reasonKr: item.reasonKr,
+      };
+    }
+  }
+
+  return {
+    payload: {
+      overtimeDate,
+      startTime: blockStart,
+      endTime: blockEnd,
+      reasonVi: blockReasonVi,
+      reasonKr: blockReasonKr,
+      selectedEmployeeIds: orderedIds,
+      customTimes: outCustomTimes,
+      customReasons: outCustomReasons,
+    },
+    missingReasonGroupKeys,
+    missingReasonGroupLabels,
+  };
+}
+
 export interface OvertimeGroupEditSeed {
   groupId: OvertimeStandardGroupId;
   editingBlockIndices: number[];
@@ -874,6 +1103,8 @@ export interface OvertimeGroupEditSeed {
   selectedEmployeeIds: string[];
   customTimes: Record<string, { startTime: string; endTime: string }>;
   customReasons: Record<string, { reasonVi: string; reasonKr: string }>;
+  groupConfigs?: Record<string, OvertimePrevDayGroupConfig>;
+  hasDistinctGroupConfigs?: boolean;
 }
 
 /**
@@ -1062,9 +1293,115 @@ export function extractStandardGroupEditSeed(params: {
   const customTimes: Record<string, { startTime: string; endTime: string }> = {};
   const customReasons: Record<string, { reasonVi: string; reasonKr: string }> = {};
 
+  // For `prev_day`, detect whether >= 2 department groups have distinct times or reasons
+  let groupConfigs: Record<string, OvertimePrevDayGroupConfig> | undefined;
+  let hasDistinctGroupConfigs = false;
+
+  if (groupDef.id === 'prev_day' && collected.length > 0) {
+    const byDept = new Map<
+      string,
+      { department: string; items: CollectedParticipant[] }
+    >();
+    for (const item of collected) {
+      const rawDept = (employeeMap.get(item.employeeId)?.department || '').trim();
+      const groupKey = normalizeOvertimeGroupKey(rawDept) || '__other__';
+      const bucket = byDept.get(groupKey);
+      if (bucket) {
+        bucket.items.push(item);
+      } else {
+        byDept.set(groupKey, {
+          department: rawDept || 'Khác',
+          items: [item],
+        });
+      }
+    }
+
+    if (byDept.size >= 2) {
+      const computedConfigs: Record<string, OvertimePrevDayGroupConfig> = {};
+      const signatures = new Set<string>();
+
+      for (const [groupKey, bucket] of byDept.entries()) {
+        // Group modal time pair
+        const tCounts = new Map<
+          string,
+          { count: number; start: string; end: string }
+        >();
+        for (const it of bucket.items) {
+          const tk = `${it.startTime}::${it.endTime}`;
+          const prev = tCounts.get(tk);
+          if (prev) prev.count += 1;
+          else tCounts.set(tk, { count: 1, start: it.startTime, end: it.endTime });
+        }
+        let gStart = bucket.items[0].startTime;
+        let gEnd = bucket.items[0].endTime;
+        let bestT = -1;
+        for (const entry of tCounts.values()) {
+          if (entry.count > bestT) {
+            bestT = entry.count;
+            gStart = entry.start;
+            gEnd = entry.end;
+          }
+        }
+
+        // Group modal reason pair
+        const rCounts = new Map<
+          string,
+          { count: number; vi: string; kr: string }
+        >();
+        for (const it of bucket.items) {
+          const effVi = it.reasonVi || it.blockReasonVi;
+          const effKr =
+            it.reasonVi || it.reasonKr ? it.reasonKr : it.blockReasonKr;
+          const rk = `${effVi}::${effKr}`;
+          const prev = rCounts.get(rk);
+          if (prev) prev.count += 1;
+          else rCounts.set(rk, { count: 1, vi: effVi, kr: effKr });
+        }
+        let gVi =
+          bucket.items[0].reasonVi || bucket.items[0].blockReasonVi;
+        let gKr =
+          bucket.items[0].reasonVi || bucket.items[0].reasonKr
+            ? bucket.items[0].reasonKr
+            : bucket.items[0].blockReasonKr;
+        let bestR = -1;
+        for (const entry of rCounts.values()) {
+          if (entry.count > bestR) {
+            bestR = entry.count;
+            gVi = entry.vi;
+            gKr = entry.kr;
+          }
+        }
+
+        computedConfigs[groupKey] = {
+          groupKey,
+          department: bucket.department,
+          startTime: gStart,
+          endTime: gEnd,
+          reasonVi: gVi,
+          reasonKr: gKr,
+        };
+        signatures.add(`${gStart}|${gEnd}|${gVi}|${gKr}`);
+      }
+
+      if (signatures.size >= 2) {
+        hasDistinctGroupConfigs = true;
+        groupConfigs = computedConfigs;
+      }
+    }
+  }
+
   for (const item of collected) {
     selectedEmployeeIds.push(item.employeeId);
-    if (item.startTime !== commonStart || item.endTime !== commonEnd) {
+    const rawDept = (employeeMap.get(item.employeeId)?.department || '').trim();
+    const groupKey = normalizeOvertimeGroupKey(rawDept) || '__other__';
+    const grpCfg = hasDistinctGroupConfigs ? groupConfigs?.[groupKey] : undefined;
+
+    const refStart = grpCfg ? grpCfg.startTime : commonStart;
+    const refEnd = grpCfg ? grpCfg.endTime : commonEnd;
+    const refVi = grpCfg ? grpCfg.reasonVi : commonReasonVi;
+    const refKr = grpCfg ? grpCfg.reasonKr : commonReasonKr;
+
+    if (item.startTime !== refStart || item.endTime !== refEnd) {
       customTimes[item.employeeId] = {
         startTime: item.startTime,
         endTime: item.endTime,
@@ -1077,12 +1414,12 @@ export function extractStandardGroupEditSeed(params: {
     if (
       hasParticipantCustomReason(
         { reasonVi: effectiveVi, reasonKr: effectiveKr },
-        commonReasonVi,
-        commonReasonKr
+        refVi,
+        refKr
       )
     ) {
       customReasons[item.employeeId] = {
-        reasonVi: effectiveVi || commonReasonVi,
+        reasonVi: effectiveVi || refVi,
         reasonKr: effectiveKr,
       };
     }
@@ -1099,6 +1436,9 @@ export function extractStandardGroupEditSeed(params: {
     selectedEmployeeIds,
     customTimes,
     customReasons,
+    ...(hasDistinctGroupConfigs && groupConfigs
+      ? { groupConfigs, hasDistinctGroupConfigs: true }
+      : {}),
   };
 }
 
@@ -1728,17 +2068,29 @@ export function buildPrintableDateGroupsFromItems(
       );
     }
 
+    const cleanShellDate = (options?.shellOvertimeDate || '').trim().slice(0, 10);
+    const isPrevDayDate = Boolean(
+      cleanShellDate && dateKey && dateKey < cleanShellDate
+    );
+
     let runningNo = 1;
     const groupedBlocks: PrintableOvertimeDateGroup['blocks'] = [];
 
-    for (const entry of blockEntries) {
-      const { blockOrder, blockItems } = entry;
-      const { rowMeta } = computeConsecutiveReasonRuns(blockItems, (item) => ({
-        reasonVi: item.reason_vi,
-        reasonKr: item.reason_kr,
-      }));
+    if (isPrevDayDate && options?.autoSortStandardOrder && empMap) {
+      const consolidatedItems = orderPrevDayItemsByDepartmentGroup(
+        blockEntries.flatMap((entry) => entry.blockItems),
+        (item) => item.employee_id,
+        empMap
+      );
+      const { rowMeta } = computeConsecutiveReasonRuns(
+        consolidatedItems,
+        (item) => ({
+          reasonVi: item.reason_vi,
+          reasonKr: item.reason_kr,
+        })
+      );
 
-      const rows: PrintableOvertimeRow[] = blockItems.map((item, idx) => {
+      const rows: PrintableOvertimeRow[] = consolidatedItems.map((item, idx) => {
         const meta = rowMeta[idx];
         return {
           no: runningNo++,
@@ -1756,9 +2108,39 @@ export function buildPrintableDateGroupsFromItems(
       });
 
       groupedBlocks.push({
-        blockId: `${dateKey}-block-${blockOrder}`,
+        blockId: `${dateKey}-prev-day-grouped`,
         rows,
       });
+    } else {
+      for (const entry of blockEntries) {
+        const { blockOrder, blockItems } = entry;
+        const { rowMeta } = computeConsecutiveReasonRuns(blockItems, (item) => ({
+          reasonVi: item.reason_vi,
+          reasonKr: item.reason_kr,
+        }));
+
+        const rows: PrintableOvertimeRow[] = blockItems.map((item, idx) => {
+          const meta = rowMeta[idx];
+          return {
+            no: runningNo++,
+            fullName: item.employee_name || 'Nhân sự',
+            employeeCode: item.employee_code || '',
+            isFirstInBlock: meta.isFirstInRun,
+            rowSpan: meta.rowSpan,
+            combinedReason: buildCombinedReasonTextLocal(
+              meta.reasonVi,
+              meta.reasonKr
+            ),
+            startTimeFormatted: formatTimeToFormStyleLocal(item.start_time),
+            endTimeFormatted: formatTimeToFormStyleLocal(item.end_time),
+          };
+        });
+
+        groupedBlocks.push({
+          blockId: `${dateKey}-block-${blockOrder}`,
+          rows,
+        });
+      }
     }
 
     result.push({
