@@ -15,16 +15,20 @@ import {
 import { DepartmentGroup, Employee, LeaveRecord } from '../../types/hr';
 import {
   calculateWorkHoursAllocation,
+  DEFAULT_TECHNICAL_GROUPS,
   findWeekForIsoDate,
   formatKpiNumberVN,
   getCompanyWeeksOfYear,
   getPeriodDateRange,
+  GroupThresholdsMap,
   KpiPeriodMode,
   WorkHoursThresholds,
 } from '../../utils/departmentKpiLogic';
 import {
+  fetchDepartmentGroupThresholds,
+  loadLocalGroupThresholds,
   loadWorkHoursThresholds,
-  saveWorkHoursThresholds,
+  saveDepartmentAndGroupThresholds,
   subscribeToDepartmentKpiRealtime,
 } from '../../utils/departmentKpiSupabase';
 import { exportDepartmentKpiToExcel } from '../../utils/departmentKpiExport';
@@ -101,6 +105,9 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
   const [thresholds, setThresholds] = useState<WorkHoursThresholds>(() =>
     loadWorkHoursThresholds()
   );
+  const [groupThresholds, setGroupThresholds] = useState<GroupThresholdsMap>(() =>
+    loadLocalGroupThresholds()
+  );
 
   // Operational data for auto-computation
   const [workShifts, setWorkShifts] = useState<WorkShift[]>([]);
@@ -118,14 +125,17 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
     async (notify = false) => {
       setIsLoading(true);
       try {
-        const [shiftsRes, holidaysRes, formsRes] = await Promise.all([
+        const [shiftsRes, holidaysRes, formsRes, thresholdsRes] = await Promise.all([
           fetchWorkShifts(activeCompanyId),
           fetchAllCompanyHolidays(),
           fetchOvertimeForms(),
+          fetchDepartmentGroupThresholds(),
         ]);
         setWorkShifts(shiftsRes.shifts);
         setHolidays(holidaysRes.holidays);
         setOvertimeForms(formsRes.forms);
+        setThresholds(thresholdsRes.overallThresholds);
+        setGroupThresholds(thresholdsRes.groupThresholds);
 
         if (notify) {
           onShowToast?.('Đã làm mới dữ liệu KPI Bộ phận mới nhất.');
@@ -184,15 +194,36 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
   }, [selectedYear, todayInfo.year]);
 
   const departmentOptions = useMemo(() => {
-    const set = new Set<string>();
-    groups.forEach((g) => {
-      if (g.name?.trim()) set.add(g.name.trim());
-    });
-    employees.forEach((e) => {
-      if (e.department?.trim()) set.add(e.department.trim());
-    });
-    return Array.from(set);
-  }, [groups, employees]);
+    const map = new Map<string, string>();
+    const register = (raw?: string | null) => {
+      const clean = (raw || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, clean);
+    };
+    DEFAULT_TECHNICAL_GROUPS.forEach(register);
+    groups.forEach((g) => register(g.name));
+    employees.forEach((e) => register(e.department));
+    Object.keys(groupThresholds).forEach(register);
+    return Array.from(map.values());
+  }, [groups, employees, groupThresholds]);
+
+  const modalGroupHeadcounts = useMemo(() => {
+    const countByKey = new Map<string, number>();
+    for (const emp of employees) {
+      const st = String(emp.status || '').trim().toLowerCase();
+      if (st === 'resigned' || st === 'inactive' || st.includes('nghỉ việc')) {
+        continue;
+      }
+      const deptKey = (emp.department || '').trim().toLowerCase();
+      if (!deptKey) continue;
+      countByKey.set(deptKey, (countByKey.get(deptKey) ?? 0) + 1);
+    }
+    return departmentOptions.map((groupName) => ({
+      groupName,
+      headcount: countByKey.get(groupName.trim().toLowerCase()) ?? 0,
+    }));
+  }, [departmentOptions, employees]);
 
   const activePeriodValue =
     periodMode === 'week'
@@ -232,6 +263,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
         departmentFilter,
         subjectFilter: 'ALL',
         thresholds,
+        groupThresholds,
         referenceTodayIso: todayInfo.todayIso,
       }),
     [
@@ -245,14 +277,23 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
       departmentOptions,
       departmentFilter,
       thresholds,
+      groupThresholds,
       todayInfo.todayIso,
     ]
   );
 
-  const handleSaveThresholds = (nextThresholds: WorkHoursThresholds) => {
-    setThresholds(nextThresholds);
-    saveWorkHoursThresholds(nextThresholds);
-    onShowToast?.('Đã cập nhật ngưỡng đánh giá quỹ giờ cho Tuần – Tháng – Năm.');
+  const handleSaveThresholds = async (payload: {
+    overallThresholds: WorkHoursThresholds;
+    groupThresholds: GroupThresholdsMap;
+  }) => {
+    const saved = await saveDepartmentAndGroupThresholds(payload);
+    setThresholds(saved.overallThresholds);
+    setGroupThresholds(saved.groupThresholds);
+    onShowToast?.(
+      saved.source === 'supabase'
+        ? 'Đã lưu ngưỡng mục tiêu chung & từng nhóm đồng bộ lên hệ thống.'
+        : 'Đã cập nhật ngưỡng mục tiêu chung & từng nhóm (lưu cục bộ).'
+    );
   };
 
   const handleExportExcel = async () => {
@@ -262,7 +303,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
         periodMode,
         periodLabel,
         departmentFilter,
-        thresholds,
+        thresholds: allocation.activeThresholds,
         allocation,
       });
       onShowToast?.(`Đã xuất tệp Excel KPI Bộ phận (${periodLabel}).`);
@@ -278,7 +319,8 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
     }));
   };
 
-  const { overall, byDepartment, effectiveAdminEndDate } = allocation;
+  const { overall, byDepartment, effectiveAdminEndDate, activeThresholds } = allocation;
+  const isSingleGroupView = departmentFilter !== 'ALL';
   const hasHours = overall.totalHours > 0;
   const overallHasViolation =
     overall.adminAlert || overall.ot150Alert || overall.ot200Alert;
@@ -507,8 +549,9 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
               <div className="text-xs font-bold text-slate-800 truncate">
                 Giờ Hành chính (100%)
               </div>
-              <div className="text-[11px] text-slate-400">
-                Chuẩn ≥ {formatKpiNumberVN(thresholds.adminMinPct, 1)}%
+              <div data-testid="wh-100-target" className="text-[11px] text-slate-400">
+                {isSingleGroupView ? 'Mục tiêu nhóm' : 'Chuẩn'} ≥{' '}
+                {formatKpiNumberVN(activeThresholds.adminMinPct, 1)}%
               </div>
             </div>
             {hasHours && (
@@ -572,8 +615,9 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
               <div className="text-xs font-bold text-slate-800 truncate">
                 Tăng ca 150% (Ngày thường)
               </div>
-              <div className="text-[11px] text-slate-400">
-                Trần ≤ {formatKpiNumberVN(thresholds.ot150MaxPct, 1)}%
+              <div data-testid="wh-150-target" className="text-[11px] text-slate-400">
+                {isSingleGroupView ? 'Trần nhóm' : 'Trần'} ≤{' '}
+                {formatKpiNumberVN(activeThresholds.ot150MaxPct, 1)}%
               </div>
             </div>
             {hasHours && (
@@ -674,8 +718,9 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
               <div className="text-xs font-bold text-slate-800 truncate">
                 Tăng ca 200% (CN / Lễ)
               </div>
-              <div className="text-[11px] text-slate-400">
-                Trần ≤ {formatKpiNumberVN(thresholds.ot200MaxPct, 1)}%
+              <div data-testid="wh-200-target" className="text-[11px] text-slate-400">
+                {isSingleGroupView ? 'Trần nhóm' : 'Trần'} ≤{' '}
+                {formatKpiNumberVN(activeThresholds.ot200MaxPct, 1)}%
               </div>
             </div>
             {hasHours && (
@@ -870,9 +915,10 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
               </strong>
             </div>
             <div>
-              Ngưỡng chung: HC ≥ {formatKpiNumberVN(thresholds.adminMinPct, 1)}% • TC 150% ≤{' '}
-              {formatKpiNumberVN(thresholds.ot150MaxPct, 1)}% • TC 200% ≤{' '}
-              {formatKpiNumberVN(thresholds.ot200MaxPct, 1)}% • Nguồn OT:{' '}
+              {isSingleGroupView ? `Ngưỡng nhóm ${departmentFilter}` : 'Ngưỡng chung'}: HC ≥{' '}
+              {formatKpiNumberVN(activeThresholds.adminMinPct, 1)}% • TC 150% ≤{' '}
+              {formatKpiNumberVN(activeThresholds.ot150MaxPct, 1)}% • TC 200% ≤{' '}
+              {formatKpiNumberVN(activeThresholds.ot200MaxPct, 1)}% • Nguồn OT:{' '}
               <strong className="text-[#14539E]">Phiếu đã chốt</strong>
             </div>
           </div>
@@ -882,34 +928,34 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
           <DepartmentKpiChartPanel
             byDepartment={byDepartment}
             overall={overall}
-            thresholds={thresholds}
+            thresholds={activeThresholds}
             expandedDepts={expandedDepts}
             onToggleDept={toggleDeptExpanded}
           />
         ) : (
-          <table className="w-full min-w-[920px] text-left border-collapse text-xs">
+          <table className="w-full min-w-[860px] text-left border-collapse text-xs">
             <thead>
               <tr className="bg-[#14539E] text-white font-semibold whitespace-nowrap">
-                <th className="py-2.5 px-3.5 border-r border-white/15">Nhóm</th>
-                <th className="py-2.5 px-2.5 border-r border-white/15 text-center w-20">
+                <th className="py-2.5 px-3 border-r border-white/15">Nhóm</th>
+                <th className="py-2.5 px-2 border-r border-white/15 text-center w-16">
                   Nhân sự
                 </th>
-                <th className="py-2.5 px-3 border-r border-white/15 text-right">
+                <th className="py-2.5 px-2.5 border-r border-white/15 text-right">
                   Hành chính (×1.0)
                 </th>
-                <th className="py-2.5 px-3 border-r border-white/15 text-right">
+                <th className="py-2.5 px-2.5 border-r border-white/15 text-right">
                   Tăng ca 150% (×1.5)
                 </th>
-                <th className="py-2.5 px-3 border-r border-white/15 text-right">
+                <th className="py-2.5 px-2.5 border-r border-white/15 text-right">
                   Tăng ca 200% (×2.0)
                 </th>
-                <th className="py-2.5 px-3 border-r border-white/15 text-right w-28">
+                <th className="py-2.5 px-2.5 border-r border-white/15 text-right w-24">
                   Tổng quy đổi
                 </th>
-                <th className="py-2.5 px-3 border-r border-white/15 text-right w-40">
+                <th className="py-2.5 px-2.5 border-r border-white/15 text-right w-36">
                   Hạn mức OT còn lại
                 </th>
-                <th className="py-2.5 px-3 text-center w-28">Trạng thái</th>
+                <th className="py-2.5 px-2.5 text-center w-[108px]">Trạng thái</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -962,7 +1008,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                             : 'hover:bg-slate-50/90'
                         }`}
                       >
-                        <td className="py-2.5 px-3.5 border-r border-slate-100">
+                        <td className="py-2 px-3 border-r border-slate-100">
                           <button
                             type="button"
                             aria-expanded={isExpanded}
@@ -972,22 +1018,36 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                               e.stopPropagation();
                               toggleDeptExpanded(dept.key);
                             }}
-                            className="inline-flex items-center gap-2 font-bold text-slate-800 hover:text-[#14539E] text-left cursor-pointer whitespace-nowrap"
+                            className="inline-flex items-center gap-1.5 font-bold text-slate-800 hover:text-[#14539E] text-left cursor-pointer whitespace-nowrap"
                           >
                             {isExpanded ? (
-                              <ChevronDown className="w-4 h-4 text-[#14539E] shrink-0" />
+                              <ChevronDown className="w-3.5 h-3.5 text-[#14539E] shrink-0" />
                             ) : (
-                              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             )}
                             <span>{dept.label}</span>
                           </button>
+                          <div
+                            data-testid={`kpi-dept-target-${dept.key}`}
+                            className={`pl-5 text-[10px] font-mono tabular-nums tracking-tight mt-0.5 whitespace-nowrap ${
+                              Math.abs(dept.thresholds.adminMinPct - thresholds.adminMinPct) > 0.01 ||
+                              Math.abs(dept.thresholds.ot150MaxPct - thresholds.ot150MaxPct) > 0.01 ||
+                              Math.abs(dept.thresholds.ot200MaxPct - thresholds.ot200MaxPct) > 0.01
+                                ? 'text-[#14539E] font-medium'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            Mục tiêu: HC ≥ {formatKpiNumberVN(dept.thresholds.adminMinPct, 1)}% •
+                            150% ≤ {formatKpiNumberVN(dept.thresholds.ot150MaxPct, 1)}% • 200% ≤{' '}
+                            {formatKpiNumberVN(dept.thresholds.ot200MaxPct, 1)}%
+                          </div>
                         </td>
 
-                        <td className="py-2.5 px-2.5 border-r border-slate-100 text-center font-mono font-semibold text-slate-600 tabular-nums">
+                        <td className="py-2 px-2 border-r border-slate-100 text-center font-mono font-semibold text-slate-600 tabular-nums">
                           {dept.employeeCount}
                         </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
+                        <td className="py-2 px-2.5 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
                           <div
                             className={
                               dept.adminAlert
@@ -999,13 +1059,13 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                             {formatKpiNumberVN(dept.adminPct, 1)}%)
                           </div>
                           {adminNotes.length > 0 && (
-                            <div className="text-[10.5px] font-sans text-slate-500 mt-0.5">
+                            <div className="text-[10px] font-sans text-slate-500 mt-0.5">
                               {adminNotes.join(' • ')}
                             </div>
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
+                        <td className="py-2 px-2.5 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
                           <div
                             className={
                               dept.ot150Alert
@@ -1016,12 +1076,12 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                             {formatKpiNumberVN(dept.ot150Hours, 1)}h (
                             {formatKpiNumberVN(dept.ot150Pct, 1)}%)
                           </div>
-                          <div className="text-[10.5px] text-slate-400 mt-0.5">
+                          <div className="text-[10px] text-slate-400 mt-0.5">
                             {formatKpiNumberVN(dept.ot150RawHours, 1)}h × 1.5
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
+                        <td className="py-2 px-2.5 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
                           <div
                             className={
                               dept.ot200Alert
@@ -1033,7 +1093,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                             {formatKpiNumberVN(dept.ot200Pct, 1)}%)
                           </div>
                           <div
-                            className={`text-[10.5px] mt-0.5 ${
+                            className={`text-[10px] mt-0.5 ${
                               dept.ot200Alert
                                 ? 'text-rose-500 font-semibold'
                                 : 'text-slate-400'
@@ -1043,11 +1103,11 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono font-extrabold text-[#14539E] tabular-nums whitespace-nowrap">
+                        <td className="py-2 px-2.5 border-r border-slate-100 text-right font-mono font-extrabold text-[#14539E] tabular-nums whitespace-nowrap">
                           {formatKpiNumberVN(dept.totalHours, 1)}h
                         </td>
 
-                        <td className="py-2 px-3 border-r border-slate-100 whitespace-nowrap">
+                        <td className="py-2 px-2.5 border-r border-slate-100 whitespace-nowrap">
                           {renderRemainingCell(
                             dept.ot150RemainingRawHours,
                             dept.ot200RemainingRawHours,
@@ -1055,7 +1115,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <td className="py-2 px-2.5 text-center whitespace-nowrap">
                           {!deptHasHours ? (
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-400 border border-slate-200">
                               —
@@ -1205,7 +1265,9 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
 
       <KpiThresholdSettingsModal
         isOpen={isThresholdModalOpen}
-        thresholds={thresholds}
+        overallThresholds={thresholds}
+        groupThresholds={groupThresholds}
+        groupHeadcounts={modalGroupHeadcounts}
         onClose={() => setIsThresholdModalOpen(false)}
         onSave={handleSaveThresholds}
       />

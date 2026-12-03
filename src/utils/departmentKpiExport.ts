@@ -99,27 +99,28 @@ export async function exportDepartmentKpiToExcel(params: {
   rowIdx += 1;
 
   const { overall } = allocation;
+  const summaryThresholds = allocation.activeThresholds || thresholds;
   const workRows = [
     {
       name: `Giờ Hành chính 100% (T2–T7 • Trừ KL/CĐ ${formatKpiNumberVN(
         overall.unpaidRegimeDeductedHours,
         1
       )}h, bù ${formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT)`,
-      target: `>= ${thresholds.adminMinPct}%`,
+      target: `>= ${summaryThresholds.adminMinPct}%`,
       hours: formatKpiNumberVN(overall.adminHours, 1),
       pct: `${formatKpiNumberVN(overall.adminPct, 1)}%`,
       alert: overall.adminAlert,
     },
     {
       name: `Tăng ca 150% (Gốc: ${formatKpiNumberVN(overall.ot150RawHours, 1)}h × 1.5)`,
-      target: `<= ${thresholds.ot150MaxPct}%`,
+      target: `<= ${summaryThresholds.ot150MaxPct}%`,
       hours: formatKpiNumberVN(overall.ot150Hours, 1),
       pct: `${formatKpiNumberVN(overall.ot150Pct, 1)}%`,
       alert: overall.ot150Alert,
     },
     {
       name: `Tăng ca 200% (Gốc: ${formatKpiNumberVN(overall.ot200RawHours, 1)}h × 2.0)`,
-      target: `<= ${thresholds.ot200MaxPct}%`,
+      target: `<= ${summaryThresholds.ot200MaxPct}%`,
       hours: formatKpiNumberVN(overall.ot200Hours, 1),
       pct: `${formatKpiNumberVN(overall.ot200Pct, 1)}%`,
       alert: overall.ot200Alert,

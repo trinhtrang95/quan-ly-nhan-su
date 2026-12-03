@@ -4,6 +4,7 @@ import {
   DEFAULT_WORK_HOURS_THRESHOLDS,
   DepartmentKpiItem,
   DepartmentKpiRecord,
+  GroupThresholdsMap,
   KpiAutoSource,
   KpiOperator,
   KpiPeriodMode,
@@ -13,6 +14,16 @@ import {
 const KPI_ITEMS_STORAGE_KEY = 'hr_pro_department_kpi_items_v1';
 const KPI_RECORDS_STORAGE_KEY = 'hr_pro_department_kpi_records_v1';
 const KPI_THRESHOLDS_STORAGE_KEY = 'hr_pro_kpi_work_thresholds_v1';
+const KPI_GROUP_THRESHOLDS_STORAGE_KEY = 'hr_pro_kpi_group_thresholds_v1';
+const DEPARTMENT_OVERALL_GROUP_KEY = '__DEPARTMENT_OVERALL__';
+
+interface SupabaseGroupKpiThresholdRow {
+  group_name: string;
+  admin_min_pct?: number | null;
+  ot150_max_pct?: number | null;
+  ot200_max_pct?: number | null;
+  updated_at?: string | null;
+}
 
 interface SupabaseKpiItemRow {
   id: string;
@@ -179,6 +190,182 @@ export function saveWorkHoursThresholds(thresholds: WorkHoursThresholds): void {
     localStorage.setItem(KPI_THRESHOLDS_STORAGE_KEY, JSON.stringify(thresholds));
   } catch {
     // Ignore storage errors
+  }
+}
+
+function sanitizeThresholds(
+  raw?: Partial<WorkHoursThresholds> | null,
+  fallback: WorkHoursThresholds = DEFAULT_WORK_HOURS_THRESHOLDS
+): WorkHoursThresholds {
+  const toNum = (v: unknown, fb: number) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : fb;
+  };
+  return {
+    adminMinPct: toNum(raw?.adminMinPct, fallback.adminMinPct),
+    ot150MaxPct: toNum(raw?.ot150MaxPct, fallback.ot150MaxPct),
+    ot200MaxPct: toNum(raw?.ot200MaxPct, fallback.ot200MaxPct),
+  };
+}
+
+export function loadLocalGroupThresholds(): GroupThresholdsMap {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(KPI_GROUP_THRESHOLDS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, Partial<WorkHoursThresholds>>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const result: GroupThresholdsMap = {};
+    for (const [groupName, val] of Object.entries(parsed)) {
+      if (!groupName || groupName === DEPARTMENT_OVERALL_GROUP_KEY) continue;
+      result[groupName] = sanitizeThresholds(val);
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalGroupThresholds(groupThresholds: GroupThresholdsMap): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(
+      KPI_GROUP_THRESHOLDS_STORAGE_KEY,
+      JSON.stringify(groupThresholds)
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function fetchDepartmentGroupThresholds(): Promise<{
+  overallThresholds: WorkHoursThresholds;
+  groupThresholds: GroupThresholdsMap;
+  source: 'supabase' | 'local';
+}> {
+  const localOverall = loadWorkHoursThresholds();
+  const localGroups = loadLocalGroupThresholds();
+
+  try {
+    const rows = await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
+      'department_group_kpi_thresholds?select=*'
+    );
+    if (!Array.isArray(rows)) {
+      return {
+        overallThresholds: localOverall,
+        groupThresholds: localGroups,
+        source: 'local',
+      };
+    }
+
+    let overallThresholds = { ...localOverall };
+    const groupThresholds: GroupThresholdsMap = {};
+
+    for (const row of rows) {
+      const name = (row?.group_name || '').trim();
+      if (!name) continue;
+      const mapped: WorkHoursThresholds = sanitizeThresholds({
+        adminMinPct: row.admin_min_pct ?? undefined,
+        ot150MaxPct: row.ot150_max_pct ?? undefined,
+        ot200MaxPct: row.ot200_max_pct ?? undefined,
+      });
+      if (name === DEPARTMENT_OVERALL_GROUP_KEY) {
+        overallThresholds = mapped;
+      } else {
+        groupThresholds[name] = mapped;
+      }
+    }
+
+    saveWorkHoursThresholds(overallThresholds);
+    saveLocalGroupThresholds(groupThresholds);
+
+    return {
+      overallThresholds,
+      groupThresholds,
+      source: 'supabase',
+    };
+  } catch {
+    return {
+      overallThresholds: localOverall,
+      groupThresholds: localGroups,
+      source: 'local',
+    };
+  }
+}
+
+export async function saveDepartmentAndGroupThresholds(params: {
+  overallThresholds: WorkHoursThresholds;
+  groupThresholds: GroupThresholdsMap;
+}): Promise<{
+  overallThresholds: WorkHoursThresholds;
+  groupThresholds: GroupThresholdsMap;
+  source: 'supabase' | 'local';
+}> {
+  const cleanOverall = sanitizeThresholds(params.overallThresholds);
+  const cleanGroups: GroupThresholdsMap = {};
+  for (const [groupName, val] of Object.entries(params.groupThresholds || {})) {
+    const cleanName = groupName.trim();
+    if (!cleanName || cleanName === DEPARTMENT_OVERALL_GROUP_KEY) continue;
+    cleanGroups[cleanName] = sanitizeThresholds(val, cleanOverall);
+  }
+
+  saveWorkHoursThresholds(cleanOverall);
+  saveLocalGroupThresholds(cleanGroups);
+
+  const nowIso = new Date().toISOString();
+  const groupRows = Object.entries(cleanGroups).map(([groupName, t]) => ({
+    group_name: groupName,
+    admin_min_pct: t.adminMinPct,
+    ot150_max_pct: t.ot150MaxPct,
+    ot200_max_pct: t.ot200MaxPct,
+    updated_at: nowIso,
+  }));
+
+  try {
+    if (groupRows.length > 0) {
+      await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
+        'department_group_kpi_thresholds?on_conflict=group_name&select=*',
+        {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+          body: JSON.stringify(groupRows),
+        }
+      );
+    }
+
+    // Best-effort sync of overall department threshold row as well
+    try {
+      await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
+        'department_group_kpi_thresholds?on_conflict=group_name&select=*',
+        {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+          body: JSON.stringify([
+            {
+              group_name: DEPARTMENT_OVERALL_GROUP_KEY,
+              admin_min_pct: cleanOverall.adminMinPct,
+              ot150_max_pct: cleanOverall.ot150MaxPct,
+              ot200_max_pct: cleanOverall.ot200MaxPct,
+              updated_at: nowIso,
+            },
+          ]),
+        }
+      );
+    } catch {
+      // If DB enforces a constraint limiting group_name to technical groups, keep local overall cache
+    }
+
+    return {
+      overallThresholds: cleanOverall,
+      groupThresholds: cleanGroups,
+      source: 'supabase',
+    };
+  } catch {
+    return {
+      overallThresholds: cleanOverall,
+      groupThresholds: cleanGroups,
+      source: 'local',
+    };
   }
 }
 
@@ -520,6 +707,11 @@ export function subscribeToDepartmentKpiRealtime(
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'department_kpi_records' },
+      () => onChange()
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'department_group_kpi_thresholds' },
       () => onChange()
     )
     .subscribe((status) => {

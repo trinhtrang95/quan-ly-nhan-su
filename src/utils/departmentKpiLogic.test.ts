@@ -3,18 +3,21 @@ import assert from 'node:assert/strict';
 import type { Employee, LeaveRecord } from '../types/hr.ts';
 import type { OvertimeFormWithItems } from './overtimeFormsService.ts';
 import {
+  autoBalanceGroupThresholds,
   buildKpiAnnualMatrix,
   buildKpiEvaluationRows,
   calculateWorkHoursAllocation,
   classifyEmployeeSubject,
   DEFAULT_DEPARTMENT_KPI_ITEMS,
   DEFAULT_WORK_HOURS_THRESHOLDS,
+  evaluateGroupThresholdsBalance,
   evaluateKpiGrade,
   findWeekForIsoDate,
   getCompanyWeeksOfYear,
   getMonthDateRange,
   getPeriodDateRange,
   groupKpiCategories,
+  resolveGroupThresholds,
 } from './departmentKpiLogic.ts';
 import { createDefaultAdminShift } from './workScheduleLogic.ts';
 
@@ -681,4 +684,160 @@ test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing p
   assert.equal(dayOne.overall.ot150BudgetRawHours, 66.5);
   assert.equal(dayOne.overall.ot200BudgetRawHours, 8.3);
 });
+
+test('evaluateGroupThresholdsBalance, autoBalanceGroupThresholds, and per-group calculateWorkHoursAllocation enforce group targets and department balance', () => {
+  const deptTarget = { adminMinPct: 65, ot150MaxPct: 30, ot200MaxPct: 5 };
+  const baseEntries = [
+    { groupName: 'Bảo trì', headcount: 8, thresholds: { adminMinPct: 55, ot150MaxPct: 35, ot200MaxPct: 10 } },
+    { groupName: 'JIG/AUTO 2', headcount: 8, thresholds: { ...deptTarget } },
+    { groupName: 'PE', headcount: 5, thresholds: { ...deptTarget } },
+    { groupName: 'AUTO 1', headcount: 5, thresholds: { ...deptTarget } },
+    { groupName: 'Văn Phòng', headcount: 4, thresholds: { ...deptTarget } },
+    { groupName: 'ST', headcount: 3, thresholds: { ...deptTarget } },
+    { groupName: 'IOT', headcount: 0, thresholds: { ...deptTarget } },
+    { groupName: 'Quản lý chung', headcount: 1, thresholds: { ...deptTarget } },
+  ];
+
+  // Imbalanced when Bảo trì gets higher OT without offsetting low-OT groups
+  const before = evaluateGroupThresholdsBalance(deptTarget, baseEntries);
+  assert.equal(before.totalHeadcount, 34);
+  assert.equal(before.isBalanced, false);
+  assert.equal(before.adminOk, false);
+  assert.equal(before.ot150Ok, false);
+  assert.equal(before.ot200Ok, false);
+  assert.ok(before.adminDeficitPct > 0);
+  assert.ok(before.ot150ExcessPct > 0);
+  assert.ok(before.ot200ExcessPct > 0);
+
+  // Auto-balance offsets via low-OT groups (Văn Phòng, ST, Quản lý chung) while keeping Bảo trì intact
+  const balancedMap = autoBalanceGroupThresholds(deptTarget, baseEntries);
+  assert.deepEqual(balancedMap['Bảo trì'], { adminMinPct: 55, ot150MaxPct: 35, ot200MaxPct: 10 });
+  assert.ok(balancedMap['Văn Phòng'].ot150MaxPct < 30);
+  assert.equal(balancedMap['Văn Phòng'].ot200MaxPct, 0);
+  assert.ok(balancedMap['Văn Phòng'].adminMinPct > 65);
+  assert.ok(balancedMap['ST'].adminMinPct > 65);
+
+  const afterEntries = baseEntries.map((e) => ({
+    ...e,
+    thresholds: balancedMap[e.groupName],
+  }));
+  const after = evaluateGroupThresholdsBalance(deptTarget, afterEntries);
+  assert.equal(after.isBalanced, true);
+  assert.ok(after.weightedAdminMinPct >= deptTarget.adminMinPct);
+  assert.ok(after.weightedOt150MaxPct <= deptTarget.ot150MaxPct);
+  assert.ok(after.weightedOt200MaxPct <= deptTarget.ot200MaxPct);
+
+  // Per-group evaluation inside calculateWorkHoursAllocation
+  const employees: Employee[] = [
+    makeEmployee({ id: 'e-bt', employeeCode: 'BT01', fullName: 'NV Bảo trì', department: 'Bảo trì' }),
+    makeEmployee({ id: 'e-st', employeeCode: 'ST01', fullName: 'NV ST', department: 'ST' }),
+  ];
+  // 2026-11-23 (Mon) .. 2026-11-29 (Sun): 48h admin each
+  // Both work 10h OT150 -> 15h converted -> 15 / 63 = 23.8% OT150, 76.2% HC
+  const otForms: OvertimeFormWithItems[] = [
+    {
+      id: 'ot-grp',
+      form_code: 'TC-GRP',
+      department: 'Kỹ thuật',
+      overtime_date: '2026-11-25',
+      overtime_dates: ['2026-11-25'],
+      total_blocks: 1,
+      total_participants: 2,
+      total_hours: 20,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-11-25T08:00:00Z',
+      updated_at: '2026-11-25T09:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'i-bt',
+          form_id: 'ot-grp',
+          overtime_date: '2026-11-25',
+          block_order: 0,
+          item_order: 0,
+          employee_id: 'e-bt',
+          employee_code: 'BT01',
+          employee_name: 'NV Bảo trì',
+          reason_vi: 'OT',
+          reason_kr: '',
+          start_time: '17:00',
+          end_time: '21:00',
+          total_hours: 10,
+          deleted_at: null,
+        },
+        {
+          id: 'i-st',
+          form_id: 'ot-grp',
+          overtime_date: '2026-11-25',
+          block_order: 0,
+          item_order: 1,
+          employee_id: 'e-st',
+          employee_code: 'ST01',
+          employee_name: 'NV ST',
+          reason_vi: 'OT',
+          reason_kr: '',
+          start_time: '17:00',
+          end_time: '21:00',
+          total_hours: 10,
+          deleted_at: null,
+        },
+      ],
+    },
+  ];
+
+  const customGroupThresholds = {
+    'Bảo trì': { adminMinPct: 55, ot150MaxPct: 35, ot200MaxPct: 10 },
+    ST: { adminMinPct: 80, ot150MaxPct: 15, ot200MaxPct: 5 },
+  };
+
+  assert.deepEqual(
+    resolveGroupThresholds('bảo trì', customGroupThresholds, deptTarget),
+    customGroupThresholds['Bảo trì']
+  );
+
+  const allRes = calculateWorkHoursAllocation({
+    startDate: '2026-11-23',
+    endDate: '2026-11-29',
+    employees,
+    holidays: [],
+    leaveRecords: [],
+    overtimeForms: otForms,
+    thresholds: deptTarget,
+    groupThresholds: customGroupThresholds,
+    referenceTodayIso: '2026-12-02',
+  });
+
+  // Overall uses deptTarget (65/30/5) -> 76.2% HC / 23.8% OT150 -> OK
+  assert.deepEqual(allRes.activeThresholds, deptTarget);
+  assert.equal(allRes.overall.ot150Alert, false);
+
+  const btRow = allRes.byDepartment.find((d) => d.key === 'Bảo trì')!;
+  const stRow = allRes.byDepartment.find((d) => d.key === 'ST')!;
+  assert.deepEqual(btRow.thresholds, customGroupThresholds['Bảo trì']);
+  assert.equal(btRow.ot150Alert, false); // 23.8% <= 35%
+  assert.equal(btRow.adminAlert, false); // 76.2% >= 55%
+
+  assert.deepEqual(stRow.thresholds, customGroupThresholds['ST']);
+  assert.equal(stRow.ot150Alert, true); // 23.8% > 15%
+  assert.equal(stRow.adminAlert, true); // 76.2% < 80%
+
+  // Filtering to ST switches activeThresholds & overall alerts to ST's own target
+  const stFiltered = calculateWorkHoursAllocation({
+    startDate: '2026-11-23',
+    endDate: '2026-11-29',
+    employees,
+    holidays: [],
+    leaveRecords: [],
+    overtimeForms: otForms,
+    departmentFilter: 'ST',
+    thresholds: deptTarget,
+    groupThresholds: customGroupThresholds,
+    referenceTodayIso: '2026-12-02',
+  });
+  assert.deepEqual(stFiltered.activeThresholds, customGroupThresholds['ST']);
+  assert.equal(stFiltered.overall.ot150Alert, true);
+  assert.equal(stFiltered.overall.adminAlert, true);
+});
+
 

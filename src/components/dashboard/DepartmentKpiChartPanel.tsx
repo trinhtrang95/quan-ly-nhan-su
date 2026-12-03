@@ -33,7 +33,11 @@ export const DepartmentKpiChartPanel: React.FC<DepartmentKpiChartPanelProps> = (
   const thresholdPos = Math.max(0, Math.min(100, thresholds.adminMinPct));
 
   const renderStackedBarRow = (
-    item: WorkHoursMetrics & { key: string; label: string },
+    item: WorkHoursMetrics & {
+      key: string;
+      label: string;
+      thresholds?: WorkHoursThresholds;
+    },
     options: {
       isTotal?: boolean;
       isExpanded?: boolean;
@@ -41,6 +45,8 @@ export const DepartmentKpiChartPanel: React.FC<DepartmentKpiChartPanelProps> = (
     } = {}
   ) => {
     const { isTotal = false, isExpanded = false, canExpand = false } = options;
+    const rowThresholds = isTotal ? thresholds : item.thresholds ?? thresholds;
+    const rowThresholdPos = Math.max(0, Math.min(100, rowThresholds.adminMinPct));
     const hasHours = item.totalHours > 0;
     const hasViolation =
       item.adminAlert ||
@@ -211,10 +217,10 @@ export const DepartmentKpiChartPanel: React.FC<DepartmentKpiChartPanelProps> = (
               </div>
             )}
 
-            {/* Vertical dashed marker at 65% threshold */}
+            {/* Vertical dashed marker at this row's HC threshold */}
             <div
               aria-hidden="true"
-              style={{ left: `${thresholdPos}%` }}
+              style={{ left: `${rowThresholdPos}%` }}
               className="absolute inset-y-0 w-0 border-l-[1.5px] border-dashed border-slate-900/70 shadow-[0_0_0_1px_rgba(255,255,255,0.45)] pointer-events-none z-10"
             />
           </div>
@@ -277,6 +283,15 @@ export const DepartmentKpiChartPanel: React.FC<DepartmentKpiChartPanelProps> = (
                     {formatKpiNumberVN(item.ot200Pct, 1)}%)
                   </span>
                 </div>
+              </div>
+              <div
+                data-testid={`kpi-chart-tooltip-target-${item.key}`}
+                className="mt-1.5 pt-1 border-t border-slate-700/80 text-[10.5px] font-mono tabular-nums text-blue-200"
+              >
+                {isTotal ? 'Mục tiêu chung: ' : 'Mục tiêu nhóm: '}
+                HC ≥ {formatKpiNumberVN(rowThresholds.adminMinPct, 1)}% • 150% ≤{' '}
+                {formatKpiNumberVN(rowThresholds.ot150MaxPct, 1)}% • 200% ≤{' '}
+                {formatKpiNumberVN(rowThresholds.ot200MaxPct, 1)}%
               </div>
               {item.fullPeriodStandardAdminHours > 0 && (
                 <div className="mt-1.5 pt-1 border-t border-slate-700/80 text-[10.5px] font-mono tabular-nums space-y-0.5">

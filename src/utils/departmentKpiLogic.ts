@@ -59,11 +59,44 @@ export interface WorkHoursThresholds {
   ot200MaxPct: number; // Default 5
 }
 
+export type GroupThresholdsMap = Record<string, WorkHoursThresholds>;
+
+export const DEFAULT_TECHNICAL_GROUPS = [
+  'Bảo trì',
+  'JIG/AUTO 2',
+  'PE',
+  'AUTO 1',
+  'Văn Phòng',
+  'ST',
+  'IOT',
+  'Quản lý chung',
+] as const;
+
 export const DEFAULT_WORK_HOURS_THRESHOLDS: WorkHoursThresholds = {
   adminMinPct: 65,
   ot150MaxPct: 30,
   ot200MaxPct: 5,
 };
+
+export interface GroupThresholdEntry {
+  groupName: string;
+  headcount: number;
+  thresholds: WorkHoursThresholds;
+}
+
+export interface GroupThresholdsBalanceResult {
+  totalHeadcount: number;
+  weightedAdminMinPct: number;
+  weightedOt150MaxPct: number;
+  weightedOt200MaxPct: number;
+  adminOk: boolean;
+  ot150Ok: boolean;
+  ot200Ok: boolean;
+  adminDeficitPct: number; // > 0 when weightedAdminMinPct < deptTarget.adminMinPct
+  ot150ExcessPct: number;  // > 0 when weightedOt150MaxPct > deptTarget.ot150MaxPct
+  ot200ExcessPct: number;  // > 0 when weightedOt200MaxPct > deptTarget.ot200MaxPct
+  isBalanced: boolean;
+}
 
 export const DEFAULT_DEPARTMENT_KPI_ITEMS: DepartmentKpiItem[] = [
   {
@@ -182,6 +215,7 @@ export interface WorkHoursBreakdownRow extends WorkHoursMetrics {
   key: string;
   label: string;
   subLabel?: string;
+  thresholds: WorkHoursThresholds;
   employees: EmployeeWorkHoursDetail[];
 }
 
@@ -190,6 +224,7 @@ export interface WorkHoursAllocationResult {
   endDate: string;
   effectiveAdminEndDate: string; // As-of cutoff date (yesterday for ongoing period, endDate for past period, '' if no elapsed day)
   isOngoingPeriod: boolean;
+  activeThresholds: WorkHoursThresholds; // Thresholds applied to `overall` (specific group target if filtered, else dept overall)
   overall: WorkHoursMetrics;
   bySubject: WorkHoursBreakdownRow[]; // Legacy compatibility
   byDepartment: WorkHoursBreakdownRow[]; // Per Nhóm with per-employee details
@@ -560,6 +595,278 @@ function isLeaveRecordSoftDeleted(rec: LeaveRecord): boolean {
   return Boolean(raw.deleted_at) || raw.is_deleted === true;
 }
 
+export function resolveGroupThresholds(
+  groupName: string,
+  groupThresholds?: GroupThresholdsMap,
+  fallback: WorkHoursThresholds = DEFAULT_WORK_HOURS_THRESHOLDS
+): WorkHoursThresholds {
+  if (!groupThresholds || !groupName) return { ...fallback };
+  if (groupThresholds[groupName]) {
+    return { ...groupThresholds[groupName] };
+  }
+  const targetNorm = normalizeSearchKey(groupName);
+  for (const [key, val] of Object.entries(groupThresholds)) {
+    if (normalizeSearchKey(key) === targetNorm && val) {
+      return { ...val };
+    }
+  }
+  return { ...fallback };
+}
+
+/**
+ * Computes headcount-weighted average thresholds across groups and checks compliance
+ * against the overall department target.
+ */
+export function evaluateGroupThresholdsBalance(
+  deptTarget: WorkHoursThresholds,
+  groups: GroupThresholdEntry[]
+): GroupThresholdsBalanceResult {
+  const safeGroups = Array.isArray(groups) ? groups : [];
+  const rawTotalHeadcount = safeGroups.reduce(
+    (sum, g) => sum + Math.max(0, Number(g.headcount) || 0),
+    0
+  );
+  const useEqualWeights = rawTotalHeadcount <= 0 && safeGroups.length > 0;
+  const weightSum = useEqualWeights ? safeGroups.length : rawTotalHeadcount;
+
+  if (weightSum <= 0) {
+    return {
+      totalHeadcount: 0,
+      weightedAdminMinPct: deptTarget.adminMinPct,
+      weightedOt150MaxPct: deptTarget.ot150MaxPct,
+      weightedOt200MaxPct: deptTarget.ot200MaxPct,
+      adminOk: true,
+      ot150Ok: true,
+      ot200Ok: true,
+      adminDeficitPct: 0,
+      ot150ExcessPct: 0,
+      ot200ExcessPct: 0,
+      isBalanced: true,
+    };
+  }
+
+  let sumAdmin = 0;
+  let sumOt150 = 0;
+  let sumOt200 = 0;
+
+  for (const g of safeGroups) {
+    const w = useEqualWeights ? 1 : Math.max(0, Number(g.headcount) || 0);
+    if (w <= 0) continue;
+    sumAdmin += w * (Number(g.thresholds.adminMinPct) || 0);
+    sumOt150 += w * (Number(g.thresholds.ot150MaxPct) || 0);
+    sumOt200 += w * (Number(g.thresholds.ot200MaxPct) || 0);
+  }
+
+  const weightedAdminMinPct = roundTo(sumAdmin / weightSum, 1);
+  const weightedOt150MaxPct = roundTo(sumOt150 / weightSum, 1);
+  const weightedOt200MaxPct = roundTo(sumOt200 / weightSum, 1);
+
+  const adminDeficitPct =
+    weightedAdminMinPct < deptTarget.adminMinPct
+      ? roundTo(deptTarget.adminMinPct - weightedAdminMinPct, 1)
+      : 0;
+  const ot150ExcessPct =
+    weightedOt150MaxPct > deptTarget.ot150MaxPct
+      ? roundTo(weightedOt150MaxPct - deptTarget.ot150MaxPct, 1)
+      : 0;
+  const ot200ExcessPct =
+    weightedOt200MaxPct > deptTarget.ot200MaxPct
+      ? roundTo(weightedOt200MaxPct - deptTarget.ot200MaxPct, 1)
+      : 0;
+
+  const adminOk = adminDeficitPct === 0;
+  const ot150Ok = ot150ExcessPct === 0;
+  const ot200Ok = ot200ExcessPct === 0;
+
+  return {
+    totalHeadcount: rawTotalHeadcount,
+    weightedAdminMinPct,
+    weightedOt150MaxPct,
+    weightedOt200MaxPct,
+    adminOk,
+    ot150Ok,
+    ot200Ok,
+    adminDeficitPct,
+    ot150ExcessPct,
+    ot200ExcessPct,
+    isBalanced: adminOk && ot150Ok && ot200Ok,
+  };
+}
+
+const LOW_OT_BUFFER_GROUP_KEYS = [
+  'van phong',
+  'quan ly chung',
+  'st',
+  'iot',
+];
+
+function isLowOtBufferGroup(groupName: string): boolean {
+  const norm = normalizeSearchKey(groupName);
+  return LOW_OT_BUFFER_GROUP_KEYS.some((k) => norm === k || norm.includes(k));
+}
+
+function clampPct(v: number): number {
+  return roundTo(Math.max(0, Math.min(100, v)), 1);
+}
+
+/**
+ * Automatically offsets OT ceiling excess / HC deficit by tightening low-OT groups
+ * (Văn Phòng, Quản lý chung, ST, IOT first; then other lower-OT groups if needed)
+ * so the headcount-weighted average across all groups satisfies `deptTarget`.
+ */
+export function autoBalanceGroupThresholds(
+  deptTarget: WorkHoursThresholds,
+  groups: GroupThresholdEntry[]
+): GroupThresholdsMap {
+  const working = groups.map((g) => ({
+    groupName: g.groupName,
+    headcount: Math.max(0, Number(g.headcount) || 0),
+    thresholds: {
+      adminMinPct: clampPct(g.thresholds.adminMinPct),
+      ot150MaxPct: clampPct(g.thresholds.ot150MaxPct),
+      ot200MaxPct: clampPct(g.thresholds.ot200MaxPct),
+    },
+  }));
+
+  const rawTotalHeadcount = working.reduce((sum, g) => sum + g.headcount, 0);
+  const useEqualWeights = rawTotalHeadcount <= 0 && working.length > 0;
+  const getWeight = (g: { headcount: number }) =>
+    useEqualWeights ? 1 : g.headcount;
+  const totalW = working.reduce((sum, g) => sum + getWeight(g), 0);
+
+  const toMap = (): GroupThresholdsMap => {
+    const out: GroupThresholdsMap = {};
+    for (const g of working) {
+      out[g.groupName] = { ...g.thresholds };
+    }
+    return out;
+  };
+
+  if (totalW <= 0) return toMap();
+
+  const tier1 = working.filter((g) => getWeight(g) > 0 && isLowOtBufferGroup(g.groupName));
+  const tier2 = working
+    .filter((g) => getWeight(g) > 0 && !isLowOtBufferGroup(g.groupName))
+    .sort(
+      (a, b) =>
+        a.thresholds.ot150MaxPct +
+        a.thresholds.ot200MaxPct -
+        (b.thresholds.ot150MaxPct + b.thresholds.ot200MaxPct)
+    );
+  const orderedTiers = [tier1, tier2];
+
+  // Helper to reduce a given OT cap ('ot150MaxPct' | 'ot200MaxPct') across tiers
+  const reduceOtExcess = (field: 'ot150MaxPct' | 'ot200MaxPct', targetCap: number) => {
+    const calcExcessPoints = () =>
+      working.reduce((sum, g) => sum + getWeight(g) * g.thresholds[field], 0) -
+      totalW * targetCap;
+
+    let excessPoints = calcExcessPoints();
+    if (excessPoints <= 0.001) return;
+
+    for (const tier of orderedTiers) {
+      if (excessPoints <= 0.001) break;
+      const eligible = tier.filter((g) => g.thresholds[field] > 0);
+      if (eligible.length === 0) continue;
+
+      const tierCapacity = eligible.reduce(
+        (sum, g) => sum + getWeight(g) * g.thresholds[field],
+        0
+      );
+      if (tierCapacity <= 0) continue;
+
+      if (tierCapacity <= excessPoints + 0.001) {
+        // Drain entire tier OT cap to 0% and shift freed share into adminMinPct
+        for (const g of eligible) {
+          const delta = g.thresholds[field];
+          g.thresholds[field] = 0;
+          g.thresholds.adminMinPct = clampPct(g.thresholds.adminMinPct + delta);
+        }
+      } else {
+        // Proportionally reduce each eligible group in this tier
+        const ratio = excessPoints / tierCapacity;
+        for (const g of eligible) {
+          const reduction = Math.min(
+            g.thresholds[field],
+            roundTo(g.thresholds[field] * ratio, 1)
+          );
+          g.thresholds[field] = clampPct(g.thresholds[field] - reduction);
+          g.thresholds.adminMinPct = clampPct(g.thresholds.adminMinPct + reduction);
+        }
+        // Fine-tune residual rounding points on the largest eligible group in tier
+        let residual = calcExcessPoints();
+        if (residual > 0.001) {
+          const sortedByRoom = [...eligible].sort(
+            (a, b) =>
+              getWeight(b) * b.thresholds[field] - getWeight(a) * a.thresholds[field]
+          );
+          for (const g of sortedByRoom) {
+            if (residual <= 0.001) break;
+            const w = getWeight(g);
+            const neededPerHead = Math.ceil((residual / w) * 10) / 10;
+            const actualDrop = Math.min(g.thresholds[field], neededPerHead);
+            if (actualDrop > 0) {
+              g.thresholds[field] = clampPct(g.thresholds[field] - actualDrop);
+              g.thresholds.adminMinPct = clampPct(g.thresholds.adminMinPct + actualDrop);
+              residual = calcExcessPoints();
+            }
+          }
+        }
+      }
+
+      excessPoints = calcExcessPoints();
+    }
+  };
+
+  // Step 1: Compensate OT 200% and OT 150% excesses (each reduction raises adminMinPct accordingly)
+  reduceOtExcess('ot200MaxPct', deptTarget.ot200MaxPct);
+  reduceOtExcess('ot150MaxPct', deptTarget.ot150MaxPct);
+
+  // Step 2: If weighted adminMinPct is still below deptTarget.adminMinPct, boost adminMinPct
+  // across tiers (first using spare headroom up to 100 - ot150 - ot200, then trimming OT if needed)
+  const calcAdminDeficitPoints = () =>
+    totalW * deptTarget.adminMinPct -
+    working.reduce((sum, g) => sum + getWeight(g) * g.thresholds.adminMinPct, 0);
+
+  let deficitPoints = calcAdminDeficitPoints();
+  if (deficitPoints > 0.001) {
+    for (const tier of orderedTiers) {
+      if (deficitPoints <= 0.001) break;
+      for (const g of tier) {
+        if (deficitPoints <= 0.001) break;
+        const w = getWeight(g);
+        const roomTo100 = clampPct(100 - g.thresholds.adminMinPct);
+        if (roomTo100 <= 0) continue;
+        const neededPerHead = Math.ceil((deficitPoints / w) * 10) / 10;
+        const bump = Math.min(roomTo100, neededPerHead);
+        g.thresholds.adminMinPct = clampPct(g.thresholds.adminMinPct + bump);
+
+        // Keep admin + ot150 + ot200 <= 100 by trimming ot150 then ot200 if over 100
+        const overflow = roundTo(
+          g.thresholds.adminMinPct +
+            g.thresholds.ot150MaxPct +
+            g.thresholds.ot200MaxPct -
+            100,
+          1
+        );
+        if (overflow > 0) {
+          const trim150 = Math.min(g.thresholds.ot150MaxPct, overflow);
+          g.thresholds.ot150MaxPct = clampPct(g.thresholds.ot150MaxPct - trim150);
+          const remOverflow = roundTo(overflow - trim150, 1);
+          if (remOverflow > 0) {
+            g.thresholds.ot200MaxPct = clampPct(
+              g.thresholds.ot200MaxPct - Math.min(g.thresholds.ot200MaxPct, remOverflow)
+            );
+          }
+        }
+        deficitPoints = calcAdminDeficitPoints();
+      }
+    }
+  }
+
+  return toMap();
+}
+
 /**
  * Computes Work Hours Allocation & Salary-Converted Ratio (1.0 / 1.5 / 2.0):
  * 1. Standard admin schedule: Monday–Saturday (6 days/week), 8h/day (0h on Sundays and
@@ -586,6 +893,7 @@ export function calculateWorkHoursAllocation(params: {
   departmentFilter?: string; // 'ALL' or department name
   subjectFilter?: KpiSubjectFilter;
   thresholds?: WorkHoursThresholds;
+  groupThresholds?: GroupThresholdsMap;
   referenceTodayIso?: string;
 }): WorkHoursAllocationResult {
   const {
@@ -599,8 +907,14 @@ export function calculateWorkHoursAllocation(params: {
     departmentFilter = 'ALL',
     subjectFilter = 'ALL',
     thresholds = DEFAULT_WORK_HOURS_THRESHOLDS,
+    groupThresholds,
     referenceTodayIso,
   } = params;
+
+  const activeThresholds =
+    departmentFilter && departmentFilter !== 'ALL'
+      ? resolveGroupThresholds(departmentFilter, groupThresholds, thresholds)
+      : { ...thresholds };
 
   const normalizedDeptFilter = normalizeSearchKey(
     departmentFilter === 'ALL' ? '' : departmentFilter
@@ -1140,7 +1454,7 @@ export function calculateWorkHoursAllocation(params: {
     unpaidRegimeDeductedHours: filteredAcc.unpaidRegimeDeductedHours,
     fullPeriodStandardAdminHours: filteredAcc.fullPeriodStandardAdminHours,
     employeeCount: filteredAcc.empIds.size,
-    thresholds,
+    thresholds: activeThresholds,
   });
 
   const sortEmployees = (list: EmployeeWorkHoursDetail[]) =>
@@ -1154,6 +1468,7 @@ export function calculateWorkHoursAllocation(params: {
     {
       key: 'MANAGER',
       label: 'Quản lý (관리자)',
+      thresholds: activeThresholds,
       employees: sortEmployees(subjectAcc.MANAGER.employees),
       ...finalizeMetrics({
         adminRawHours: subjectAcc.MANAGER.adminRawHours,
@@ -1163,12 +1478,13 @@ export function calculateWorkHoursAllocation(params: {
         unpaidRegimeDeductedHours: subjectAcc.MANAGER.unpaidRegimeDeductedHours,
         fullPeriodStandardAdminHours: subjectAcc.MANAGER.fullPeriodStandardAdminHours,
         employeeCount: subjectAcc.MANAGER.empIds.size,
-        thresholds,
+        thresholds: activeThresholds,
       }),
     },
     {
       key: 'WORKER',
       label: 'Công nhân (작업자)',
+      thresholds: activeThresholds,
       employees: sortEmployees(subjectAcc.WORKER.employees),
       ...finalizeMetrics({
         adminRawHours: subjectAcc.WORKER.adminRawHours,
@@ -1178,27 +1494,35 @@ export function calculateWorkHoursAllocation(params: {
         unpaidRegimeDeductedHours: subjectAcc.WORKER.unpaidRegimeDeductedHours,
         fullPeriodStandardAdminHours: subjectAcc.WORKER.fullPeriodStandardAdminHours,
         employeeCount: subjectAcc.WORKER.empIds.size,
-        thresholds,
+        thresholds: activeThresholds,
       }),
     },
   ];
 
   const byDepartment: WorkHoursBreakdownRow[] = Array.from(deptAccMap.entries())
-    .map(([deptName, acc]) => ({
-      key: deptName,
-      label: deptName,
-      employees: sortEmployees(acc.employees),
-      ...finalizeMetrics({
-        adminRawHours: acc.adminRawHours,
-        ot150RawHours: acc.ot150RawHours,
-        ot200RawHours: acc.ot200RawHours,
-        lateOtOffsetHours: acc.lateOtOffsetHours,
-        unpaidRegimeDeductedHours: acc.unpaidRegimeDeductedHours,
-        fullPeriodStandardAdminHours: acc.fullPeriodStandardAdminHours,
-        employeeCount: acc.empIds.size,
-        thresholds,
-      }),
-    }))
+    .map(([deptName, acc]) => {
+      const rowThresholds = resolveGroupThresholds(
+        deptName,
+        groupThresholds,
+        thresholds
+      );
+      return {
+        key: deptName,
+        label: deptName,
+        thresholds: rowThresholds,
+        employees: sortEmployees(acc.employees),
+        ...finalizeMetrics({
+          adminRawHours: acc.adminRawHours,
+          ot150RawHours: acc.ot150RawHours,
+          ot200RawHours: acc.ot200RawHours,
+          lateOtOffsetHours: acc.lateOtOffsetHours,
+          unpaidRegimeDeductedHours: acc.unpaidRegimeDeductedHours,
+          fullPeriodStandardAdminHours: acc.fullPeriodStandardAdminHours,
+          employeeCount: acc.empIds.size,
+          thresholds: rowThresholds,
+        }),
+      };
+    })
     .sort((a, b) => b.totalHours - a.totalHours || a.label.localeCompare(b.label, 'vi'));
 
   return {
@@ -1206,6 +1530,7 @@ export function calculateWorkHoursAllocation(params: {
     endDate,
     effectiveAdminEndDate,
     isOngoingPeriod,
+    activeThresholds,
     overall,
     bySubject,
     byDepartment,
