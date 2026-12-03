@@ -1,7 +1,7 @@
 import { Employee } from '../types/hr';
 import {
   buildMergedEmployeesForExport,
-  buildPrintableDateGroupsFromItems,
+  buildPrintableDateGroupsFromBlocks,
   DEFAULT_OVERTIME_DEPARTMENT,
   formatOvertimeDepartmentHeaderLabel,
   formatOvertimeFormCodeDisplay,
@@ -95,16 +95,32 @@ export function buildOvertimeTvPsgc2022RenderModel({
     mainDepartment,
     knownSubGroups
   );
+  const activeItems = (form.items || []).filter((item) => !item.deleted_at);
+  const blocks = reconstructBlocksFromItems(activeItems, employees);
   const mergedEmployees = buildMergedEmployeesForExport(
-    form.items || [],
+    activeItems,
     employees,
     mainDepartment
   );
-  const blocks = reconstructBlocksFromItems(form.items || [], mergedEmployees);
-  const dateGroups = buildPrintableDateGroupsFromItems(form.items || [], {
+
+  const fallbackParticipantsById = new Map<
+    string,
+    { fullName?: string; employeeCode?: string }
+  >();
+  for (const item of activeItems) {
+    if (item.employee_id && !fallbackParticipantsById.has(item.employee_id)) {
+      fallbackParticipantsById.set(item.employee_id, {
+        fullName: item.employee_name || 'Nhân sự',
+        employeeCode: item.employee_code || '',
+      });
+    }
+  }
+
+  const dateGroups = buildPrintableDateGroupsFromBlocks(blocks, {
     employees: mergedEmployees,
     shellOvertimeDate: form.overtime_date,
     autoSortStandardOrder: !preserveBlockOrder,
+    fallbackParticipantsById,
   });
 
   return {
@@ -225,7 +241,7 @@ function drawCrispRect(
   ctx.strokeRect(rx, ry, rw, rh);
 }
 
-interface MeasuredPrintableRow {
+export interface MeasuredPrintableRow {
   no: number;
   fullName: string;
   isFirstInBlock: boolean;
@@ -237,26 +253,49 @@ interface MeasuredPrintableRow {
   mergedRunHeight: number;
 }
 
-interface MeasuredDateGroupSection {
+export interface MeasuredDateGroupSection {
   formattedDate: string;
   rows: MeasuredPrintableRow[];
 }
 
-/**
- * Vẽ trực tiếp biểu mẫu TV-PSGC2022 lên HTML5 <canvas> độ phân giải cao (scale 2x, 1588px),
- * sử dụng bộ font không chân chuẩn Việt - Hàn và textBaseline='middle' để chữ đứng cân đối giữa ô.
- */
-export async function renderOvertimeFormToPngBlob(
-  params: RenderOvertimeFormToPngParams
-): Promise<OvertimeImageCaptureResult> {
-  if (typeof document !== 'undefined' && 'fonts' in document) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // Bỏ qua nếu trình duyệt không hỗ trợ document.fonts
-    }
-  }
+export interface OvertimePngLayoutPlan {
+  logicalWidth: number;
+  logicalHeight: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  scale: number;
+  paddingX: number;
+  paddingTop: number;
+  paddingBottom: number;
+  contentWidth: number;
+  colWidths: number[];
+  colX: number[];
+  reasonColInnerWidth: number;
+  reasonLineHeight: number;
+  tableHeaderRowH: number;
+  sigCols: number[];
+  sigWidth: number;
+  sigRow1H: number;
+  sigRow2H: number;
+  sigRow3H: number;
+  sigTotalH: number;
+  totalRowCount: number;
+  baseRowHeight: number;
+  measuredSections: MeasuredDateGroupSection[];
+}
 
+/**
+ * Pure helper: computes exact dynamic Canvas PNG dimensions & section row heights
+ * from `OvertimeTvPsgc2022RenderModel` so large tables (30–50+ employees) expand cleanly
+ * without clipping any trailing rows or the bottom `Ghi chú 비고` footer.
+ */
+export function computeOvertimePngLayoutPlan(
+  model: Pick<
+    OvertimeTvPsgc2022RenderModel,
+    'dateGroups' | 'fallbackFormattedDate'
+  >,
+  measureReasonWidth: (text: string) => number
+): OvertimePngLayoutPlan {
   const LOGICAL_WIDTH = 794;
   const SCALE = 2;
   const PADDING_X = 24;
@@ -264,8 +303,6 @@ export async function renderOvertimeFormToPngBlob(
   const PADDING_BOTTOM = 24;
   const CONTENT_W = LOGICAL_WIDTH - PADDING_X * 2; // 746px
 
-  // Tỷ lệ chính xác 7 cột theo spec: [38, 165, 255, 78, 78, 90, 90] (tổng 794),
-  // quy đổi vừa khít bề rộng bảng bên trong lề 24px (tổng 746px)
   const RAW_COLS = [38, 165, 255, 78, 78, 90, 90];
   const RAW_SUM = RAW_COLS.reduce((a, b) => a + b, 0);
   const COL_WIDTHS = RAW_COLS.map((w, idx) =>
@@ -273,7 +310,6 @@ export async function renderOvertimeFormToPngBlob(
   );
   COL_WIDTHS[COL_WIDTHS.length - 1] =
     CONTENT_W - COL_WIDTHS.slice(0, -1).reduce((a, b) => a + b, 0);
-  // => [36, 155, 240, 73, 73, 84, 85] = 746px
 
   const COL_X: number[] = [];
   let accX = PADDING_X;
@@ -292,27 +328,11 @@ export async function renderOvertimeFormToPngBlob(
   const SIG_ROW_3_H = 42;
   const SIG_TOTAL_H = SIG_ROW_1_H + SIG_ROW_2_H + SIG_ROW_3_H; // 82px
 
-  const model = buildOvertimeTvPsgc2022RenderModel(params);
-
-  // Canvas nháp để đo chữ chính xác trước khi chốt chiều cao tổng của canvas
-  const measureCanvas = document.createElement('canvas');
-  measureCanvas.width = 10;
-  measureCanvas.height = 10;
-  const measureCtx = measureCanvas.getContext('2d');
-  if (!measureCtx) {
-    throw new Error('Không thể khởi tạo ngữ cảnh vẽ HTML5 Canvas.');
-  }
-
   const totalRowCount = model.dateGroups.reduce(
     (sum, dg) => sum + dg.blocks.reduce((bSum, b) => bSum + b.rows.length, 0),
     0
   );
   const baseRowHeight = totalRowCount <= 12 ? 26 : totalRowCount <= 22 ? 24 : 22;
-
-  const measureReasonWidth = (txt: string): number => {
-    measureCtx.font = makeCanvasFont('normal', 11);
-    return measureCtx.measureText(txt).width;
-  };
 
   const measuredSections: MeasuredDateGroupSection[] = [];
 
@@ -329,7 +349,8 @@ export async function renderOvertimeFormToPngBlob(
       let idx = 0;
       while (idx < flatRows.length) {
         const cur = flatRows[idx];
-        const span = cur.isFirstInBlock ? Math.max(1, cur.rowSpan) : 1;
+        const rawSpan = cur.isFirstInBlock ? Math.max(1, cur.rowSpan) : 1;
+        const effectiveSpan = Math.min(rawSpan, flatRows.length - idx);
         const wrappedReasonLines = cur.isFirstInBlock
           ? wrapCanvasTextLines(
               measureReasonWidth,
@@ -341,11 +362,11 @@ export async function renderOvertimeFormToPngBlob(
           wrappedReasonLines.length * REASON_LINE_HEIGHT + 10;
         const perRowH = Math.max(
           baseRowHeight,
-          Math.ceil(requiredReasonHeight / span)
+          Math.ceil(requiredReasonHeight / effectiveSpan)
         );
-        const mergedRunHeight = perRowH * span;
+        const mergedRunHeight = perRowH * effectiveSpan;
 
-        for (let offset = 0; offset < span && idx + offset < flatRows.length; offset += 1) {
+        for (let offset = 0; offset < effectiveSpan; offset += 1) {
           const r = flatRows[idx + offset];
           measuredRows[idx + offset] = {
             no: r.no,
@@ -359,7 +380,7 @@ export async function renderOvertimeFormToPngBlob(
             mergedRunHeight: offset === 0 ? mergedRunHeight : 0,
           };
         }
-        idx += span;
+        idx += effectiveSpan;
       }
 
       measuredSections.push({
@@ -369,15 +390,14 @@ export async function renderOvertimeFormToPngBlob(
     }
   }
 
-  // Tính tổng chiều cao logic
   let calcY = PADDING_TOP;
-  calcY += 20; // Top meta row ("Transon Viet nam Co., Ltd" / "Biểu mẫu số: TV-PSGC2022")
-  calcY += SIG_TOTAL_H + 14; // Tiêu đề + Bảng ký duyệt
+  calcY += 20; // Top meta row
+  calcY += SIG_TOTAL_H + 14; // Title + Signature block
 
   for (let sIdx = 0; sIdx < measuredSections.length; sIdx += 1) {
     const sec = measuredSections[sIdx];
-    calcY += 22; // Dòng Bộ phận + Ngày
-    calcY += TABLE_HEADER_ROW_H * 2; // 2 dòng header bảng chính
+    calcY += 22; // Department + Date line
+    calcY += TABLE_HEADER_ROW_H * 2; // 2 header rows
     if (sec.rows.length === 0) {
       calcY += 38;
     } else {
@@ -390,13 +410,91 @@ export async function renderOvertimeFormToPngBlob(
     }
   }
 
-  calcY += 14; // Khoảng cách trước Ghi chú
-  calcY += 50; // 3 dòng Ghi chú 비고
-  const LOGICAL_HEIGHT = calcY + PADDING_BOTTOM;
+  calcY += 14; // Gap before footer notes
+  calcY += 54; // 3 footer note lines (curY+8, curY+24, curY+40 + bottom clearance)
+  const logicalHeight = Math.ceil(calcY + PADDING_BOTTOM);
+
+  return {
+    logicalWidth: LOGICAL_WIDTH,
+    logicalHeight,
+    canvasWidth: LOGICAL_WIDTH * SCALE,
+    canvasHeight: logicalHeight * SCALE,
+    scale: SCALE,
+    paddingX: PADDING_X,
+    paddingTop: PADDING_TOP,
+    paddingBottom: PADDING_BOTTOM,
+    contentWidth: CONTENT_W,
+    colWidths: COL_WIDTHS,
+    colX: COL_X,
+    reasonColInnerWidth: REASON_COL_INNER_W,
+    reasonLineHeight: REASON_LINE_HEIGHT,
+    tableHeaderRowH: TABLE_HEADER_ROW_H,
+    sigCols: SIG_COLS,
+    sigWidth: SIG_W,
+    sigRow1H: SIG_ROW_1_H,
+    sigRow2H: SIG_ROW_2_H,
+    sigRow3H: SIG_ROW_3_H,
+    sigTotalH: SIG_TOTAL_H,
+    totalRowCount,
+    baseRowHeight,
+    measuredSections,
+  };
+}
+
+/**
+ * Vẽ trực tiếp biểu mẫu TV-PSGC2022 lên HTML5 <canvas> độ phân giải cao (scale 2x, 1588px),
+ * tự động mở rộng chiều cao theo toàn bộ số dòng thực tế (30–50+ nhân sự), không cắt đáy.
+ */
+export async function renderOvertimeFormToPngBlob(
+  params: RenderOvertimeFormToPngParams
+): Promise<OvertimeImageCaptureResult> {
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Bỏ qua nếu trình duyệt không hỗ trợ document.fonts
+    }
+  }
+
+  const model = buildOvertimeTvPsgc2022RenderModel(params);
+
+  // Canvas nháp để đo chữ chính xác trước khi chốt chiều cao tổng của canvas
+  const measureCanvas = document.createElement('canvas');
+  measureCanvas.width = 10;
+  measureCanvas.height = 10;
+  const measureCtx = measureCanvas.getContext('2d');
+  if (!measureCtx) {
+    throw new Error('Không thể khởi tạo ngữ cảnh vẽ HTML5 Canvas.');
+  }
+
+  const measureReasonWidth = (txt: string): number => {
+    measureCtx.font = makeCanvasFont('normal', 11);
+    return measureCtx.measureText(txt).width;
+  };
+
+  const plan = computeOvertimePngLayoutPlan(model, measureReasonWidth);
+  const {
+    logicalWidth: LOGICAL_WIDTH,
+    logicalHeight: LOGICAL_HEIGHT,
+    scale: SCALE,
+    paddingX: PADDING_X,
+    paddingTop: PADDING_TOP,
+    contentWidth: CONTENT_W,
+    colWidths: COL_WIDTHS,
+    colX: COL_X,
+    reasonLineHeight: REASON_LINE_HEIGHT,
+    tableHeaderRowH: TABLE_HEADER_ROW_H,
+    sigCols: SIG_COLS,
+    sigWidth: SIG_W,
+    sigRow1H: SIG_ROW_1_H,
+    sigRow2H: SIG_ROW_2_H,
+    sigTotalH: SIG_TOTAL_H,
+    measuredSections,
+  } = plan;
 
   const canvas = document.createElement('canvas');
-  canvas.width = LOGICAL_WIDTH * SCALE;
-  canvas.height = Math.ceil(LOGICAL_HEIGHT) * SCALE;
+  canvas.width = plan.canvasWidth;
+  canvas.height = plan.canvasHeight;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) {

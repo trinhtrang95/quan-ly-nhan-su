@@ -1,11 +1,9 @@
 import ExcelJS from 'exceljs';
 import { Employee } from '../types/hr';
 import {
-  computeConsecutiveReasonRuns,
+  buildCombinedReasonText,
+  buildPrintableDateGroupsFromBlocks,
   formatOvertimeDepartmentHeaderLabel,
-  hasParticipantCustomReason,
-  orderPrevDayItemsByDepartmentGroup,
-  sortOvertimeBlocksByStandardOrder,
 } from './overtimeFormsService';
 
 export interface OvertimeExportParticipant {
@@ -107,22 +105,7 @@ export function formatDepartmentHeaderLabel(
   return formatOvertimeDepartmentHeaderLabel(department, knownSubGroups);
 }
 
-export function buildCombinedReasonText(reasonVi: string, reasonKr: string): string {
-  const viLines = (reasonVi || '').split('\n').map((l) => l.trim()).filter(Boolean);
-  const krLines = (reasonKr || '').split('\n').map((l) => l.trim()).filter(Boolean);
-
-  if (viLines.length === 0 && krLines.length === 0) return '';
-  if (viLines.length > 1 && viLines.length === krLines.length) {
-    const interleaved: string[] = [];
-    for (let i = 0; i < viLines.length; i += 1) {
-      interleaved.push(viLines[i]);
-      interleaved.push(`  ${krLines[i]}`);
-    }
-    return interleaved.join('\n');
-  }
-
-  return [viLines.join('\n'), krLines.join('\n')].filter(Boolean).join('\n');
-}
+export { buildCombinedReasonText };
 
 /**
  * Pure helper: computes Excel sheet vertical density & pageSetup fitToHeight
@@ -204,28 +187,6 @@ export function computeExcelBlockRowHeight(
   return Math.max(density.baseRowHeight, perRowRequired);
 }
 
-function resolveBlockParticipants(
-  block: OvertimeExportTaskBlock
-): OvertimeExportParticipant[] {
-  if (Array.isArray(block.participants) && block.participants.length > 0) {
-    return block.participants;
-  }
-  if (block.selectedEmployeeIds.length > 0) {
-    return block.selectedEmployeeIds.map((id) => ({
-      employeeId: id,
-      startTime: block.startTime,
-      endTime: block.endTime,
-    }));
-  }
-  return [
-    {
-      employeeId: '__EMPTY__',
-      startTime: block.startTime,
-      endTime: block.endTime,
-    },
-  ];
-}
-
 export class OvertimeExportService {
   async buildWorkbook(
     payload: OvertimeExportPayload
@@ -238,7 +199,6 @@ export class OvertimeExportService {
       knownSubGroups = [],
       preserveBlockOrder = false,
     } = payload;
-    const empById = new Map<string, Employee>(employees.map((e) => [e.id, e]));
     const allKnownSubGroups = Array.from(
       new Set([
         ...knownSubGroups,
@@ -246,42 +206,20 @@ export class OvertimeExportService {
       ])
     );
 
-    const mapByDate = new Map<string, OvertimeExportTaskBlock[]>();
-    const rawEffectiveBlocks =
-      blocks.length > 0
-        ? blocks
-        : [
-            {
-              id: 'empty-block',
-              overtimeDate: overtimeDate || '2026-11-16',
-              reasonVi: '',
-              reasonKr: '',
-              startTime: '16:10',
-              endTime: '20:10',
-              selectedEmployeeIds: [],
-            },
-          ];
+    const dateGroups = buildPrintableDateGroupsFromBlocks(blocks, {
+      employees,
+      shellOvertimeDate: overtimeDate || '',
+      autoSortStandardOrder: !preserveBlockOrder,
+      emptyBlockFallback: true,
+    });
 
-    const effectiveBlocks = preserveBlockOrder
-      ? rawEffectiveBlocks
-      : sortOvertimeBlocksByStandardOrder(
-          rawEffectiveBlocks,
-          overtimeDate || '',
-          empById
-        );
-
-    let totalRows = 0;
-    for (const b of effectiveBlocks) {
-      const d = b.overtimeDate || overtimeDate || '2026-11-16';
-      if (!mapByDate.has(d)) mapByDate.set(d, []);
-      mapByDate.get(d)!.push(b);
-      totalRows += resolveBlockParticipants(b).length;
-    }
+    const totalRows = dateGroups.reduce(
+      (sum, dg) => sum + dg.blocks.reduce((bSum, b) => bSum + b.rows.length, 0),
+      0
+    );
 
     const density = computeExcelDensityConfig(totalRows);
-    const sortedDates = Array.from(mapByDate.keys()).sort((a, b) =>
-      a.localeCompare(b)
-    );
+    const sortedDates = dateGroups.map((dg) => dg.date);
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Transon Viet nam Co., Ltd';
@@ -400,9 +338,8 @@ export class OvertimeExportService {
 
     let currentRowIndex = 7;
 
-    for (let dateIdx = 0; dateIdx < sortedDates.length; dateIdx += 1) {
-      const curDate = sortedDates[dateIdx];
-      const dateBlocks = mapByDate.get(curDate) || [];
+    for (let dateIdx = 0; dateIdx < dateGroups.length; dateIdx += 1) {
+      const dateGroup = dateGroups[dateIdx];
 
       worksheet.getRow(currentRowIndex).height =
         dateIdx === 0 ? 19 : totalRows >= 23 ? 20 : 23;
@@ -417,7 +354,7 @@ export class OvertimeExportService {
 
       worksheet.mergeCells(`G${currentRowIndex}:I${currentRowIndex}`);
       const dateCell = worksheet.getCell(`G${currentRowIndex}`);
-      dateCell.value = formatDateToFormStyle(curDate);
+      dateCell.value = dateGroup.formattedDate;
       dateCell.font = {
         name: FONT_NAME,
         size: 11,
@@ -471,44 +408,21 @@ export class OvertimeExportService {
       );
       currentRowIndex += 2;
 
-      let sequentialNo = 1;
-      const cleanShellDate = (overtimeDate || '').trim().slice(0, 10);
-      const isPrevDayDate = Boolean(
-        cleanShellDate && curDate && curDate < cleanShellDate
-      );
+      for (const block of dateGroup.blocks) {
+        let activeRunReason = '';
+        let activeRunSpan = 1;
 
-      const renderBlockParticipants = (
-        orderedParticipants: Array<{
-          employeeId: string;
-          startTime: string;
-          endTime: string;
-          reasonVi: string;
-          reasonKr: string;
-        }>
-      ) => {
-        const { runs, rowMeta } = computeConsecutiveReasonRuns(
-          orderedParticipants,
-          (p) => ({
-            reasonVi: p.reasonVi,
-            reasonKr: p.reasonKr,
-          })
-        );
+        for (const r of block.rows) {
+          if (r.isFirstInBlock) {
+            activeRunReason = r.combinedReason;
+            activeRunSpan = Math.max(1, r.rowSpan);
+          }
 
-        const startRow = currentRowIndex;
-
-        for (let i = 0; i < orderedParticipants.length; i += 1) {
-          const p = orderedParticipants[i];
-          const meta = rowMeta[i];
-          const runCombinedReason = buildCombinedReasonText(
-            meta.reasonVi,
-            meta.reasonKr
-          );
-          const emp = empById.get(p.employeeId);
-          const rowIndex = currentRowIndex + i;
+          const rowIndex = currentRowIndex;
           const row = worksheet.getRow(rowIndex);
           row.height = computeExcelBlockRowHeight(
-            runCombinedReason,
-            meta.rowSpan,
+            activeRunReason,
+            activeRunSpan,
             totalRows
           );
 
@@ -533,64 +447,23 @@ export class OvertimeExportService {
             };
           };
 
-          setCell('A', sequentialNo);
-          setCell('B', emp ? emp.fullName : '', false, 'left', false);
-          setCell(
-            'C',
-            meta.isFirstInRun ? runCombinedReason : '',
-            false,
-            'left',
-            true
-          );
-          setCell(
-            'F',
-            formatTimeToFormStyle(p.startTime),
-            isTimeBold(p.startTime)
-          );
-          setCell(
-            'G',
-            formatTimeToFormStyle(p.endTime),
-            isTimeBold(p.endTime)
-          );
+          setCell('A', r.no);
+          setCell('B', r.fullName, false, 'left', false);
+          if (r.isFirstInBlock) {
+            setCell('C', r.combinedReason, false, 'left', true);
+          }
+          setCell('F', r.startTimeFormatted, isTimeBold(r.startTimeFormatted));
+          setCell('G', r.endTimeFormatted, isTimeBold(r.endTimeFormatted));
           setCell('H', '');
           setCell('I', '');
 
-          sequentialNo += 1;
-        }
+          if (r.isFirstInBlock) {
+            worksheet.mergeCells(
+              `C${rowIndex}:E${rowIndex + activeRunSpan - 1}`
+            );
+          }
 
-        for (const run of runs) {
-          const runStartRow = startRow + run.startIndex;
-          const runEndRow = startRow + run.endIndex;
-          worksheet.mergeCells(`C${runStartRow}:E${runEndRow}`);
-        }
-        currentRowIndex = startRow + orderedParticipants.length;
-      };
-
-      const resolveBlockRows = (block: OvertimeExportTaskBlock) => {
-        const baseVi = (block.reasonVi || '').trim();
-        const baseKr = (block.reasonKr || '').trim();
-        return resolveBlockParticipants(block).map((p) => {
-          const hasCustom = hasParticipantCustomReason(p, baseVi, baseKr);
-          return {
-            employeeId: p.employeeId,
-            startTime: p.startTime || block.startTime,
-            endTime: p.endTime || block.endTime,
-            reasonVi: hasCustom ? (p.reasonVi || '').trim() || baseVi : baseVi,
-            reasonKr: hasCustom ? (p.reasonKr || '').trim() : baseKr,
-          };
-        });
-      };
-
-      if (isPrevDayDate && !preserveBlockOrder) {
-        const consolidated = orderPrevDayItemsByDepartmentGroup(
-          dateBlocks.flatMap((block) => resolveBlockRows(block)),
-          (p) => p.employeeId,
-          empById
-        );
-        renderBlockParticipants(consolidated);
-      } else {
-        for (const block of dateBlocks) {
-          renderBlockParticipants(resolveBlockRows(block));
+          currentRowIndex += 1;
         }
       }
     }

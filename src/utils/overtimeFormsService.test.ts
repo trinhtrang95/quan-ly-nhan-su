@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   analyzeOvertimeFormGroupStatus,
   applyEditedStandardGroupToBlocks,
+  buildMergedEmployeesForExport,
   buildOnLeaveEmployeeMapForDate,
   buildOvertimeFormItemsFromBlocks,
   buildPrevDayMultiGroupPayload,
+  buildPrintableDateGroupsFromBlocks,
   buildPrintableDateGroupsFromItems,
   buildUpdatedOvertimeForm,
   calculateHoursBetween,
@@ -49,6 +51,7 @@ import {
   OVERTIME_EXCEL_COLUMN_WIDTHS,
   overtimeExportService,
 } from './overtimeExportService';
+import { buildOvertimeTvPsgc2022RenderModel } from './overtimeImageExportService';
 import type { Employee } from '../types/hr';
 
 const sampleEmployees: Employee[] = [
@@ -2009,6 +2012,343 @@ describe('overtimeFormsService pure logic', () => {
       'Sửa chữa máy nén khí\n공기 압축기 수리'
     );
     assert.equal(sheet.getRow(17).getCell('C').master, sheet.getRow(16).getCell('C'));
+  });
+
+  it('never drops Quản lý chung, TBP, or unassigned employees and guarantees 100% 1-to-1 row parity (29 employees) across Web Preview, PNG Model, and Excel Export', async () => {
+    const mkEmp = (
+      id: string,
+      code: string,
+      name: string,
+      department: string
+    ): Employee => ({
+      ...sampleEmployees[0],
+      id,
+      employeeCode: code,
+      fullName: name,
+      department,
+    });
+
+    const prevEmps = [
+      mkEmp('p-1', 'NV01', 'Phát Sinh 1', 'ST'),
+      mkEmp('p-2', 'NV02', 'Phát Sinh 2', 'JIG/AUTO 2'),
+    ];
+    const prodEmps = [
+      mkEmp('ts-1', 'NV03', 'Trực SX 1', 'AUTO 1'),
+      mkEmp('ts-2', 'NV04', 'Trực SX 2', 'AUTO 1'),
+      mkEmp('ts-3', 'NV05', 'Trực SX 3', 'PE'),
+    ];
+    const btEmps = Array.from({ length: 4 }, (_, i) =>
+      mkEmp(`bt-${i + 1}`, `BT0${i + 1}`, `Bảo Trì ${i + 1}`, 'Bảo trì')
+    );
+    const jigEmps = Array.from({ length: 6 }, (_, i) =>
+      mkEmp(`jig-${i + 1}`, `JIG0${i + 1}`, `JIG AUTO2 ${i + 1}`, 'JIG/AUTO 2')
+    );
+    const stEmps = Array.from({ length: 5 }, (_, i) =>
+      mkEmp(`st-${i + 1}`, `ST0${i + 1}`, `Nhân Sự ST ${i + 1}`, 'ST')
+    );
+    const vpEmps = Array.from({ length: 2 }, (_, i) =>
+      mkEmp(`vp-${i + 1}`, `VP0${i + 1}`, `Văn Phòng ${i + 1}`, 'Văn phòng')
+    );
+    const qlcEmps = Array.from({ length: 4 }, (_, i) =>
+      mkEmp(`qlc-${i + 1}`, `QL0${i + 1}`, `Quản Lý Chung ${i + 1}`, 'Quản lý chung')
+    );
+    const tbpEmps = Array.from({ length: 2 }, (_, i) =>
+      mkEmp(`tbp-${i + 1}`, `TBP0${i + 1}`, `Trưởng Bộ Phận ${i + 1}`, 'TBP')
+    );
+
+    // Note: 28 employees in live `employees` list + 1 historical unassigned employee only in `items` = 29 total!
+    const allLiveEmployees: Employee[] = [
+      ...prevEmps,
+      ...prodEmps,
+      ...btEmps,
+      ...jigEmps,
+      ...stEmps,
+      ...vpEmps,
+      ...qlcEmps,
+      ...tbpEmps,
+    ];
+
+    // Intentionally scramble block_order so non-standard groups (`Quản lý chung`, `TBP`, unassigned)
+    // appear first/middle in DB items before sorting to tiers 1..9 -> 99.
+    const rawItems: OvertimeFormWithItems['items'] = [
+      // block_order 0: Quản lý chung (4 people) — includes one row whose employee_id lost UUID
+      ...qlcEmps.map((e, idx) => ({
+        id: `item-qlc-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 0,
+        item_order: idx,
+        block_id: 'blk-qlc',
+        employee_id: idx === 0 ? `item-qlc-${idx}` : e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Kiểm tra tổng thể nhà xưởng',
+        reason_kr: '공장 전체 점검',
+        start_time: '16:10',
+        end_time: '19:10',
+        total_hours: 3,
+        deleted_at: null,
+      })),
+      // block_order 1: ST (5 people)
+      ...stEmps.map((e, idx) => ({
+        id: `item-st-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 1,
+        item_order: idx,
+        block_id: 'blk-st',
+        employee_id: e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Lắp ráp cụm ST',
+        reason_kr: 'ST 모듈 조립',
+        start_time: '16:10',
+        end_time: '20:10',
+        total_hours: 3.5,
+        deleted_at: null,
+      })),
+      // block_order 2: Unassigned historical employee (1 person, not in live `employees`)
+      {
+        id: 'item-unassigned-0',
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 2,
+        item_order: 0,
+        block_id: 'blk-unassigned',
+        employee_id: 'legacy-unassigned-1',
+        employee_code: 'OLD99',
+        employee_name: 'Nhân Sự Chưa Gán Nhóm',
+        reason_vi: 'Hỗ trợ kiểm kê kho',
+        reason_kr: '재고 실사 지원',
+        start_time: '16:10',
+        end_time: '18:10',
+        total_hours: 2,
+        deleted_at: null,
+      },
+      // block_order 3: Bảo trì (4 people)
+      ...btEmps.map((e, idx) => ({
+        id: `item-bt-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 3,
+        item_order: idx,
+        block_id: 'blk-bt',
+        employee_id: e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Bảo dưỡng dây chuyền',
+        reason_kr: '라인 설비 보전',
+        start_time: '16:10',
+        end_time: '20:10',
+        total_hours: 3.5,
+        deleted_at: null,
+      })),
+      // block_order 4: TBP (2 people)
+      ...tbpEmps.map((e, idx) => ({
+        id: `item-tbp-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 4,
+        item_order: idx,
+        block_id: 'blk-tbp',
+        employee_id: e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Họp giao ban sản xuất',
+        reason_kr: '생산 회의',
+        start_time: '16:10',
+        end_time: '18:10',
+        total_hours: 2,
+        deleted_at: null,
+      })),
+      // block_order 5: Trực sản xuất (3 people)
+      ...prodEmps.map((e, idx) => ({
+        id: `item-ts-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 5,
+        item_order: idx,
+        block_id: 'blk-ts',
+        employee_id: e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Trực sản xuất',
+        reason_kr: '생산 당직',
+        start_time: '16:10',
+        end_time: '20:10',
+        total_hours: 3.5,
+        deleted_at: null,
+      })),
+      // block_order 6: Văn phòng (2 people)
+      ...vpEmps.map((e, idx) => ({
+        id: `item-vp-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 6,
+        item_order: idx,
+        block_id: 'blk-vp',
+        employee_id: e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Tổng hợp báo cáo ngày',
+        reason_kr: '일일 보고서 정리',
+        start_time: '16:10',
+        end_time: '18:10',
+        total_hours: 2,
+        deleted_at: null,
+      })),
+      // block_order 7: JIG/AUTO 2 (6 people)
+      ...jigEmps.map((e, idx) => ({
+        id: `item-jig-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-03',
+        block_order: 7,
+        item_order: idx,
+        block_id: 'blk-jig',
+        employee_id: e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Gia công đồ gá mới',
+        reason_kr: '신규 지그 가공',
+        start_time: '16:10',
+        end_time: '20:10',
+        total_hours: 3.5,
+        deleted_at: null,
+      })),
+      // block_order 8: Phát sinh hôm trước (2 people, D-1)
+      ...prevEmps.map((e, idx) => ({
+        id: `item-prev-${idx}`,
+        form_id: 'form-29',
+        overtime_date: '2026-12-02',
+        block_order: 8,
+        item_order: idx,
+        block_id: 'blk-prev',
+        employee_id: e.id,
+        employee_code: e.employeeCode,
+        employee_name: e.fullName,
+        reason_vi: 'Phát sinh xử lý line hôm qua',
+        reason_kr: '어제 라인 긴급 대응',
+        start_time: '16:10',
+        end_time: '18:10',
+        total_hours: 2,
+        deleted_at: null,
+      })),
+    ];
+
+    assert.equal(rawItems.length, 29);
+
+    const form29: OvertimeFormWithItems = {
+      id: 'form-29',
+      form_code: 'TC-20261203',
+      department: 'Bộ phận Kỹ thuật',
+      overtime_date: '2026-12-03',
+      overtime_dates: ['2026-12-02', '2026-12-03'],
+      total_blocks: 9,
+      total_participants: 29,
+      total_hours: 93.5,
+      status: 'Đã lưu',
+      created_at: '2026-12-03T08:00:00.000Z',
+      deleted_at: null,
+      items: rawItems,
+    };
+
+    // 1. reconstructBlocksFromItems + Web Preview pipeline
+    const reconstructedBlocks = reconstructBlocksFromItems(rawItems, allLiveEmployees);
+    const mergedEmployees = buildMergedEmployeesForExport(
+      rawItems,
+      allLiveEmployees,
+      'Bộ phận Kỹ thuật'
+    );
+    const webPreviewGroups = buildPrintableDateGroupsFromItems(rawItems, {
+      employees: mergedEmployees,
+      shellOvertimeDate: '2026-12-03',
+      autoSortStandardOrder: true,
+    });
+    const directBlockPreviewGroups = buildPrintableDateGroupsFromBlocks(
+      reconstructedBlocks,
+      {
+        employees: mergedEmployees,
+        shellOvertimeDate: '2026-12-03',
+        autoSortStandardOrder: true,
+      }
+    );
+
+    // 2. PNG Render Model
+    const pngModel = buildOvertimeTvPsgc2022RenderModel({
+      form: form29,
+      employees: allLiveEmployees,
+      knownSubGroups: ['Bảo trì', 'JIG/AUTO 2', 'AUTO 1', 'PE', 'ST', 'Văn phòng'],
+      preserveBlockOrder: false,
+    });
+
+    // 3. Excel Export Workbook
+    const { workbook, sortedDates } = await overtimeExportService.buildWorkbook({
+      department: 'Bộ phận Kỹ thuật',
+      overtimeDate: '2026-12-03',
+      blocks: reconstructedBlocks,
+      employees: mergedEmployees,
+      knownSubGroups: ['Bảo trì', 'JIG/AUTO 2', 'AUTO 1', 'PE', 'ST', 'Văn phòng'],
+      preserveBlockOrder: false,
+    });
+
+    const flattenRows = (groups: ReturnType<typeof buildPrintableDateGroupsFromItems>) =>
+      groups.flatMap((dg) =>
+        dg.blocks.flatMap((b) =>
+          b.rows.map((r) => ({
+            date: dg.formattedDate,
+            no: r.no,
+            fullName: r.fullName,
+            isFirstInBlock: r.isFirstInBlock,
+            rowSpan: r.rowSpan,
+            combinedReason: r.combinedReason,
+            startTime: r.startTimeFormatted,
+            endTime: r.endTimeFormatted,
+          }))
+        )
+      );
+
+    const webRows = flattenRows(webPreviewGroups);
+    const blockPreviewRows = flattenRows(directBlockPreviewGroups);
+    const pngRows = flattenRows(pngModel.dateGroups);
+
+    assert.equal(webRows.length, 29);
+    assert.deepEqual(webRows, blockPreviewRows);
+    assert.deepEqual(webRows, pngRows);
+    assert.deepEqual(sortedDates, ['2026-12-02', '2026-12-03']);
+
+    // Verify Excel contains the exact same 29 rows in identical order
+    const ws = workbook.getWorksheet('TV-PSGC2022')!;
+    const excelNames: string[] = [];
+    ws.eachRow((row) => {
+      const noVal = row.getCell('A').value;
+      if (typeof noVal === 'number') {
+        excelNames.push(String(row.getCell('B').value || ''));
+      }
+    });
+
+    assert.equal(excelNames.length, 29);
+    assert.deepEqual(
+      excelNames,
+      webRows.map((r) => r.fullName)
+    );
+
+    // Verify ordering: Phát sinh hôm trước (D-1) -> Trực sản xuất -> Bảo trì -> JIG/AUTO 2 -> ST -> Văn phòng
+    // -> remaining groups (`Quản lý chung`, `Nhân Sự Chưa Gán Nhóm`, `TBP`) at the tail!
+    assert.deepEqual(excelNames.slice(0, 2), ['Phát Sinh 1', 'Phát Sinh 2']);
+    assert.deepEqual(excelNames.slice(2, 5), ['Trực SX 1', 'Trực SX 2', 'Trực SX 3']);
+    assert.deepEqual(excelNames.slice(5, 9), ['Bảo Trì 1', 'Bảo Trì 2', 'Bảo Trì 3', 'Bảo Trì 4']);
+    assert.deepEqual(
+      excelNames.slice(22, 29),
+      [
+        'Quản Lý Chung 1',
+        'Quản Lý Chung 2',
+        'Quản Lý Chung 3',
+        'Quản Lý Chung 4',
+        'Nhân Sự Chưa Gán Nhóm',
+        'Trưởng Bộ Phận 1',
+        'Trưởng Bộ Phận 2',
+      ]
+    );
   });
 });
 

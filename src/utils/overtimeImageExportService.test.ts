@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildOvertimeImageFilename,
   buildOvertimeTvPsgc2022RenderModel,
+  computeOvertimePngLayoutPlan,
   wrapCanvasTextLines,
 } from './overtimeImageExportService';
 import { OvertimeFormItemRecord } from './overtimeFormsService';
@@ -201,4 +202,96 @@ test('Preview/Print, Canvas PNG, and Excel share 100% identical department, 9-gr
   assert.equal(ws.getCell('G10').font?.bold, true);
   assert.equal(ws.getCell('G12').value, '18h10');
   assert.equal(ws.getCell('G12').font?.bold, false);
+});
+
+test('computeOvertimePngLayoutPlan dynamically expands canvas height for 45 employees including Quản lý chung & unassigned rows without clipping', () => {
+  const depts = ['Bảo trì', 'JIG/AUTO 2', 'ST', 'Quản lý chung', 'TBP'];
+  const employees: Employee[] = Array.from({ length: 44 }, (_, i) => ({
+    id: `emp-${i + 1}`,
+    employeeCode: `TS${String(i + 1).padStart(2, '0')}`,
+    fullName: `Nhân Sự ${i + 1}`,
+    dob: '',
+    gender: 'Nam',
+    cccd: '',
+    phone: '',
+    address: '',
+    department: depts[i % depts.length],
+    position: 'Nhân viên',
+    joinDate: '',
+    avatarUrl: '',
+    standardAnnualLeave: 12,
+    status: 'Đang làm việc',
+    companyId: '',
+  }));
+
+  const items: OvertimeFormItemRecord[] = [
+    ...employees.map((emp, idx) => ({
+      id: `item-${idx + 1}`,
+      form_id: 'f-45',
+      overtime_date: '2026-12-03',
+      block_order: idx % depts.length,
+      item_order: idx,
+      employee_id: emp.id,
+      employee_code: emp.employeeCode,
+      employee_name: emp.fullName,
+      reason_vi: `Công việc nhóm ${emp.department} với mô tả chi tiết cho line sản xuất`,
+      reason_kr: `생산 라인 세부 작업 (${emp.department})`,
+      start_time: '16:10',
+      end_time: '20:10',
+      total_hours: 3.5,
+      deleted_at: null,
+    })),
+    {
+      id: 'item-45',
+      form_id: 'f-45',
+      overtime_date: '2026-12-03',
+      block_order: 99,
+      item_order: 0,
+      employee_id: 'legacy-emp-45',
+      employee_code: 'OLD45',
+      employee_name: 'Nhân Sự Ngoài Danh Sách',
+      reason_vi: 'Hỗ trợ đặc biệt',
+      reason_kr: '특별 지원',
+      start_time: '16:10',
+      end_time: '18:10',
+      total_hours: 2,
+      deleted_at: null,
+    },
+  ];
+
+  const renderModel = buildOvertimeTvPsgc2022RenderModel({
+    form: {
+      id: 'f-45',
+      form_code: 'TC-20261203',
+      overtime_date: '2026-12-03',
+      overtime_dates: ['2026-12-03'],
+      department: 'Bộ phận Kỹ thuật',
+      total_blocks: 6,
+      total_participants: 45,
+      total_hours: 156,
+      status: 'Đã lưu',
+      created_at: '',
+      deleted_at: null,
+      items,
+    },
+    employees,
+    knownSubGroups: depts,
+  });
+
+  const plan = computeOvertimePngLayoutPlan(
+    renderModel,
+    (txt) => txt.length * 6
+  );
+
+  assert.equal(plan.totalRowCount, 45);
+  assert.equal(plan.measuredSections.length, 1);
+  assert.equal(plan.measuredSections[0].rows.length, 45);
+  assert.equal(
+    plan.measuredSections[0].rows[44].fullName,
+    'Nhân Sự Ngoài Danh Sách'
+  );
+  // Canvas expands well beyond single A4 portrait height (1123px) so all 45 rows + footer fit cleanly
+  assert.equal(plan.logicalHeight > 1250, true);
+  assert.equal(plan.canvasWidth, 794 * 2);
+  assert.equal(plan.canvasHeight, plan.logicalHeight * 2);
 });

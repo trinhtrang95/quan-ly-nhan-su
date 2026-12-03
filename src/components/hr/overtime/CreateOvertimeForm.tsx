@@ -30,7 +30,9 @@ import {
 } from '../../../utils/errorAndSecurityService';
 import {
   appendGlossarySelectionToMultiline,
+  buildMergedEmployeesForExport,
   buildOnLeaveEmployeeMapForDate,
+  buildPrintableDateGroupsFromBlocks,
   computeConsecutiveReasonRuns,
   DEFAULT_OVERTIME_DEPARTMENT,
   evaluateOvertimeDateConflict,
@@ -44,7 +46,6 @@ import {
   hasParticipantCustomReason,
   isOvertimeFormLocked,
   normalizeTargetGroups,
-  orderPrevDayItemsByDepartmentGroup,
   OvertimeFormWithItems,
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
@@ -216,7 +217,7 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
   );
   const [previewData, setPreviewData] = useState<OvertimeTaskBlock[]>(() => {
     if (editingForm) {
-      return reconstructBlocksFromItems(editingForm.items).map((b) => ({
+      return reconstructBlocksFromItems(editingForm.items, employees).map((b) => ({
         ...b,
         isTranslating: false,
       }));
@@ -389,7 +390,7 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
 
   useEffect(() => {
     if (editingForm) {
-      const reconstructed = reconstructBlocksFromItems(editingForm.items).map((b) => ({
+      const reconstructed = reconstructBlocksFromItems(editingForm.items, employees).map((b) => ({
         ...b,
         isTranslating: false,
       }));
@@ -611,8 +612,6 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
     );
   };
 
-  const employeeMap = useMemo(() => new Map<string, Employee>(employees.map((e) => [e.id, e])), [employees]);
-
   const departmentOptions = useMemo(() => {
     const names = new Set<string>();
     groups.forEach((g) => { if (g.name?.trim()) names.add(g.name.trim()); });
@@ -627,6 +626,21 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
         departmentOptions
       ),
     [editingForm, initialDepartment, departmentOptions]
+  );
+
+  const mergedEmployees = useMemo(
+    () =>
+      buildMergedEmployeesForExport(
+        editingForm?.items || [],
+        employees,
+        formDepartment
+      ),
+    [editingForm?.items, employees, formDepartment]
+  );
+
+  const employeeMap = useMemo(
+    () => new Map<string, Employee>(mergedEmployees.map((e) => [e.id, e])),
+    [mergedEmployees]
   );
 
   const alreadyRecordedIdsForCurrentDate = useMemo(() => {
@@ -1376,7 +1390,7 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
         department: formDepartment,
         overtimeDate: shellOvertimeDate,
         blocks: previewData,
-        employees,
+        employees: mergedEmployees,
         knownSubGroups: departmentOptions,
       });
       showToast('Đã tạo và tải file Excel thành công!');
@@ -1446,125 +1460,12 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
         }];
     }
 
-    const mapByDate = new Map<string, OvertimeTaskBlock[]>();
-    for (const block of previewData) {
-      const d = block.overtimeDate || activeDraftDate;
-      if (!mapByDate.has(d)) mapByDate.set(d, []);
-      mapByDate.get(d)!.push(block);
-    }
-    const sortedDates = Array.from(mapByDate.keys()).sort((a, b) => a.localeCompare(b));
-
-    const cleanShellDate = (shellOvertimeDate || '').trim().slice(0, 10);
-
-    return sortedDates.map((date) => {
-      const blocksForDate = mapByDate.get(date)!;
-      let runningNo = 1;
-      const isPrevDayDate = Boolean(cleanShellDate && date && date < cleanShellDate);
-
-      if (isPrevDayDate && employeeMap.size > 0) {
-        const flattened = blocksForDate.flatMap((block) => {
-          const baseVi = (block.reasonVi || '').trim();
-          const baseKr = (block.reasonKr || '').trim();
-          const rawParticipants: OvertimeParticipant[] =
-            Array.isArray(block.participants) && block.participants.length > 0
-              ? block.participants
-              : block.selectedEmployeeIds.length > 0
-                ? block.selectedEmployeeIds.map((id) => ({
-                    employeeId: id,
-                    startTime: block.startTime,
-                    endTime: block.endTime,
-                  }))
-                : [];
-          return rawParticipants.map((p) => {
-            const hasCustom = hasParticipantCustomReason(p, baseVi, baseKr);
-            return {
-              employeeId: p.employeeId,
-              startTime: p.startTime || block.startTime,
-              endTime: p.endTime || block.endTime,
-              reasonVi: hasCustom ? (p.reasonVi || '').trim() || baseVi : baseVi,
-              reasonKr: hasCustom ? (p.reasonKr || '').trim() : baseKr,
-            };
-          });
-        });
-
-        const consolidated = orderPrevDayItemsByDepartmentGroup(
-          flattened,
-          (p) => p.employeeId,
-          employeeMap
-        );
-        const { rowMeta } = computeConsecutiveReasonRuns(consolidated, (p) => ({
-          reasonVi: p.reasonVi,
-          reasonKr: p.reasonKr,
-        }));
-        const rows: PrintableA4Row[] = consolidated.map((p, idx) => {
-          const emp = employeeMap.get(p.employeeId);
-          const meta = rowMeta[idx];
-          return {
-            no: runningNo++,
-            fullName: emp ? emp.fullName : '(Chưa chọn nhân sự)',
-            isFirstInBlock: meta.isFirstInRun,
-            rowSpan: meta.rowSpan,
-            combinedReason: buildCombinedReasonText(meta.reasonVi, meta.reasonKr),
-            startTimeFormatted: formatTimeToFormStyle(p.startTime),
-            endTimeFormatted: formatTimeToFormStyle(p.endTime),
-          };
-        });
-        return {
-          date,
-          formattedDate: formatDateToFormStyle(date),
-          blocks: [
-            {
-              blockId: `${date}-prev-day-grouped`,
-              rows,
-            },
-          ],
-        };
-      }
-
-      const processedBlocks = blocksForDate.map((block) => {
-        const rawParticipants: OvertimeParticipant[] = Array.isArray(block.participants) && block.participants.length > 0
-            ? block.participants
-            : block.selectedEmployeeIds.length > 0
-            ? block.selectedEmployeeIds.map((id) => ({ employeeId: id, startTime: block.startTime, endTime: block.endTime }))
-            : [{ employeeId: '__EMPTY_PARTICIPANT__', startTime: block.startTime, endTime: block.endTime }];
-
-        const orderedParticipants = sortParticipantsByReasonScope(
-          rawParticipants,
-          block.reasonVi || '',
-          block.reasonKr || ''
-        );
-        const baseVi = (block.reasonVi || '').trim();
-        const baseKr = (block.reasonKr || '').trim();
-        const { rowMeta } = computeConsecutiveReasonRuns(orderedParticipants, (p) => {
-          if (!hasParticipantCustomReason(p, baseVi, baseKr)) {
-            return { reasonVi: baseVi, reasonKr: baseKr };
-          }
-          return {
-            reasonVi: (p.reasonVi || '').trim() || baseVi,
-            reasonKr: (p.reasonKr || '').trim(),
-          };
-        });
-
-        const rows: PrintableA4Row[] = orderedParticipants.map((p, idxInBlock) => {
-          const emp = employeeMap.get(p.employeeId);
-          const no = runningNo;
-          runningNo += 1;
-          const meta = rowMeta[idxInBlock];
-          return {
-            no,
-            fullName: emp ? emp.fullName : '(Chưa chọn nhân sự)',
-            isFirstInBlock: meta.isFirstInRun,
-            rowSpan: meta.rowSpan,
-            combinedReason: buildCombinedReasonText(meta.reasonVi, meta.reasonKr),
-            startTimeFormatted: formatTimeToFormStyle(p.startTime || block.startTime),
-            endTimeFormatted: formatTimeToFormStyle(p.endTime || block.endTime),
-          };
-        });
-        return { blockId: block.id, rows };
-      });
-      return { date, formattedDate: formatDateToFormStyle(date), blocks: processedBlocks };
+    return buildPrintableDateGroupsFromBlocks(previewData, {
+      employees: mergedEmployees,
+      shellOvertimeDate,
+      autoSortStandardOrder: true,
     });
-  }, [previewData, employeeMap, blockOvertimeDate, shellOvertimeDate, currentSelectedEmployeeIds, customTimes, customReasons, currentReasonVi, currentReasonKr, currentStartTime, currentEndTime]);
+  }, [previewData, mergedEmployees, employeeMap, blockOvertimeDate, shellOvertimeDate, currentSelectedEmployeeIds, customTimes, customReasons, currentReasonVi, currentReasonKr, currentStartTime, currentEndTime]);
 
   return (
     <div className="flex flex-col lg:flex-row w-full lg:h-full flex-1 min-h-0 lg:overflow-hidden gap-3 bg-slate-50 text-slate-800 print:p-0">

@@ -822,33 +822,45 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
     setIsCapturingImage(true);
     setImageCaptureError(null);
 
-    void renderOvertimeFormToPngBlob({
-      form: imageExportTargetForm,
-      employees,
-      knownSubGroups,
-      preserveBlockOrder: manualOrderFormIds.has(imageExportTargetForm.id),
-    })
-      .then((result) => {
+    void (async () => {
+      let targetForm = imageExportTargetForm;
+      try {
+        const freshForm = await fetchOvertimeFormById(imageExportTargetForm.id);
         if (cancelled) return;
-        const objectUrl = URL.createObjectURL(result.blob);
-        const filename = buildOvertimeImageFilename(
-          imageExportTargetForm.form_code,
-          imageExportTargetForm.overtime_date
-        );
-        setCapturedImageState((prev) => {
-          if (prev?.objectUrl) {
-            URL.revokeObjectURL(prev.objectUrl);
-          }
-          return {
-            formId: imageExportTargetForm.id,
-            blob: result.blob,
-            objectUrl,
-            width: result.width,
-            height: result.height,
-            filename,
-          };
-        });
-      })
+        if (freshForm) {
+          targetForm = freshForm;
+        }
+      } catch {
+        // Fallback cleanly to in-memory form when offline
+      }
+
+      const result = await renderOvertimeFormToPngBlob({
+        form: targetForm,
+        employees,
+        knownSubGroups,
+        preserveBlockOrder: manualOrderFormIds.has(targetForm.id),
+      });
+      if (cancelled) return;
+
+      const objectUrl = URL.createObjectURL(result.blob);
+      const filename = buildOvertimeImageFilename(
+        targetForm.form_code,
+        targetForm.overtime_date
+      );
+      setCapturedImageState((prev) => {
+        if (prev?.objectUrl) {
+          URL.revokeObjectURL(prev.objectUrl);
+        }
+        return {
+          formId: targetForm.id,
+          blob: result.blob,
+          objectUrl,
+          width: result.width,
+          height: result.height,
+          filename,
+        };
+      });
+    })()
       .catch((error: unknown) => {
         if (cancelled) return;
         setImageCaptureError(

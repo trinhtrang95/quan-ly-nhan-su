@@ -2,12 +2,13 @@ import React, { useMemo } from 'react';
 import { Employee } from '../../../types/hr';
 import {
   buildMergedEmployeesForExport,
-  buildPrintableDateGroupsFromItems,
+  buildPrintableDateGroupsFromBlocks,
   computeOvertimeA4Density,
   DEFAULT_OVERTIME_DEPARTMENT,
   formatOvertimeDepartmentHeaderLabel,
   isOvertimeTimeBold,
   OvertimeFormWithItems,
+  reconstructBlocksFromItems,
   resolveOvertimeMainDepartment,
 } from '../../../services/hrService';
 
@@ -90,12 +91,34 @@ export const OvertimeA4PreviewSheet = React.forwardRef<
 
   const resolvedGroups = useMemo<PrintableA4DateGroup[]>(() => {
     if (explicitPrintableGroups) return explicitPrintableGroups;
-    return buildPrintableDateGroupsFromItems(form?.items || [], {
+    const activeItems = (form?.items || []).filter((item) => !item.deleted_at);
+    const blocks = reconstructBlocksFromItems(activeItems, employees);
+    const fallbackParticipantsById = new Map<
+      string,
+      { fullName?: string; employeeCode?: string }
+    >();
+    for (const item of activeItems) {
+      if (item.employee_id && !fallbackParticipantsById.has(item.employee_id)) {
+        fallbackParticipantsById.set(item.employee_id, {
+          fullName: item.employee_name || 'Nhân sự',
+          employeeCode: item.employee_code || '',
+        });
+      }
+    }
+    return buildPrintableDateGroupsFromBlocks(blocks, {
       employees: mergedEmployees,
       shellOvertimeDate: form?.overtime_date,
       autoSortStandardOrder: !preserveBlockOrder,
+      fallbackParticipantsById,
     });
-  }, [explicitPrintableGroups, form?.items, form?.overtime_date, mergedEmployees, preserveBlockOrder]);
+  }, [
+    explicitPrintableGroups,
+    form?.items,
+    form?.overtime_date,
+    employees,
+    mergedEmployees,
+    preserveBlockOrder,
+  ]);
 
   const totalRows = useMemo(
     () =>

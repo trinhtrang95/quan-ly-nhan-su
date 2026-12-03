@@ -34,11 +34,30 @@ function formatTimeToFormStyleLocal(timeStr: string): string {
   return `${match[1].padStart(2, '0')}h${match[2]}`;
 }
 
-function buildCombinedReasonTextLocal(reasonVi: string, reasonKr: string): string {
-  const vi = (reasonVi || '').trim();
-  const kr = (reasonKr || '').trim();
-  if (vi && kr) return `${vi}\n${kr}`;
-  return vi || kr;
+export function buildCombinedReasonText(
+  reasonVi: string,
+  reasonKr: string
+): string {
+  const viLines = (reasonVi || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const krLines = (reasonKr || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (viLines.length === 0 && krLines.length === 0) return '';
+  if (viLines.length > 1 && viLines.length === krLines.length) {
+    const interleaved: string[] = [];
+    for (let i = 0; i < viLines.length; i += 1) {
+      interleaved.push(viLines[i]);
+      interleaved.push(`  ${krLines[i]}`);
+    }
+    return interleaved.join('\n');
+  }
+
+  return [viLines.join('\n'), krLines.join('\n')].filter(Boolean).join('\n');
 }
 
 export interface OvertimeParticipantInput {
@@ -1965,33 +1984,73 @@ export function buildMergedEmployeesForExport(
   fallbackDepartment: string
 ): Employee[] {
   const byId = new Map<string, Employee>(employees.map((e) => [e.id, e]));
-  const extra: Employee[] = [];
+  const byCode = new Map<string, Employee>();
+  const byName = new Map<string, Employee>();
 
-  for (const item of items) {
-    if (!byId.has(item.employee_id)) {
-      const placeholder: Employee = {
-        id: item.employee_id,
-        employeeCode: item.employee_code || '',
-        fullName: item.employee_name || 'Nhân sự',
-        dob: '',
-        gender: 'Nam',
-        cccd: '',
-        phone: '',
-        address: '',
-        department: fallbackDepartment || DEFAULT_OVERTIME_DEPARTMENT,
-        position: 'Nhân viên',
-        joinDate: '',
-        avatarUrl: '',
-        standardAnnualLeave: 12,
-        status: 'Đang làm việc',
-        companyId: '',
-      };
-      byId.set(item.employee_id, placeholder);
-      extra.push(placeholder);
+  for (const emp of employees) {
+    const codeKey = (emp.employeeCode || '').trim().toUpperCase();
+    if (codeKey && !byCode.has(codeKey)) {
+      byCode.set(codeKey, emp);
+    }
+    const nameKey = normalizeSearchText(emp.fullName);
+    if (nameKey && !byName.has(nameKey)) {
+      byName.set(nameKey, emp);
     }
   }
 
+  const extra: Employee[] = [];
+
+  for (const item of items) {
+    if (item.deleted_at) continue;
+    if (!item.employee_id || byId.has(item.employee_id)) continue;
+
+    const codeKey = (item.employee_code || '').trim().toUpperCase();
+    const nameKey = normalizeSearchText(item.employee_name);
+    if ((codeKey && byCode.has(codeKey)) || (nameKey && byName.has(nameKey))) {
+      continue;
+    }
+
+    const placeholder: Employee = {
+      id: item.employee_id,
+      employeeCode: item.employee_code || '',
+      fullName: item.employee_name || 'Nhân sự',
+      dob: '',
+      gender: 'Nam',
+      cccd: '',
+      phone: '',
+      address: '',
+      department: fallbackDepartment || DEFAULT_OVERTIME_DEPARTMENT,
+      position: 'Nhân viên',
+      joinDate: '',
+      avatarUrl: '',
+      standardAnnualLeave: 12,
+      status: 'Đang làm việc',
+      companyId: '',
+    };
+    byId.set(item.employee_id, placeholder);
+    extra.push(placeholder);
+  }
+
   return [...employees, ...extra];
+}
+
+export interface PrintableSourceParticipant {
+  employeeId: string;
+  startTime: string;
+  endTime: string;
+  reasonVi?: string;
+  reasonKr?: string;
+}
+
+export interface PrintableSourceBlock {
+  id: string;
+  overtimeDate?: string;
+  reasonVi: string;
+  reasonKr: string;
+  startTime: string;
+  endTime: string;
+  selectedEmployeeIds: string[];
+  participants?: PrintableSourceParticipant[];
 }
 
 export interface BuildPrintableGroupsOptions {
@@ -2000,75 +2059,113 @@ export interface BuildPrintableGroupsOptions {
   autoSortStandardOrder?: boolean;
 }
 
-/**
- * Pure helper: transforms saved `overtime_form_items` into multi-date printable A4 groups
- * matching the TV-PSGC2022 form structure:
- * - Chronological date order (D-2 -> D-1 -> D)
- * - Optional standard 1..9 block ordering within each date
- * - Preserves exact item order within each block and merges only consecutive rows
- *   with identical (reason_vi, reason_kr).
- */
-export function buildPrintableDateGroupsFromItems(
-  items: OvertimeFormItemRecord[],
-  options?: BuildPrintableGroupsOptions
-): PrintableOvertimeDateGroup[] {
-  const activeItems = items
-    .filter((item) => !item.deleted_at)
-    .slice()
-    .sort((a, b) => {
-      if (a.block_order !== b.block_order) return a.block_order - b.block_order;
-      return a.item_order - b.item_order;
-    });
-
-  const blocksByDate = new Map<
+export interface BuildPrintableGroupsFromBlocksOptions {
+  employees?: Employee[];
+  shellOvertimeDate?: string;
+  autoSortStandardOrder?: boolean;
+  emptyBlockFallback?: boolean;
+  fallbackParticipantsById?: Map<
     string,
-    Map<number, OvertimeFormItemRecord[]>
-  >();
+    { fullName?: string; employeeCode?: string }
+  >;
+}
 
-  for (const item of activeItems) {
-    const dateKey = item.overtime_date || '';
-    if (!blocksByDate.has(dateKey)) {
-      blocksByDate.set(dateKey, new Map());
-    }
-    const dateBlocks = blocksByDate.get(dateKey)!;
-    if (!dateBlocks.has(item.block_order)) {
-      dateBlocks.set(item.block_order, []);
-    }
-    dateBlocks.get(item.block_order)!.push(item);
+/**
+ * Canonical single-source-of-truth TV-PSGC2022 pipeline shared across
+ * Web Preview / Print, Canvas PNG Image export, and Excel Export:
+ * - Preserves ALL active blocks and participants (never drops custom/unassigned groups
+ *   such as `Quản lý chung`, `TBP`, or unassigned staff)
+ * - Optionally sorts blocks in standard priority (#1 Phát sinh hôm trước -> #2 Trực sản xuất ->
+ *   #3 Bảo trì -> #4 JIG/AUTO 2 -> #5 AUTO 1 -> #6 PE -> #7 ST -> #8 IOT -> #9 Văn phòng -> remaining #99)
+ * - Groups blocks chronologically by overtime date (D-2 -> D-1 -> D)
+ * - Consolidates prior-day blocks cleanly by department group and computes consecutive reason `rowSpan` runs.
+ */
+export function buildPrintableDateGroupsFromBlocks(
+  blocks: PrintableSourceBlock[],
+  options?: BuildPrintableGroupsFromBlocksOptions
+): PrintableOvertimeDateGroup[] {
+  const empMap = new Map<string, Employee>(
+    (options?.employees || []).map((e) => [e.id, e])
+  );
+  const cleanShellDate = (options?.shellOvertimeDate || '').trim().slice(0, 10);
+  const emptyFallback = Boolean(options?.emptyBlockFallback);
+
+  const rawEffectiveBlocks: PrintableSourceBlock[] =
+    Array.isArray(blocks) && blocks.length > 0
+      ? blocks
+      : emptyFallback
+        ? [
+            {
+              id: 'empty-block',
+              overtimeDate: cleanShellDate || '2026-11-16',
+              reasonVi: '',
+              reasonKr: '',
+              startTime: '16:10',
+              endTime: '20:10',
+              selectedEmployeeIds: [],
+            },
+          ]
+        : [];
+
+  if (rawEffectiveBlocks.length === 0) {
+    return [];
   }
 
-  const empMap =
-    options?.employees && options.employees.length > 0
-      ? new Map(options.employees.map((e) => [e.id, e]))
-      : null;
+  const shouldSort = options?.autoSortStandardOrder !== false;
+  const effectiveBlocks = shouldSort
+    ? sortOvertimeBlocksByStandardOrder(
+        rawEffectiveBlocks,
+        cleanShellDate,
+        empMap
+      )
+    : [...rawEffectiveBlocks];
 
-  const sortedDateKeys = Array.from(blocksByDate.keys()).sort((a, b) =>
+  const resolveBlockParticipants = (
+    block: PrintableSourceBlock
+  ): PrintableSourceParticipant[] => {
+    if (Array.isArray(block.participants) && block.participants.length > 0) {
+      return block.participants;
+    }
+    if (
+      Array.isArray(block.selectedEmployeeIds) &&
+      block.selectedEmployeeIds.length > 0
+    ) {
+      return block.selectedEmployeeIds.map((id) => ({
+        employeeId: id,
+        startTime: block.startTime,
+        endTime: block.endTime,
+      }));
+    }
+    if (emptyFallback) {
+      return [
+        {
+          employeeId: '__EMPTY__',
+          startTime: block.startTime,
+          endTime: block.endTime,
+        },
+      ];
+    }
+    return [];
+  };
+
+  const mapByDate = new Map<string, PrintableSourceBlock[]>();
+  for (const b of effectiveBlocks) {
+    if (resolveBlockParticipants(b).length === 0) continue;
+    const dateKey = (b.overtimeDate || cleanShellDate || '').trim();
+    if (!mapByDate.has(dateKey)) {
+      mapByDate.set(dateKey, []);
+    }
+    mapByDate.get(dateKey)!.push(b);
+  }
+
+  const sortedDateKeys = Array.from(mapByDate.keys()).sort((a, b) =>
     a.localeCompare(b)
   );
 
   const result: PrintableOvertimeDateGroup[] = [];
 
   for (const dateKey of sortedDateKeys) {
-    const blockMap = blocksByDate.get(dateKey)!;
-    let blockEntries = Array.from(blockMap.entries()).map(
-      ([blockOrder, blockItems]) => ({
-        blockOrder,
-        blockItems,
-        overtimeDate: dateKey,
-        reasonVi: blockItems[0]?.reason_vi || '',
-        selectedEmployeeIds: blockItems.map((i) => i.employee_id),
-      })
-    );
-
-    if (options?.autoSortStandardOrder && empMap && blockEntries.length > 1) {
-      blockEntries = sortOvertimeBlocksByStandardOrder(
-        blockEntries,
-        options.shellOvertimeDate || dateKey,
-        empMap
-      );
-    }
-
-    const cleanShellDate = (options?.shellOvertimeDate || '').trim().slice(0, 10);
+    const dateBlocks = mapByDate.get(dateKey) || [];
     const isPrevDayDate = Boolean(
       cleanShellDate && dateKey && dateKey < cleanShellDate
     );
@@ -2076,71 +2173,83 @@ export function buildPrintableDateGroupsFromItems(
     let runningNo = 1;
     const groupedBlocks: PrintableOvertimeDateGroup['blocks'] = [];
 
-    if (isPrevDayDate && options?.autoSortStandardOrder && empMap) {
-      const consolidatedItems = orderPrevDayItemsByDepartmentGroup(
-        blockEntries.flatMap((entry) => entry.blockItems),
-        (item) => item.employee_id,
-        empMap
+    const resolveBlockRows = (block: PrintableSourceBlock) => {
+      const baseVi = (block.reasonVi || '').trim();
+      const baseKr = (block.reasonKr || '').trim();
+      const orderedParticipants = sortParticipantsByReasonScope(
+        resolveBlockParticipants(block),
+        baseVi,
+        baseKr
       );
-      const { rowMeta } = computeConsecutiveReasonRuns(
-        consolidatedItems,
-        (item) => ({
-          reasonVi: item.reason_vi,
-          reasonKr: item.reason_kr,
-        })
-      );
-
-      const rows: PrintableOvertimeRow[] = consolidatedItems.map((item, idx) => {
-        const meta = rowMeta[idx];
+      return orderedParticipants.map((p) => {
+        const hasCustom = hasParticipantCustomReason(p, baseVi, baseKr);
         return {
-          no: runningNo++,
-          fullName: item.employee_name || 'Nhân sự',
-          employeeCode: item.employee_code || '',
-          isFirstInBlock: meta.isFirstInRun,
-          rowSpan: meta.rowSpan,
-          combinedReason: buildCombinedReasonTextLocal(
-            meta.reasonVi,
-            meta.reasonKr
-          ),
-          startTimeFormatted: formatTimeToFormStyleLocal(item.start_time),
-          endTimeFormatted: formatTimeToFormStyleLocal(item.end_time),
+          employeeId: p.employeeId,
+          startTime: p.startTime || block.startTime,
+          endTime: p.endTime || block.endTime,
+          reasonVi: hasCustom ? (p.reasonVi || '').trim() || baseVi : baseVi,
+          reasonKr: hasCustom ? (p.reasonKr || '').trim() : baseKr,
         };
       });
+    };
 
+    const toPrintableRows = (
+      resolvedRows: Array<{
+        employeeId: string;
+        startTime: string;
+        endTime: string;
+        reasonVi: string;
+        reasonKr: string;
+      }>
+    ): PrintableOvertimeRow[] => {
+      const { rowMeta } = computeConsecutiveReasonRuns(resolvedRows, (p) => ({
+        reasonVi: p.reasonVi,
+        reasonKr: p.reasonKr,
+      }));
+
+      return resolvedRows.map((p, idx) => {
+        const meta = rowMeta[idx];
+        const emp = empMap.get(p.employeeId);
+        const fallback = options?.fallbackParticipantsById?.get(p.employeeId);
+        const fullName =
+          p.employeeId === '__EMPTY__'
+            ? ''
+            : p.employeeId === '__EMPTY_PARTICIPANT__'
+              ? '(Chưa chọn nhân sự)'
+              : emp?.fullName || fallback?.fullName || 'Nhân sự';
+        const employeeCode = emp?.employeeCode || fallback?.employeeCode || '';
+
+        return {
+          no: runningNo++,
+          fullName,
+          employeeCode,
+          isFirstInBlock: meta.isFirstInRun,
+          rowSpan: meta.rowSpan,
+          combinedReason: buildCombinedReasonText(meta.reasonVi, meta.reasonKr),
+          startTimeFormatted: formatTimeToFormStyleLocal(p.startTime),
+          endTimeFormatted: formatTimeToFormStyleLocal(p.endTime),
+        };
+      });
+    };
+
+    if (isPrevDayDate && shouldSort) {
+      const consolidatedItems = orderPrevDayItemsByDepartmentGroup(
+        dateBlocks.flatMap((block) => resolveBlockRows(block)),
+        (item) => item.employeeId,
+        empMap
+      );
       groupedBlocks.push({
         blockId: `${dateKey}-prev-day-grouped`,
-        rows,
+        rows: toPrintableRows(consolidatedItems),
       });
     } else {
-      for (const entry of blockEntries) {
-        const { blockOrder, blockItems } = entry;
-        const { rowMeta } = computeConsecutiveReasonRuns(blockItems, (item) => ({
-          reasonVi: item.reason_vi,
-          reasonKr: item.reason_kr,
-        }));
-
-        const rows: PrintableOvertimeRow[] = blockItems.map((item, idx) => {
-          const meta = rowMeta[idx];
-          return {
-            no: runningNo++,
-            fullName: item.employee_name || 'Nhân sự',
-            employeeCode: item.employee_code || '',
-            isFirstInBlock: meta.isFirstInRun,
-            rowSpan: meta.rowSpan,
-            combinedReason: buildCombinedReasonTextLocal(
-              meta.reasonVi,
-              meta.reasonKr
-            ),
-            startTimeFormatted: formatTimeToFormStyleLocal(item.start_time),
-            endTimeFormatted: formatTimeToFormStyleLocal(item.end_time),
-          };
-        });
-
+      dateBlocks.forEach((block, idx) => {
+        const resolvedRows = resolveBlockRows(block);
         groupedBlocks.push({
-          blockId: `${dateKey}-block-${blockOrder}`,
-          rows,
+          blockId: block.id || `${dateKey}-block-${idx}`,
+          rows: toPrintableRows(resolvedRows),
         });
-      }
+      });
     }
 
     result.push({
@@ -2151,6 +2260,52 @@ export function buildPrintableDateGroupsFromItems(
   }
 
   return result;
+}
+
+/**
+ * Pure helper: transforms saved `overtime_form_items` into multi-date printable A4 groups
+ * using the exact same `reconstructBlocksFromItems` -> `buildMergedEmployeesForExport` ->
+ * `buildPrintableDateGroupsFromBlocks` pipeline used by PNG and Excel export.
+ */
+export function buildPrintableDateGroupsFromItems(
+  items: OvertimeFormItemRecord[],
+  options?: BuildPrintableGroupsOptions
+): PrintableOvertimeDateGroup[] {
+  const activeItems = (items || []).filter((item) => !item.deleted_at);
+  if (activeItems.length === 0) return [];
+
+  const fallbackParticipantsById = new Map<
+    string,
+    { fullName?: string; employeeCode?: string }
+  >();
+  const baseEmployees = options?.employees || [];
+  const blocks = reconstructBlocksFromItems(activeItems, baseEmployees);
+  const mergedEmployees = buildMergedEmployeesForExport(
+    activeItems,
+    baseEmployees,
+    DEFAULT_OVERTIME_DEPARTMENT
+  );
+
+  for (const item of activeItems) {
+    if (item.employee_id && !fallbackParticipantsById.has(item.employee_id)) {
+      fallbackParticipantsById.set(item.employee_id, {
+        fullName: item.employee_name || 'Nhân sự',
+        employeeCode: item.employee_code || '',
+      });
+    }
+  }
+
+  const autoSortStandardOrder =
+    options?.autoSortStandardOrder !== undefined
+      ? options.autoSortStandardOrder
+      : baseEmployees.length > 0;
+
+  return buildPrintableDateGroupsFromBlocks(blocks, {
+    employees: mergedEmployees,
+    shellOvertimeDate: options?.shellOvertimeDate,
+    autoSortStandardOrder,
+    fallbackParticipantsById,
+  });
 }
 
 export type OvertimeA4DensityTier = 'spacious' | 'compact' | 'dense';
@@ -3051,9 +3206,43 @@ function isUndefinedColumnError(err: { code?: string; message?: string } | null)
   );
 }
 
+const SUPABASE_OVERTIME_PAGE_SIZE = 1000;
+
+async function fetchAllOvertimePagedRows<TRow>(
+  fetchPage: (
+    from: number,
+    to: number
+  ) => PromiseLike<{
+    data: TRow[] | null;
+    error: { code?: string; message?: string } | null;
+  }>
+): Promise<{
+  data: TRow[];
+  error: { code?: string; message?: string } | null;
+}> {
+  const rows: TRow[] = [];
+  let offset = 0;
+
+  while (true) {
+    const res = await fetchPage(offset, offset + SUPABASE_OVERTIME_PAGE_SIZE - 1);
+    if (res.error) {
+      return { data: [], error: res.error };
+    }
+    const page = res.data || [];
+    rows.push(...page);
+    if (page.length < SUPABASE_OVERTIME_PAGE_SIZE) {
+      break;
+    }
+    offset += SUPABASE_OVERTIME_PAGE_SIZE;
+  }
+
+  return { data: rows, error: null };
+}
+
 /**
  * Fetches all non-deleted overtime forms with their active line items directly from Supabase
- * using `.is('deleted_at', null)` on both `overtime_forms` and `overtime_form_items`.
+ * using `.is('deleted_at', null)` on both `overtime_forms` and `overtime_form_items`
+ * with full 1,000-row pagination so high-order blocks are never silently truncated.
  */
 export async function fetchOvertimeForms(): Promise<{
   forms: OvertimeFormWithItems[];
@@ -3064,38 +3253,53 @@ export async function fetchOvertimeForms(): Promise<{
   let schemaNeedsMigration = false;
 
   try {
-    const formsRes = await client
-      .from('overtime_forms')
-      .select('*')
-      .is('deleted_at', null)
-      .order('created_at', { ascending: false });
+    const formsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormRow>(
+      (from, to) =>
+        client
+          .from('overtime_forms')
+          .select('*')
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to)
+    );
 
     if (formsRes.error) {
       throw formsRes.error;
     }
 
-    let itemsRes = await client
-      .from('overtime_form_items')
-      .select('*')
-      .is('deleted_at', null)
-      .order('block_order', { ascending: true })
-      .order('item_order', { ascending: true });
+    let itemsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+      (from, to) =>
+        client
+          .from('overtime_form_items')
+          .select('*')
+          .is('deleted_at', null)
+          .order('block_order', { ascending: true })
+          .order('item_order', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+    );
 
     if (itemsRes.error && isUndefinedColumnError(itemsRes.error)) {
       schemaNeedsMigration = true;
-      itemsRes = await client
-        .from('overtime_form_items')
-        .select('*')
-        .order('block_order', { ascending: true })
-        .order('item_order', { ascending: true });
+      itemsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+        (from, to) =>
+          client
+            .from('overtime_form_items')
+            .select('*')
+            .order('block_order', { ascending: true })
+            .order('item_order', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to)
+      );
     }
 
     if (itemsRes.error) {
       throw itemsRes.error;
     }
 
-    const formsRows = (formsRes.data || []) as SupabaseOvertimeFormRow[];
-    const itemRows = (itemsRes.data || []) as SupabaseOvertimeFormItemRow[];
+    const formsRows = formsRes.data;
+    const itemRows = itemsRes.data;
 
     const itemsByForm = new Map<string, OvertimeFormItemRecord[]>();
     for (const rawItem of itemRows) {
@@ -3156,26 +3360,36 @@ export async function fetchOvertimeFormById(
       return null;
     }
 
-    let itemsRes = await client
-      .from('overtime_form_items')
-      .select('*')
-      .eq('form_id', cleanId)
-      .is('deleted_at', null)
-      .order('block_order', { ascending: true })
-      .order('item_order', { ascending: true });
+    let itemsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+      (from, to) =>
+        client
+          .from('overtime_form_items')
+          .select('*')
+          .eq('form_id', cleanId)
+          .is('deleted_at', null)
+          .order('block_order', { ascending: true })
+          .order('item_order', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+    );
 
     if (itemsRes.error && isUndefinedColumnError(itemsRes.error)) {
-      itemsRes = await client
-        .from('overtime_form_items')
-        .select('*')
-        .eq('form_id', cleanId)
-        .order('block_order', { ascending: true })
-        .order('item_order', { ascending: true });
+      itemsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+        (from, to) =>
+          client
+            .from('overtime_form_items')
+            .select('*')
+            .eq('form_id', cleanId)
+            .order('block_order', { ascending: true })
+            .order('item_order', { ascending: true })
+            .order('id', { ascending: true })
+            .range(from, to)
+      );
     }
 
     if (itemsRes.error) throw itemsRes.error;
 
-    const mappedItems = ((itemsRes.data || []) as SupabaseOvertimeFormItemRow[])
+    const mappedItems = itemsRes.data
       .filter((row) => !row.deleted_at)
       .map(mapSupabaseItemRow)
       .filter((item) => !item.deleted_at);
