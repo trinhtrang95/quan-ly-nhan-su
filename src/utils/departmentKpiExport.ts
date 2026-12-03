@@ -43,10 +43,10 @@ export async function exportDepartmentKpiToExcel(params: {
     },
   });
 
-  const colCount = 13;
+  const colCount = 15;
   sheet.mergeCells(1, 1, 1, colCount);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `BÁO CÁO QUỸ GIỜ QUY ĐỔI & KPI BỘ PHẬN (${periodLabel.toUpperCase()})`;
+  titleCell.value = `BÁO CÁO QUỸ GIỜ QUY ĐỔI & ĐỊNH MỨC TĂNG CA (${periodLabel.toUpperCase()})`;
   titleCell.font = {
     name: 'Arial',
     size: 13,
@@ -58,12 +58,15 @@ export async function exportDepartmentKpiToExcel(params: {
 
   sheet.mergeCells(2, 1, 2, colCount);
   const subCell = sheet.getCell(2, 1);
+  const cutoffNote = allocation.effectiveAdminEndDate
+    ? `Tính đến hết: ${allocation.effectiveAdminEndDate.split('-').reverse().join('/')}`
+    : 'Chưa có ngày hoàn tất';
   subCell.value = `Nhóm: ${
     departmentFilter === 'ALL' ? 'Tất cả nhóm' : departmentFilter
-  }  •  Phạm vi: ${allocation.startDate.split('-').reverse().join('/')} → ${allocation.endDate
+  }  •  Kỳ: ${allocation.startDate.split('-').reverse().join('/')} → ${allocation.endDate
     .split('-')
     .reverse()
-    .join('/')}  •  Tổng nhân sự: ${allocation.overall.employeeCount}`;
+    .join('/')}  •  ${cutoffNote}  •  Tổng nhân sự: ${allocation.overall.employeeCount}`;
   subCell.font = {
     name: 'Arial',
     size: 10,
@@ -180,9 +183,11 @@ export async function exportDepartmentKpiToExcel(params: {
     'TC 200% quy đổi (h)',
     'Tỷ lệ 200% (%)',
     'Tổng quy đổi (h)',
+    'Hạn mức OT 150% còn lại (h)',
+    'Hạn mức OT 200% còn lại (h)',
   ];
   const deptHeaderRow = sheet.getRow(rowIdx);
-  deptHeaderRow.height = 24;
+  deptHeaderRow.height = 26;
   deptHeaders.forEach((h, i) => {
     const c = deptHeaderRow.getCell(i + 1);
     c.value = h;
@@ -210,6 +215,8 @@ export async function exportDepartmentKpiToExcel(params: {
       dept.ot200Hours,
       `${formatKpiNumberVN(dept.ot200Pct, 1)}%`,
       dept.totalHours,
+      dept.ot150RemainingRawHours,
+      dept.ot200RemainingRawHours,
     ];
     vals.forEach((v, i) => {
       const c = r.getCell(i + 1);
@@ -221,7 +228,10 @@ export async function exportDepartmentKpiToExcel(params: {
           ? true
           : (i === 7 || i === 8) && dept.ot150Alert
             ? true
-            : (i === 10 || i === 11) && dept.ot200Alert;
+            : (i === 10 || i === 11) && dept.ot200Alert
+              ? true
+              : (i === 13 && dept.ot150RemainingRawHours < 0) ||
+                (i === 14 && dept.ot200RemainingRawHours < 0);
       c.font = {
         name: 'Arial',
         size: 9.5,
@@ -251,6 +261,8 @@ export async function exportDepartmentKpiToExcel(params: {
     overall.ot200Hours,
     `${formatKpiNumberVN(overall.ot200Pct, 1)}%`,
     overall.totalHours,
+    overall.ot150RemainingRawHours,
+    overall.ot200RemainingRawHours,
   ];
   totalVals.forEach((v, i) => {
     const c = totalDeptRow.getCell(i + 1);
@@ -265,7 +277,7 @@ export async function exportDepartmentKpiToExcel(params: {
     };
   });
 
-  const colWidths = [20, 10, 15, 13, 13, 13, 14, 16, 13, 14, 16, 13, 16];
+  const colWidths = [20, 10, 15, 13, 13, 13, 14, 16, 13, 14, 16, 13, 16, 18, 18];
   colWidths.forEach((w, idx) => {
     sheet.getColumn(idx + 1).width = w;
   });

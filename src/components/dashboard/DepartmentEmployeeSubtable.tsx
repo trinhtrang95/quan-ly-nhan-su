@@ -46,7 +46,7 @@ export const DepartmentEmployeeSubtable: React.FC<DepartmentEmployeeSubtableProp
                 </th>
                 <th className="py-2 px-3 text-right w-28">Tổng quy đổi (h)</th>
                 <th className="py-2 px-3 min-w-[170px]">
-                  Chi tiết nghỉ / bù giờ
+                  Ghi chú nghỉ / bù giờ
                 </th>
               </tr>
             </thead>

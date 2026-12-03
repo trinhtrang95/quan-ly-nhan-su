@@ -431,6 +431,13 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
       ot200RawHours: 2.5,
       lateOtOffsetHours: 0,
       unpaidRegimeDeductedHours: 0,
+      fullPeriodStandardAdminHours: 70,
+      ot150BudgetRawHours: 21.5,
+      ot200BudgetRawHours: 2.7,
+      ot150RemainingRawHours: 4.8,
+      ot200RemainingRawHours: 0.2,
+      ot150BudgetUsedPct: 77.7,
+      ot200BudgetUsedPct: 92.6,
       adminPct: 70,
       ot150Pct: 25,
       ot200Pct: 5,
@@ -462,6 +469,13 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
       ot200RawHours: m <= 11 ? 2.5 : 0,
       lateOtOffsetHours: 0,
       unpaidRegimeDeductedHours: 0,
+      fullPeriodStandardAdminHours: 70,
+      ot150BudgetRawHours: 21.5,
+      ot200BudgetRawHours: 2.7,
+      ot150RemainingRawHours: 4.8,
+      ot200RemainingRawHours: 0.2,
+      ot150BudgetUsedPct: 77.7,
+      ot200BudgetUsedPct: 92.6,
       adminPct: m <= 11 ? 70 : 0,
       ot150Pct: m <= 11 ? 25 : 0,
       ot200Pct: m <= 11 ? 5 : 0,
@@ -506,3 +520,165 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
     endDate: '2026-02-28',
   });
 });
+
+test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing periods and calculates full-period OT allowance budgets accurately', () => {
+  const employees: Employee[] = [
+    makeEmployee({ id: 'e1', employeeCode: 'NV01', fullName: 'Nguyễn A', department: 'Bảo trì' }),
+    makeEmployee({ id: 'e2', employeeCode: 'NV02', fullName: 'Trần B', department: 'ST' }),
+  ];
+
+  // Ongoing company week: Sat 2026-11-28 .. Fri 2026-12-04 (6 working days + 1 Sunday)
+  // Full period standard admin hours per employee = 6 * 8h = 48h -> total = 96h
+  // OT150 budget raw (30% / 65% / 1.5) = 96 * (30/65) / 1.5 = 29.5h (14.8h per emp)
+  // OT200 budget raw (5% / 65% / 2.0)  = 96 * (5/65) / 2.0  = 3.7h  (1.8h per emp)
+  // referenceTodayIso = 2026-12-02 (Wednesday) -> As-of Yesterday cutoff = 2026-12-01 (Tuesday)
+  // Elapsed working days: Sat 11-28 (8h), Sun 11-29 (0h), Mon 11-30 (8h), Tue 12-01 (8h) => 24h/emp = 48h total
+  const overtimeForms: OvertimeFormWithItems[] = [
+    // Sunday 2026-11-29 (before cutoff): 6h OT200 for e1 -> exceeds 3.7h total ceiling!
+    {
+      id: 'ot-sun',
+      form_code: 'TC-20261129',
+      department: 'Bảo trì',
+      overtime_date: '2026-11-29',
+      overtime_dates: ['2026-11-29'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 6,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-11-29T08:00:00Z',
+      updated_at: '2026-11-29T09:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'isun',
+          form_id: 'ot-sun',
+          overtime_date: '2026-11-29',
+          block_order: 0,
+          item_order: 0,
+          employee_id: 'e1',
+          employee_code: 'NV01',
+          employee_name: 'Nguyễn A',
+          reason_vi: 'OT CN',
+          reason_kr: '',
+          start_time: '08:00',
+          end_time: '14:00',
+          total_hours: 6,
+          deleted_at: null,
+        },
+      ],
+    },
+    // Monday 2026-11-30 (before cutoff): 4h OT150 for e2
+    {
+      id: 'ot-mon',
+      form_code: 'TC-20261130',
+      department: 'ST',
+      overtime_date: '2026-11-30',
+      overtime_dates: ['2026-11-30'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 4,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-11-30T08:00:00Z',
+      updated_at: '2026-11-30T09:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'imon',
+          form_id: 'ot-mon',
+          overtime_date: '2026-11-30',
+          block_order: 0,
+          item_order: 0,
+          employee_id: 'e2',
+          employee_code: 'NV02',
+          employee_name: 'Trần B',
+          reason_vi: 'OT T2',
+          reason_kr: '',
+          start_time: '17:00',
+          end_time: '21:00',
+          total_hours: 4,
+          deleted_at: null,
+        },
+      ],
+    },
+    // Today 2026-12-02 (ON today, after yesterday cutoff): MUST NOT be counted in As-of Yesterday!
+    {
+      id: 'ot-today',
+      form_code: 'TC-20261202',
+      department: 'ST',
+      overtime_date: '2026-12-02',
+      overtime_dates: ['2026-12-02'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 10,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-12-02T08:00:00Z',
+      updated_at: '2026-12-02T09:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'itoday',
+          form_id: 'ot-today',
+          overtime_date: '2026-12-02',
+          block_order: 0,
+          item_order: 0,
+          employee_id: 'e2',
+          employee_code: 'NV02',
+          employee_name: 'Trần B',
+          reason_vi: 'OT hôm nay',
+          reason_kr: '',
+          start_time: '17:00',
+          end_time: '23:00',
+          total_hours: 10,
+          deleted_at: null,
+        },
+      ],
+    },
+  ];
+
+  const ongoing = calculateWorkHoursAllocation({
+    startDate: '2026-11-28',
+    endDate: '2026-12-04',
+    employees,
+    holidays: [],
+    leaveRecords: [],
+    overtimeForms,
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    referenceTodayIso: '2026-12-02',
+  });
+
+  assert.equal(ongoing.isOngoingPeriod, true);
+  assert.equal(ongoing.effectiveAdminEndDate, '2026-12-01');
+  // 3 elapsed Mon-Sat days (11-28, 11-30, 12-01) * 8h * 2 emp = 48h
+  assert.equal(ongoing.overall.adminRawHours, 48);
+  assert.equal(ongoing.overall.ot150RawHours, 4); // Today's 10h excluded!
+  assert.equal(ongoing.overall.ot200RawHours, 6);
+  // Full period standard admin = 6 working days * 8h * 2 emp = 96h
+  assert.equal(ongoing.overall.fullPeriodStandardAdminHours, 96);
+  assert.equal(ongoing.overall.ot150BudgetRawHours, 29.5);
+  assert.equal(ongoing.overall.ot150RemainingRawHours, 25.5); // 29.5 - 4 = +25.5h remaining
+  assert.equal(ongoing.overall.ot200BudgetRawHours, 3.7);
+  assert.equal(ongoing.overall.ot200RemainingRawHours, -2.3); // 3.7 - 6 = -2.3h over ceiling
+
+  // First day of ongoing period (startDate === todayIso): 0 actuals, full-period budget still intact
+  const dayOne = calculateWorkHoursAllocation({
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    employees: [employees[0]],
+    holidays: [],
+    leaveRecords: [],
+    overtimeForms: [],
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    referenceTodayIso: '2026-12-01',
+  });
+  assert.equal(dayOne.isOngoingPeriod, true);
+  assert.equal(dayOne.effectiveAdminEndDate, '');
+  assert.equal(dayOne.overall.totalHours, 0);
+  // Dec 2026 has 27 Mon-Sat days * 8h = 216h standard admin
+  assert.equal(dayOne.overall.fullPeriodStandardAdminHours, 216);
+  assert.equal(dayOne.overall.ot150BudgetRawHours, 66.5);
+  assert.equal(dayOne.overall.ot200BudgetRawHours, 8.3);
+});
+

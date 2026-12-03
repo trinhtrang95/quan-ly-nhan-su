@@ -57,6 +57,20 @@ export interface DepartmentKpiViewProps {
 
 const MONTH_OPTIONS = Array.from({ length: 12 }, (_, idx) => idx + 1);
 
+function formatIsoToDDMM(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const parts = isoDate.slice(0, 10).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}`;
+}
+
+function formatIsoToDDMMYYYY(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const parts = isoDate.slice(0, 10).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
 export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
   employees,
   groups,
@@ -77,9 +91,9 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
     };
   }, []);
 
-  // Period & filter state
-  const [periodMode, setPeriodMode] = useState<KpiPeriodMode>('month');
-  const [selectedYear, setSelectedYear] = useState<number>(todayInfo.year);
+  // Period & filter state — default to KPI Tuần (Sat -> Fri)
+  const [periodMode, setPeriodMode] = useState<KpiPeriodMode>('week');
+  const [selectedYear, setSelectedYear] = useState<number>(todayInfo.weekYear);
   const [selectedMonth, setSelectedMonth] = useState<number>(todayInfo.month);
   const [selectedWeek, setSelectedWeek] = useState<number>(todayInfo.weekNumber);
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
@@ -195,15 +209,15 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
   const periodLabel = useMemo(() => {
     if (periodMode === 'week') {
       const wk = weekOptions.find((w) => w.weekNumber === selectedWeek);
-      return wk ? `${wk.label} - ${selectedYear}` : `Tuần ${selectedWeek}/${selectedYear}`;
+      return wk ? `${wk.label}` : `Tuần ${selectedWeek}/${selectedYear}`;
     }
     if (periodMode === 'month') {
       return `Tháng ${String(selectedMonth).padStart(2, '0')}/${selectedYear}`;
     }
-    return `Cả năm ${selectedYear}`;
+    return `Năm ${selectedYear}`;
   }, [periodMode, selectedYear, selectedMonth, selectedWeek, weekOptions]);
 
-  // Work hours allocation for selected period
+  // Work hours allocation & OT allowance budgets (As-of Yesterday for ongoing periods)
   const allocation = useMemo(
     () =>
       calculateWorkHoursAllocation({
@@ -264,764 +278,929 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
     }));
   };
 
-  const { overall, byDepartment } = allocation;
+  const { overall, byDepartment, effectiveAdminEndDate } = allocation;
   const hasHours = overall.totalHours > 0;
   const overallHasViolation =
     overall.adminAlert || overall.ot150Alert || overall.ot200Alert;
 
+  const cutoffShort = formatIsoToDDMM(effectiveAdminEndDate);
+  const cutoffFull = formatIsoToDDMMYYYY(effectiveAdminEndDate);
+
+  const ot150OverBudget = overall.ot150RemainingRawHours < 0;
+  const ot200OverBudget = overall.ot200RemainingRawHours < 0;
+  const ot150CardAlert = overall.ot150Alert || ot150OverBudget;
+  const ot200CardAlert = overall.ot200Alert || ot200OverBudget;
+
+  const ot150BarWidth = Math.min(100, Math.max(0, overall.ot150BudgetUsedPct));
+  const ot200BarWidth = Math.min(100, Math.max(0, overall.ot200BudgetUsedPct));
+
+  const renderRemainingCell = (
+    rem150: number,
+    rem200: number,
+    hasBudget: boolean
+  ) => {
+    if (!hasBudget) {
+      return <span className="text-slate-400 font-mono text-[11px]">—</span>;
+    }
+    const over150 = rem150 < 0;
+    const over200 = rem200 < 0;
+    return (
+      <div className="font-mono tabular-nums text-[11px] leading-snug space-y-0.5 text-right">
+        <div
+          className={
+            over150
+              ? 'text-rose-600 font-bold'
+              : 'text-emerald-700 font-semibold'
+          }
+        >
+          <span className="text-slate-400 font-sans font-normal mr-1">
+            150%:
+          </span>
+          {over150
+            ? `Vượt +${formatKpiNumberVN(Math.abs(rem150), 1)}h`
+            : `+${formatKpiNumberVN(rem150, 1)}h`}
+        </div>
+        <div
+          className={
+            over200
+              ? 'text-rose-600 font-bold'
+              : 'text-emerald-700 font-semibold'
+          }
+        >
+          <span className="text-slate-400 font-sans font-normal mr-1">
+            200%:
+          </span>
+          {over200
+            ? `Vượt +${formatKpiNumberVN(Math.abs(rem200), 1)}h`
+            : `+${formatKpiNumberVN(rem200, 1)}h`}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
       data-testid="department-kpi-view"
-      className="flex-1 min-h-0 flex flex-col overflow-hidden p-3 gap-2.5 bg-slate-50"
+      className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3 bg-slate-50"
     >
-      <DataTableCardShell
-        toolbarTestId="department-kpi-toolbar"
-        leftControls={
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            {/* Bộ chuyển chu kỳ: KPI Tuần | KPI Tháng | KPI Năm */}
-            <div
-              role="tablist"
-              aria-label="Chu kỳ theo dõi KPI"
-              className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 shrink-0"
-            >
-              {(
-                [
-                  { id: 'week', label: 'KPI Tuần' },
-                  { id: 'month', label: 'KPI Tháng' },
-                  { id: 'year', label: 'KPI Năm' },
-                ] as const
-              ).map((opt) => {
-                const active = periodMode === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    data-testid={`kpi-period-tab-${opt.id}`}
-                    onClick={() => setPeriodMode(opt.id)}
-                    className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-[#14539E] text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+      {/* TẦNG 1: Thanh điều khiển 1 hàng ngang duy nhất */}
+      <div
+        data-testid="department-kpi-toolbar"
+        className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-2xs flex flex-wrap items-center justify-between gap-2"
+      >
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          {/* Cụm chuyển chu kỳ: KPI Tuần (mặc định) | KPI Tháng | KPI Năm */}
+          <div
+            role="tablist"
+            aria-label="Chu kỳ theo dõi KPI"
+            className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80 shrink-0"
+          >
+            {(
+              [
+                { id: 'week', label: 'KPI Tuần' },
+                { id: 'month', label: 'KPI Tháng' },
+                { id: 'year', label: 'KPI Năm' },
+              ] as const
+            ).map((opt) => {
+              const active = periodMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`kpi-period-tab-${opt.id}`}
+                  onClick={() => setPeriodMode(opt.id)}
+                  className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-[#14539E] text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
 
-            {/* Chọn Năm */}
+          {/* Chọn Năm */}
+          <select
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(Number(e.target.value))}
+            aria-label="Chọn năm KPI"
+            data-testid="kpi-year-select"
+            className="h-8 px-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+          >
+            {yearOptions.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+
+          {/* Chọn Tuần (Thứ 7 -> Thứ 6) */}
+          {periodMode === 'week' && (
             <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(Number(e.target.value))}
-              aria-label="Chọn năm KPI"
-              data-testid="kpi-year-select"
+              value={selectedWeek}
+              onChange={(e) => setSelectedWeek(Number(e.target.value))}
+              aria-label="Chọn tuần KPI"
+              data-testid="kpi-week-select"
+              className="h-8 px-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[195px] shrink-0"
+            >
+              {weekOptions.map((w) => (
+                <option key={w.weekNumber} value={w.weekNumber}>
+                  {w.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Chọn Tháng */}
+          {periodMode === 'month' && (
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(Number(e.target.value))}
+              aria-label="Chọn tháng KPI"
+              data-testid="kpi-month-select"
               className="h-8 px-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              {yearOptions.map((y) => (
-                <option key={y} value={y}>
-                  {y}
+              {MONTH_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  Tháng {String(m).padStart(2, '0')}
                 </option>
               ))}
             </select>
+          )}
 
-            {/* Chọn Tuần (Thứ 7 -> Thứ 6) */}
-            {periodMode === 'week' && (
-              <select
-                value={selectedWeek}
-                onChange={(e) => setSelectedWeek(Number(e.target.value))}
-                aria-label="Chọn tuần KPI"
-                data-testid="kpi-week-select"
-                className="h-8 px-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[190px] shrink-0"
-              >
-                {weekOptions.map((w) => (
-                  <option key={w.weekNumber} value={w.weekNumber}>
-                    {w.label}
-                  </option>
-                ))}
-              </select>
+          {/* Lọc theo Nhóm */}
+          <select
+            value={departmentFilter}
+            onChange={(e) => setDepartmentFilter(e.target.value)}
+            aria-label="Lọc theo Nhóm"
+            data-testid="kpi-department-filter"
+            className="h-8 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[160px] shrink-0"
+          >
+            <option value="ALL">Nhóm: Tất cả</option>
+            {departmentOptions.map((dept) => (
+              <option key={dept} value={dept}>
+                {dept}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => void loadAllData(true)}
+            title="Làm mới dữ liệu"
+            aria-label="Làm mới dữ liệu KPI"
+            className="w-8 h-8 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`}
+            />
+          </button>
+          <button
+            type="button"
+            data-testid="btn-kpi-threshold-settings"
+            onClick={() => setIsThresholdModalOpen(true)}
+            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#14539E]" />
+            <span>Cài đặt ngưỡng</span>
+          </button>
+          <button
+            type="button"
+            data-testid="btn-kpi-export-excel"
+            disabled={isExporting}
+            onClick={() => void handleExportExcel()}
+            className="h-8 px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+          >
+            {isExporting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
             )}
+            <span>Xuất Excel</span>
+          </button>
+        </div>
+      </div>
 
-            {/* Chọn Tháng */}
-            {periodMode === 'month' && (
-              <select
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(Number(e.target.value))}
-                aria-label="Chọn tháng KPI"
-                data-testid="kpi-month-select"
-                className="h-8 px-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+      {/* TẦNG 2: Dải 4 Thẻ KPI Điều hành & Định mức Quỹ giờ */}
+      <section
+        aria-label="Tổng hợp định mức quỹ giờ làm việc 100%, 150%, 200%"
+        data-testid="kpi-summary-cards"
+        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3"
+      >
+        {/* Thẻ 1 — Giờ Hành chính (100%) */}
+        <div
+          data-testid="kpi-card-100"
+          className={`rounded-xl border p-3.5 shadow-2xs transition-colors flex flex-col justify-between gap-2 ${
+            overall.adminAlert
+              ? 'border-rose-300 bg-rose-50/30'
+              : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-800 truncate">
+                Giờ Hành chính (100%)
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Chuẩn ≥ {formatKpiNumberVN(thresholds.adminMinPct, 1)}%
+              </div>
+            </div>
+            {hasHours && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border whitespace-nowrap shrink-0 ${
+                  overall.adminAlert
+                    ? 'bg-rose-100 text-rose-700 border-rose-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
               >
-                {MONTH_OPTIONS.map((m) => (
-                  <option key={m} value={m}>
-                    Tháng {String(m).padStart(2, '0')}
-                  </option>
-                ))}
-              </select>
+                {overall.adminAlert ? (
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                )}
+                {overall.adminAlert ? 'Chưa đạt' : 'Đạt'}
+              </span>
             )}
+          </div>
 
-            {/* Lọc theo Nhóm */}
-            <select
-              value={departmentFilter}
-              onChange={(e) => setDepartmentFilter(e.target.value)}
-              aria-label="Lọc theo Nhóm"
-              data-testid="kpi-department-filter"
-              className="h-8 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[155px] shrink-0"
+          <div className="flex items-baseline justify-between gap-2">
+            <div
+              data-testid="wh-100-pct"
+              className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
+                overall.adminAlert ? 'text-rose-600' : 'text-emerald-700'
+              }`}
             >
-              <option value="ALL">Nhóm: Tất cả</option>
-              {departmentOptions.map((dept) => (
-                <option key={dept} value={dept}>
-                  {dept}
-                </option>
-              ))}
-            </select>
+              {formatKpiNumberVN(overall.adminPct, 1)}%
+            </div>
+            <div
+              data-testid="wh-100-hours"
+              className={`text-xs font-mono font-bold tabular-nums whitespace-nowrap ${
+                overall.adminAlert ? 'text-rose-600' : 'text-slate-700'
+              }`}
+            >
+              {formatKpiNumberVN(overall.adminHours, 1)} h
+            </div>
+          </div>
+
+          <div
+            data-testid="wh-100-note"
+            className="text-[10.5px] text-slate-500 leading-snug"
+          >
+            {cutoffShort
+              ? `Lũy kế đến ${cutoffShort} • Trừ KL/CĐ & bù ${formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT`
+              : 'Chưa có ngày hoàn tất trong kỳ'}
+          </div>
+        </div>
+
+        {/* Thẻ 2 — Tăng ca 150% (× 1.5) + Ngân sách cả kỳ */}
+        <div
+          data-testid="kpi-card-150"
+          className={`rounded-xl border p-3.5 shadow-2xs transition-colors flex flex-col justify-between gap-2 ${
+            ot150CardAlert
+              ? 'border-rose-300 bg-rose-50/30'
+              : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-800 truncate">
+                Tăng ca 150% (Ngày thường)
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Trần ≤ {formatKpiNumberVN(thresholds.ot150MaxPct, 1)}%
+              </div>
+            </div>
+            {hasHours && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border whitespace-nowrap shrink-0 ${
+                  ot150CardAlert
+                    ? 'bg-rose-100 text-rose-700 border-rose-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {ot150CardAlert ? (
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                )}
+                {ot150CardAlert ? 'Vượt trần' : 'Đạt'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-baseline justify-between gap-2">
+            <div
+              data-testid="wh-150-pct"
+              className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
+                overall.ot150Alert ? 'text-rose-600' : 'text-slate-900'
+              }`}
+            >
+              {formatKpiNumberVN(overall.ot150Pct, 1)}%
+            </div>
+            <div className="text-right whitespace-nowrap">
+              <span
+                data-testid="wh-150-hours"
+                className={`text-xs font-mono font-bold tabular-nums ${
+                  overall.ot150Alert ? 'text-rose-600' : 'text-slate-800'
+                }`}
+              >
+                {formatKpiNumberVN(overall.ot150Hours, 1)} h
+              </span>
+              <span className="ml-1 text-[10.5px] font-mono text-slate-400 tabular-nums">
+                ({formatKpiNumberVN(overall.ot150RawHours, 1)}h × 1.5)
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                style={{ width: `${ot150BarWidth}%` }}
+                className={`h-full rounded-full transition-all ${
+                  ot150OverBudget
+                    ? 'bg-rose-600'
+                    : overall.ot150BudgetUsedPct >= 80
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`}
+              />
+            </div>
+            <div
+              data-testid="wh-150-budget"
+              className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[10.5px] tabular-nums text-slate-500 leading-tight"
+            >
+              <span>
+                Dùng{' '}
+                <strong className="font-semibold text-slate-700">
+                  {formatKpiNumberVN(overall.ot150RawHours, 1)}h
+                </strong>{' '}
+                / Trần{' '}
+                <strong className="font-semibold text-slate-700">
+                  {formatKpiNumberVN(overall.ot150BudgetRawHours, 1)}h
+                </strong>
+              </span>
+              <span
+                className={
+                  ot150OverBudget
+                    ? 'text-rose-600 font-bold whitespace-nowrap'
+                    : 'text-emerald-700 font-bold whitespace-nowrap'
+                }
+              >
+                {ot150OverBudget
+                  ? `Vượt trần: +${formatKpiNumberVN(Math.abs(overall.ot150RemainingRawHours), 1)}h`
+                  : `Còn lại: +${formatKpiNumberVN(overall.ot150RemainingRawHours, 1)}h`}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Thẻ 3 — Tăng ca 200% (× 2.0) + Ngân sách cả kỳ */}
+        <div
+          data-testid="kpi-card-200"
+          className={`rounded-xl border p-3.5 shadow-2xs transition-colors flex flex-col justify-between gap-2 ${
+            ot200CardAlert
+              ? 'border-rose-300 bg-rose-50/30'
+              : 'border-slate-200 bg-white'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-800 truncate">
+                Tăng ca 200% (CN / Lễ)
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Trần ≤ {formatKpiNumberVN(thresholds.ot200MaxPct, 1)}%
+              </div>
+            </div>
+            {hasHours && (
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border whitespace-nowrap shrink-0 ${
+                  ot200CardAlert
+                    ? 'bg-rose-100 text-rose-700 border-rose-200'
+                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                }`}
+              >
+                {ot200CardAlert ? (
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                )}
+                {ot200CardAlert ? 'Vượt trần' : 'Đạt'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-baseline justify-between gap-2">
+            <div
+              data-testid="wh-200-pct"
+              className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
+                overall.ot200Alert ? 'text-rose-600' : 'text-slate-900'
+              }`}
+            >
+              {formatKpiNumberVN(overall.ot200Pct, 1)}%
+            </div>
+            <div className="text-right whitespace-nowrap">
+              <span
+                data-testid="wh-200-hours"
+                className={`text-xs font-mono font-bold tabular-nums ${
+                  overall.ot200Alert ? 'text-rose-600' : 'text-slate-800'
+                }`}
+              >
+                {formatKpiNumberVN(overall.ot200Hours, 1)} h
+              </span>
+              <span className="ml-1 text-[10.5px] font-mono text-slate-400 tabular-nums">
+                ({formatKpiNumberVN(overall.ot200RawHours, 1)}h × 2.0)
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                style={{ width: `${ot200BarWidth}%` }}
+                className={`h-full rounded-full transition-all ${
+                  ot200OverBudget
+                    ? 'bg-rose-600'
+                    : overall.ot200BudgetUsedPct >= 80
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`}
+              />
+            </div>
+            <div
+              data-testid="wh-200-budget"
+              className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[10.5px] tabular-nums text-slate-500 leading-tight"
+            >
+              <span>
+                Dùng{' '}
+                <strong className="font-semibold text-slate-700">
+                  {formatKpiNumberVN(overall.ot200RawHours, 1)}h
+                </strong>{' '}
+                / Trần{' '}
+                <strong className="font-semibold text-slate-700">
+                  {formatKpiNumberVN(overall.ot200BudgetRawHours, 1)}h
+                </strong>
+              </span>
+              <span
+                className={
+                  ot200OverBudget
+                    ? 'text-rose-600 font-bold whitespace-nowrap'
+                    : 'text-emerald-700 font-bold whitespace-nowrap'
+                }
+              >
+                {ot200OverBudget
+                  ? `Vượt trần: +${formatKpiNumberVN(Math.abs(overall.ot200RemainingRawHours), 1)}h`
+                  : `Còn lại: +${formatKpiNumberVN(overall.ot200RemainingRawHours, 1)}h`}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Thẻ 4 — Tổng quỹ giờ quy đổi (100%) */}
+        <div
+          data-testid="kpi-card-total"
+          className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3.5 shadow-2xs flex flex-col justify-between gap-2"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[#14539E] truncate">
+                Tổng quỹ giờ quy đổi
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {overall.employeeCount} nhân sự • Hệ số 1.0 / 1.5 / 2.0
+              </div>
+            </div>
+            <Users className="w-4 h-4 text-[#14539E]/80 shrink-0" />
+          </div>
+
+          <div className="flex items-baseline justify-between gap-2">
+            <div
+              data-testid="wh-total-hours"
+              className="text-2xl font-extrabold font-mono tabular-nums tracking-tight text-[#14539E] whitespace-nowrap"
+            >
+              {formatKpiNumberVN(overall.totalHours, 1)} h
+            </div>
+          </div>
+
+          <div
+            data-testid="wh-total-note"
+            className="text-[10.5px] text-slate-500 font-mono tabular-nums truncate"
+          >
+            Gốc: {formatKpiNumberVN(overall.adminRawHours, 1)}h •{' '}
+            {formatKpiNumberVN(overall.ot150RawHours, 1)}h (150%) •{' '}
+            {formatKpiNumberVN(overall.ot200RawHours, 1)}h (200%)
+          </div>
+        </div>
+      </section>
+
+      {/* TẦNG 3: Thẻ Trung tâm — Chi tiết theo từng Nhóm (DataTableCardShell) */}
+      <DataTableCardShell
+        dataTestId="kpi-department-table-block"
+        cardClassName={detailViewMode === 'chart' ? 'overflow-visible flex-none' : 'flex-none'}
+        bodyClassName={detailViewMode === 'chart' ? 'overflow-visible' : 'overflow-x-auto'}
+        toolbarClassName="bg-slate-50/90 rounded-t-xl"
+        leftControls={
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h2 className="text-xs sm:text-sm font-bold text-slate-900">
+              Chi tiết theo từng Nhóm — {periodLabel}
+            </h2>
+            <span
+              data-testid="kpi-cutoff-badge"
+              className="text-[11px] font-medium text-slate-500 whitespace-nowrap"
+            >
+              ·{' '}
+              {cutoffFull
+                ? `Tính đến hết ${cutoffFull}`
+                : 'Chưa có ngày hoàn tất'}
+            </span>
           </div>
         }
         rightActions={
-          <>
+          <div
+            role="tablist"
+            aria-label="Chế độ xem chi tiết nhóm"
+            className="inline-flex items-center bg-slate-200/70 p-0.5 rounded-lg border border-slate-200/90 shrink-0"
+          >
             <button
               type="button"
-              onClick={() => void loadAllData(true)}
-              title="Làm mới dữ liệu"
-              aria-label="Làm mới dữ liệu KPI"
-              className="w-8 h-8 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              role="tab"
+              aria-selected={detailViewMode === 'table'}
+              data-testid="kpi-detail-mode-table"
+              onClick={() => setDetailViewMode('table')}
+              className={`h-7 px-2.5 rounded-md text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                detailViewMode === 'table'
+                  ? 'bg-[#14539E] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`}
-              />
+              <Table2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Bảng chi tiết</span>
             </button>
             <button
               type="button"
-              data-testid="btn-kpi-threshold-settings"
-              onClick={() => setIsThresholdModalOpen(true)}
-              className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              role="tab"
+              aria-selected={detailViewMode === 'chart'}
+              data-testid="kpi-detail-mode-chart"
+              onClick={() => setDetailViewMode('chart')}
+              className={`h-7 px-2.5 rounded-md text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                detailViewMode === 'chart'
+                  ? 'bg-[#14539E] text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#14539E]" />
-              <span>Cài đặt ngưỡng</span>
+              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+              <span>Biểu đồ</span>
             </button>
-            <button
-              type="button"
-              data-testid="btn-kpi-export-excel"
-              disabled={isExporting}
-              onClick={() => void handleExportExcel()}
-              className="h-8 px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
-            >
-              {isExporting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              <span>Xuất Excel</span>
-            </button>
-          </>
+          </div>
         }
         footer={
-          <div className="px-3.5 py-2 bg-slate-50/80 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <div className="px-3.5 py-2 bg-slate-50/80 border-t border-slate-200 rounded-b-xl flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
             <div>
-              Chu kỳ đang xem:{' '}
-              <strong className="text-slate-700">{periodLabel}</strong> (
-              {allocation.startDate.split('-').reverse().join('/')} –{' '}
-              {allocation.endDate.split('-').reverse().join('/')}) • Nhân sự tính
-              toán: <strong className="text-slate-700">{overall.employeeCount}</strong>
+              Chu kỳ: <strong className="text-slate-700">{periodLabel}</strong> (
+              {formatIsoToDDMMYYYY(allocation.startDate)} –{' '}
+              {formatIsoToDDMMYYYY(allocation.endDate)}) • Quỹ giờ HC chuẩn cả kỳ:{' '}
+              <strong className="text-slate-700 font-mono">
+                {formatKpiNumberVN(overall.fullPeriodStandardAdminHours, 1)}h
+              </strong>
             </div>
             <div>
-              Nguồn tăng ca: Chỉ tính phiếu{' '}
-              <strong className="text-[#14539E]">Đã chốt</strong> • Dữ liệu đồng
-              bộ Cloud Realtime
+              Ngưỡng chung: HC ≥ {formatKpiNumberVN(thresholds.adminMinPct, 1)}% • TC 150% ≤{' '}
+              {formatKpiNumberVN(thresholds.ot150MaxPct, 1)}% • TC 200% ≤{' '}
+              {formatKpiNumberVN(thresholds.ot200MaxPct, 1)}% • Nguồn OT:{' '}
+              <strong className="text-[#14539E]">Phiếu đã chốt</strong>
             </div>
           </div>
         }
       >
-        <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3.5">
-          {/* 4 Thẻ KPI Tóm tắt trên cùng */}
-          <section
-            aria-label="Tổng hợp nhanh tỷ lệ giờ làm việc 100%, 150%, 200%"
-            data-testid="kpi-summary-cards"
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
-          >
-            {/* Card 1: Giờ Hành chính (100%) */}
-            <div
-              data-testid="kpi-card-100"
-              className={`rounded-xl border p-3.5 shadow-2xs transition-colors flex flex-col justify-between ${
-                overall.adminAlert
-                  ? 'border-rose-300 bg-rose-50/40'
-                  : 'border-slate-200 bg-white'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-slate-800">
-                    Giờ Hành chính (100%)
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Mục tiêu ≥ {formatKpiNumberVN(thresholds.adminMinPct, 1)}%
-                  </div>
-                </div>
-                {hasHours && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border shrink-0 ${
-                      overall.adminAlert
-                        ? 'bg-rose-100 text-rose-700 border-rose-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    }`}
+        {detailViewMode === 'chart' ? (
+          <DepartmentKpiChartPanel
+            byDepartment={byDepartment}
+            overall={overall}
+            thresholds={thresholds}
+            expandedDepts={expandedDepts}
+            onToggleDept={toggleDeptExpanded}
+          />
+        ) : (
+          <table className="w-full min-w-[920px] text-left border-collapse text-xs">
+            <thead>
+              <tr className="bg-[#14539E] text-white font-semibold whitespace-nowrap">
+                <th className="py-2.5 px-3.5 border-r border-white/15">Nhóm</th>
+                <th className="py-2.5 px-2.5 border-r border-white/15 text-center w-20">
+                  Nhân sự
+                </th>
+                <th className="py-2.5 px-3 border-r border-white/15 text-right">
+                  Hành chính (×1.0)
+                </th>
+                <th className="py-2.5 px-3 border-r border-white/15 text-right">
+                  Tăng ca 150% (×1.5)
+                </th>
+                <th className="py-2.5 px-3 border-r border-white/15 text-right">
+                  Tăng ca 200% (×2.0)
+                </th>
+                <th className="py-2.5 px-3 border-r border-white/15 text-right w-28">
+                  Tổng quy đổi
+                </th>
+                <th className="py-2.5 px-3 border-r border-white/15 text-right w-40">
+                  Hạn mức OT còn lại
+                </th>
+                <th className="py-2.5 px-3 text-center w-28">Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {byDepartment.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="py-10 text-center text-xs text-slate-400"
                   >
-                    {overall.adminAlert ? (
-                      <AlertTriangle className="w-3 h-3" />
-                    ) : (
-                      <CheckCircle2 className="w-3 h-3" />
-                    )}
-                    {overall.adminAlert ? 'Chưa đạt' : 'Đạt'}
-                  </span>
-                )}
-              </div>
+                    Chưa có dữ liệu quỹ giờ làm việc cho kỳ đã chọn.
+                  </td>
+                </tr>
+              ) : (
+                byDepartment.map((dept) => {
+                  const isExpanded = Boolean(expandedDepts[dept.key]);
+                  const deptHasHours = dept.totalHours > 0;
+                  const deptViolation =
+                    dept.adminAlert ||
+                    dept.ot150Alert ||
+                    dept.ot200Alert ||
+                    dept.ot150RemainingRawHours < 0 ||
+                    dept.ot200RemainingRawHours < 0;
 
-              <div className="mt-2 flex items-baseline justify-between gap-2">
-                <div
-                  data-testid="wh-100-pct"
-                  className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
-                    overall.adminAlert ? 'text-rose-600' : 'text-emerald-700'
-                  }`}
-                >
-                  {formatKpiNumberVN(overall.adminPct, 1)}%
-                </div>
-                <div
-                  data-testid="wh-100-hours"
-                  className={`text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${
-                    overall.adminAlert ? 'text-rose-600 font-bold' : 'text-slate-600'
-                  }`}
-                >
-                  {formatKpiNumberVN(overall.adminHours, 1)} h
-                </div>
-              </div>
-              <div
-                data-testid="wh-100-note"
-                className="mt-1.5 text-[10.5px] text-slate-500 leading-snug"
-              >
-                T2–T7 • Trừ KL/CĐ &amp; bù {formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT
-              </div>
-            </div>
+                  const adminNotes: string[] = [];
+                  if (dept.unpaidRegimeDeductedHours > 0) {
+                    adminNotes.push(
+                      `Trừ KL/CĐ: ${formatKpiNumberVN(
+                        dept.unpaidRegimeDeductedHours,
+                        1
+                      )}h`
+                    );
+                  }
+                  if (dept.lateOtOffsetHours > 0) {
+                    adminNotes.push(
+                      `Bù muộn–OT: ${formatKpiNumberVN(
+                        dept.lateOtOffsetHours,
+                        1
+                      )}h`
+                    );
+                  }
 
-            {/* Card 2: Tăng ca 150% */}
-            <div
-              data-testid="kpi-card-150"
-              className={`rounded-xl border p-3.5 shadow-2xs transition-colors flex flex-col justify-between ${
-                overall.ot150Alert
-                  ? 'border-rose-300 bg-rose-50/40'
-                  : 'border-slate-200 bg-white'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-slate-800">
-                    Tăng ca 150%
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Mục tiêu ≤ {formatKpiNumberVN(thresholds.ot150MaxPct, 1)}% • Ngày thường
-                  </div>
-                </div>
-                {hasHours && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border shrink-0 ${
-                      overall.ot150Alert
-                        ? 'bg-rose-100 text-rose-700 border-rose-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    }`}
-                  >
-                    {overall.ot150Alert ? (
-                      <AlertTriangle className="w-3 h-3" />
-                    ) : (
-                      <CheckCircle2 className="w-3 h-3" />
-                    )}
-                    {overall.ot150Alert ? 'Chưa đạt' : 'Đạt'}
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-2 flex items-baseline justify-between gap-2">
-                <div
-                  data-testid="wh-150-pct"
-                  className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
-                    overall.ot150Alert ? 'text-rose-600' : 'text-slate-900'
-                  }`}
-                >
-                  {formatKpiNumberVN(overall.ot150Pct, 1)}%
-                </div>
-                <div
-                  data-testid="wh-150-hours"
-                  className={`text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${
-                    overall.ot150Alert ? 'text-rose-600 font-bold' : 'text-slate-600'
-                  }`}
-                >
-                  {formatKpiNumberVN(overall.ot150Hours, 1)} h
-                </div>
-              </div>
-              <div
-                data-testid="wh-150-note"
-                className="mt-1.5 text-[11px] text-slate-500 font-mono leading-tight truncate"
-              >
-                {formatKpiNumberVN(overall.ot150RawHours, 1)}h × 1.5
-              </div>
-            </div>
-
-            {/* Card 3: Tăng ca 200% */}
-            <div
-              data-testid="kpi-card-200"
-              className={`rounded-xl border p-3.5 shadow-2xs transition-colors flex flex-col justify-between ${
-                overall.ot200Alert
-                  ? 'border-rose-300 bg-rose-50/40'
-                  : 'border-slate-200 bg-white'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-slate-800">
-                    Tăng ca 200%
-                  </div>
-                  <div className="text-[11px] text-slate-400">
-                    Mục tiêu ≤ {formatKpiNumberVN(thresholds.ot200MaxPct, 1)}% • CN / Lễ
-                  </div>
-                </div>
-                {hasHours && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border shrink-0 ${
-                      overall.ot200Alert
-                        ? 'bg-rose-100 text-rose-700 border-rose-200'
-                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                    }`}
-                  >
-                    {overall.ot200Alert ? (
-                      <AlertTriangle className="w-3 h-3" />
-                    ) : (
-                      <CheckCircle2 className="w-3 h-3" />
-                    )}
-                    {overall.ot200Alert ? 'Chưa đạt' : 'Đạt'}
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-2 flex items-baseline justify-between gap-2">
-                <div
-                  data-testid="wh-200-pct"
-                  className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
-                    overall.ot200Alert ? 'text-rose-600 font-bold' : 'text-slate-900'
-                  }`}
-                >
-                  {formatKpiNumberVN(overall.ot200Pct, 1)}%
-                </div>
-                <div
-                  data-testid="wh-200-hours"
-                  className={`text-xs font-mono font-semibold tabular-nums whitespace-nowrap ${
-                    overall.ot200Alert ? 'text-rose-600 font-bold' : 'text-slate-600'
-                  }`}
-                >
-                  {formatKpiNumberVN(overall.ot200Hours, 1)} h
-                </div>
-              </div>
-              <div
-                data-testid="wh-200-note"
-                className={`mt-1.5 text-[11px] font-mono leading-tight truncate ${
-                  overall.ot200Alert ? 'text-rose-600 font-semibold' : 'text-slate-500'
-                }`}
-              >
-                {formatKpiNumberVN(overall.ot200RawHours, 1)}h × 2.0
-              </div>
-            </div>
-
-            {/* Card 4: Tổng quỹ giờ quy đổi (không còn nút popup thừa) */}
-            <div
-              data-testid="kpi-card-total"
-              className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3.5 shadow-2xs flex flex-col justify-between"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-[#14539E]">
-                    Tổng quỹ giờ quy đổi
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {overall.employeeCount} nhân sự •{' '}
-                    {hasHours ? 'Đã nhân hệ số 1.0 / 1.5 / 2.0' : 'Chưa phát sinh'}
-                  </div>
-                </div>
-                <Users className="w-4 h-4 text-[#14539E]/80 shrink-0" />
-              </div>
-
-              <div className="mt-2 flex items-baseline justify-between gap-2">
-                <div
-                  data-testid="wh-total-hours"
-                  className="text-2xl font-extrabold font-mono tabular-nums tracking-tight text-[#14539E] whitespace-nowrap"
-                >
-                  {formatKpiNumberVN(overall.totalHours, 1)} h
-                </div>
-              </div>
-
-              <div
-                data-testid="wh-total-note"
-                className="mt-1.5 text-[10.5px] text-slate-500 font-mono leading-snug"
-              >
-                Gốc: {formatKpiNumberVN(overall.adminRawHours, 1)}h •{' '}
-                {formatKpiNumberVN(overall.ot150RawHours, 1)}h (150%) •{' '}
-                {formatKpiNumberVN(overall.ot200RawHours, 1)}h (200%)
-              </div>
-            </div>
-          </section>
-
-          {/* Bảng chính / Biểu đồ: Chi tiết Quỹ giờ quy đổi theo từng Nhóm + Accordion nhân sự */}
-          <section
-            aria-label="Chi tiết quỹ giờ quy đổi theo từng nhóm"
-            data-testid="kpi-department-table-block"
-            className="rounded-xl border border-slate-200 bg-white shadow-2xs"
-          >
-            <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200 rounded-t-xl flex flex-wrap items-center justify-between gap-2.5">
-              <h2 className="text-xs sm:text-sm font-bold text-slate-900">
-                Chi tiết Quỹ giờ quy đổi theo từng Nhóm — {periodLabel}
-              </h2>
-              <div className="flex items-center gap-3 flex-wrap">
-                {/* Cụm 2 nút chuyển chế độ xem: Bảng chi tiết | Biểu đồ */}
-                <div
-                  role="tablist"
-                  aria-label="Chế độ xem chi tiết nhóm"
-                  className="inline-flex items-center bg-slate-200/70 p-0.5 rounded-full border border-slate-200/90 shrink-0"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={detailViewMode === 'table'}
-                    data-testid="kpi-detail-mode-table"
-                    onClick={() => setDetailViewMode('table')}
-                    className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                      detailViewMode === 'table'
-                        ? 'bg-[#14539E] text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Table2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Bảng chi tiết</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={detailViewMode === 'chart'}
-                    data-testid="kpi-detail-mode-chart"
-                    onClick={() => setDetailViewMode('chart')}
-                    className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
-                      detailViewMode === 'chart'
-                        ? 'bg-[#14539E] text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-                    <span>Biểu đồ</span>
-                  </button>
-                </div>
-
-                <span className="hidden sm:inline text-[11px] text-slate-500">
-                  Ngưỡng: HC ≥ {formatKpiNumberVN(thresholds.adminMinPct, 1)}% • TC
-                  150% ≤ {formatKpiNumberVN(thresholds.ot150MaxPct, 1)}% • TC 200% ≤{' '}
-                  {formatKpiNumberVN(thresholds.ot200MaxPct, 1)}%
-                </span>
-              </div>
-            </div>
-
-            {detailViewMode === 'chart' ? (
-              <div className="rounded-b-xl">
-                <DepartmentKpiChartPanel
-                  byDepartment={byDepartment}
-                  overall={overall}
-                  thresholds={thresholds}
-                  expandedDepts={expandedDepts}
-                  onToggleDept={toggleDeptExpanded}
-                />
-              </div>
-            ) : (
-            <div className="overflow-x-auto rounded-b-xl">
-              <table className="w-full min-w-[780px] text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-[#14539E] text-white font-semibold">
-                    <th className="py-2.5 px-3.5 border-r border-white/15">
-                      Nhóm
-                    </th>
-                    <th className="py-2.5 px-2.5 border-r border-white/15 text-center w-20">
-                      Nhân sự
-                    </th>
-                    <th className="py-2.5 px-3 border-r border-white/15 text-right">
-                      Hành chính (×1.0)
-                    </th>
-                    <th className="py-2.5 px-3 border-r border-white/15 text-right">
-                      Tăng ca 150% (×1.5)
-                    </th>
-                    <th className="py-2.5 px-3 border-r border-white/15 text-right">
-                      Tăng ca 200% (×2.0)
-                    </th>
-                    <th className="py-2.5 px-3 border-r border-white/15 text-right w-32">
-                      Tổng quy đổi
-                    </th>
-                    <th className="py-2.5 px-3 text-center w-28">
-                      Trạng thái
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {byDepartment.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="py-10 text-center text-xs text-slate-400"
-                      >
-                        Chưa có dữ liệu quỹ giờ làm việc cho kỳ đã chọn.
-                      </td>
-                    </tr>
-                  ) : (
-                    byDepartment.map((dept) => {
-                      const isExpanded = Boolean(expandedDepts[dept.key]);
-                      const deptHasHours = dept.totalHours > 0;
-                      const deptViolation =
-                        dept.adminAlert || dept.ot150Alert || dept.ot200Alert;
-
-                      const adminNotes: string[] = [];
-                      if (dept.unpaidRegimeDeductedHours > 0) {
-                        adminNotes.push(
-                          `Trừ KL/CĐ: ${formatKpiNumberVN(
-                            dept.unpaidRegimeDeductedHours,
-                            1
-                          )}h`
-                        );
-                      }
-                      if (dept.lateOtOffsetHours > 0) {
-                        adminNotes.push(
-                          `Bù muộn–OT: ${formatKpiNumberVN(
-                            dept.lateOtOffsetHours,
-                            1
-                          )}h`
-                        );
-                      }
-
-                      return (
-                        <React.Fragment key={dept.key}>
-                          <tr
-                            data-testid={`kpi-dept-row-${dept.key}`}
-                            onClick={() => toggleDeptExpanded(dept.key)}
-                            className={`transition-colors cursor-pointer ${
-                              isExpanded
-                                ? 'bg-blue-50/50 hover:bg-blue-50/70'
-                                : 'hover:bg-slate-50/90'
-                            }`}
-                          >
-                            <td className="py-2.5 px-3.5 border-r border-slate-100">
-                              <button
-                                type="button"
-                                aria-expanded={isExpanded}
-                                aria-label={`Xem chi tiết nhân sự nhóm ${dept.label}`}
-                                data-testid={`kpi-dept-toggle-${dept.key}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  toggleDeptExpanded(dept.key);
-                                }}
-                                className="inline-flex items-center gap-2 font-bold text-slate-800 hover:text-[#14539E] text-left cursor-pointer"
-                              >
-                                {isExpanded ? (
-                                  <ChevronDown className="w-4 h-4 text-[#14539E] shrink-0" />
-                                ) : (
-                                  <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                                )}
-                                <span>{dept.label}</span>
-                              </button>
-                            </td>
-
-                            <td className="py-2.5 px-2.5 border-r border-slate-100 text-center font-mono font-semibold text-slate-600 tabular-nums">
-                              {dept.employeeCount}
-                            </td>
-
-                            <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums">
-                              <div
-                                className={
-                                  dept.adminAlert
-                                    ? 'text-rose-600 font-bold'
-                                    : 'text-slate-800 font-semibold'
-                                }
-                              >
-                                {formatKpiNumberVN(dept.adminHours, 1)}h (
-                                {formatKpiNumberVN(dept.adminPct, 1)}%)
-                              </div>
-                              {adminNotes.length > 0 && (
-                                <div className="text-[10.5px] font-sans text-slate-500 mt-0.5">
-                                  {adminNotes.join(' • ')}
-                                </div>
-                              )}
-                            </td>
-
-                            <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums">
-                              <div
-                                className={
-                                  dept.ot150Alert
-                                    ? 'text-rose-600 font-bold'
-                                    : 'text-slate-800 font-semibold'
-                                }
-                              >
-                                {formatKpiNumberVN(dept.ot150Hours, 1)}h (
-                                {formatKpiNumberVN(dept.ot150Pct, 1)}%)
-                              </div>
-                              <div className="text-[10.5px] text-slate-400 mt-0.5">
-                                {formatKpiNumberVN(dept.ot150RawHours, 1)}h × 1.5
-                              </div>
-                            </td>
-
-                            <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums">
-                              <div
-                                className={
-                                  dept.ot200Alert
-                                    ? 'text-rose-600 font-bold'
-                                    : 'text-slate-800 font-semibold'
-                                }
-                              >
-                                {formatKpiNumberVN(dept.ot200Hours, 1)}h (
-                                {formatKpiNumberVN(dept.ot200Pct, 1)}%)
-                              </div>
-                              <div
-                                className={`text-[10.5px] mt-0.5 ${
-                                  dept.ot200Alert
-                                    ? 'text-rose-500 font-semibold'
-                                    : 'text-slate-400'
-                                }`}
-                              >
-                                {formatKpiNumberVN(dept.ot200RawHours, 1)}h × 2.0
-                              </div>
-                            </td>
-
-                            <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono font-extrabold text-[#14539E] tabular-nums">
-                              {formatKpiNumberVN(dept.totalHours, 1)}h
-                            </td>
-
-                            <td className="py-2.5 px-3 text-center">
-                              {!deptHasHours ? (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-400 border border-slate-200">
-                                  —
-                                </span>
-                              ) : deptViolation ? (
-                                <span
-                                  data-testid={`kpi-dept-status-bad-${dept.key}`}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap"
-                                >
-                                  <AlertTriangle className="w-3 h-3 shrink-0" />
-                                  Vượt ngưỡng
-                                </span>
-                              ) : (
-                                <span
-                                  data-testid={`kpi-dept-status-ok-${dept.key}`}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
-                                >
-                                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                                  Đạt
-                                </span>
-                              )}
-                            </td>
-                          </tr>
-
-                          {/* Accordion chi tiết từng nhân sự trong nhóm */}
-                          {isExpanded && (
-                            <tr
-                              data-testid={`kpi-dept-employees-${dept.key}`}
-                              className="bg-slate-50/90"
-                            >
-                              <td colSpan={7} className="p-3 border-b border-blue-200">
-                                <DepartmentEmployeeSubtable dept={dept} />
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })
-                  )}
-                </tbody>
-
-                {/* Dòng TỔNG CỘNG BỘ PHẬN ở cuối bảng */}
-                <tfoot>
-                  <tr
-                    data-testid="kpi-dept-total-row"
-                    className="bg-blue-50/75 border-t-2 border-blue-200 font-bold text-[#14539E]"
-                  >
-                    <td className="py-3 px-3.5 border-r border-blue-200/70 uppercase tracking-wide text-[11.5px]">
-                      TỔNG CỘNG BỘ PHẬN
-                    </td>
-                    <td className="py-3 px-2.5 border-r border-blue-200/70 text-center font-mono tabular-nums">
-                      {overall.employeeCount}
-                    </td>
-                    <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono tabular-nums">
-                      <div className={overall.adminAlert ? 'text-rose-600' : 'text-[#14539E]'}>
-                        {formatKpiNumberVN(overall.adminHours, 1)}h (
-                        {formatKpiNumberVN(overall.adminPct, 1)}%)
-                      </div>
-                      {(overall.unpaidRegimeDeductedHours > 0 ||
-                        overall.lateOtOffsetHours > 0) && (
-                        <div className="text-[10.5px] font-sans font-medium text-slate-600 mt-0.5">
-                          {[
-                            overall.unpaidRegimeDeductedHours > 0
-                              ? `Trừ KL/CĐ: ${formatKpiNumberVN(
-                                  overall.unpaidRegimeDeductedHours,
-                                  1
-                                )}h`
-                              : '',
-                            overall.lateOtOffsetHours > 0
-                              ? `Bù muộn–OT: ${formatKpiNumberVN(
-                                  overall.lateOtOffsetHours,
-                                  1
-                                )}h`
-                              : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' • ')}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono tabular-nums">
-                      <div className={overall.ot150Alert ? 'text-rose-600' : 'text-[#14539E]'}>
-                        {formatKpiNumberVN(overall.ot150Hours, 1)}h (
-                        {formatKpiNumberVN(overall.ot150Pct, 1)}%)
-                      </div>
-                      <div className="text-[10.5px] font-medium text-slate-500 mt-0.5">
-                        {formatKpiNumberVN(overall.ot150RawHours, 1)}h × 1.5
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono tabular-nums">
-                      <div className={overall.ot200Alert ? 'text-rose-600' : 'text-[#14539E]'}>
-                        {formatKpiNumberVN(overall.ot200Hours, 1)}h (
-                        {formatKpiNumberVN(overall.ot200Pct, 1)}%)
-                      </div>
-                      <div
-                        className={`text-[10.5px] font-medium mt-0.5 ${
-                          overall.ot200Alert ? 'text-rose-600' : 'text-slate-500'
+                  return (
+                    <React.Fragment key={dept.key}>
+                      <tr
+                        data-testid={`kpi-dept-row-${dept.key}`}
+                        onClick={() => toggleDeptExpanded(dept.key)}
+                        className={`transition-colors cursor-pointer ${
+                          isExpanded
+                            ? 'bg-blue-50/50 hover:bg-blue-50/70'
+                            : 'hover:bg-slate-50/90'
                         }`}
                       >
-                        {formatKpiNumberVN(overall.ot200RawHours, 1)}h × 2.0
-                      </div>
-                    </td>
-                    <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono text-sm font-extrabold text-[#14539E] tabular-nums">
-                      {formatKpiNumberVN(overall.totalHours, 1)}h
-                    </td>
-                    <td className="py-3 px-3 text-center">
-                      {!hasHours ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-400 border border-slate-200">
-                          —
-                        </span>
-                      ) : overallHasViolation ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 whitespace-nowrap">
-                          <AlertTriangle className="w-3 h-3 shrink-0" />
-                          Vượt ngưỡng
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 whitespace-nowrap">
-                          <CheckCircle2 className="w-3 h-3 shrink-0" />
-                          Đạt
-                        </span>
+                        <td className="py-2.5 px-3.5 border-r border-slate-100">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-label={`Xem chi tiết nhân sự nhóm ${dept.label}`}
+                            data-testid={`kpi-dept-toggle-${dept.key}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleDeptExpanded(dept.key);
+                            }}
+                            className="inline-flex items-center gap-2 font-bold text-slate-800 hover:text-[#14539E] text-left cursor-pointer whitespace-nowrap"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="w-4 h-4 text-[#14539E] shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            )}
+                            <span>{dept.label}</span>
+                          </button>
+                        </td>
+
+                        <td className="py-2.5 px-2.5 border-r border-slate-100 text-center font-mono font-semibold text-slate-600 tabular-nums">
+                          {dept.employeeCount}
+                        </td>
+
+                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div
+                            className={
+                              dept.adminAlert
+                                ? 'text-rose-600 font-bold'
+                                : 'text-slate-800 font-semibold'
+                            }
+                          >
+                            {formatKpiNumberVN(dept.adminHours, 1)}h (
+                            {formatKpiNumberVN(dept.adminPct, 1)}%)
+                          </div>
+                          {adminNotes.length > 0 && (
+                            <div className="text-[10.5px] font-sans text-slate-500 mt-0.5">
+                              {adminNotes.join(' • ')}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div
+                            className={
+                              dept.ot150Alert
+                                ? 'text-rose-600 font-bold'
+                                : 'text-slate-800 font-semibold'
+                            }
+                          >
+                            {formatKpiNumberVN(dept.ot150Hours, 1)}h (
+                            {formatKpiNumberVN(dept.ot150Pct, 1)}%)
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 mt-0.5">
+                            {formatKpiNumberVN(dept.ot150RawHours, 1)}h × 1.5
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono tabular-nums whitespace-nowrap">
+                          <div
+                            className={
+                              dept.ot200Alert
+                                ? 'text-rose-600 font-bold'
+                                : 'text-slate-800 font-semibold'
+                            }
+                          >
+                            {formatKpiNumberVN(dept.ot200Hours, 1)}h (
+                            {formatKpiNumberVN(dept.ot200Pct, 1)}%)
+                          </div>
+                          <div
+                            className={`text-[10.5px] mt-0.5 ${
+                              dept.ot200Alert
+                                ? 'text-rose-500 font-semibold'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            {formatKpiNumberVN(dept.ot200RawHours, 1)}h × 2.0
+                          </div>
+                        </td>
+
+                        <td className="py-2.5 px-3 border-r border-slate-100 text-right font-mono font-extrabold text-[#14539E] tabular-nums whitespace-nowrap">
+                          {formatKpiNumberVN(dept.totalHours, 1)}h
+                        </td>
+
+                        <td className="py-2 px-3 border-r border-slate-100 whitespace-nowrap">
+                          {renderRemainingCell(
+                            dept.ot150RemainingRawHours,
+                            dept.ot200RemainingRawHours,
+                            dept.fullPeriodStandardAdminHours > 0
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          {!deptHasHours ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-400 border border-slate-200">
+                              —
+                            </span>
+                          ) : deptViolation ? (
+                            <span
+                              data-testid={`kpi-dept-status-bad-${dept.key}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap"
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              Vượt ngưỡng
+                            </span>
+                          ) : (
+                            <span
+                              data-testid={`kpi-dept-status-ok-${dept.key}`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap"
+                            >
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              Đạt
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+
+                      {/* Accordion chi tiết từng nhân sự trong nhóm */}
+                      {isExpanded && (
+                        <tr
+                          data-testid={`kpi-dept-employees-${dept.key}`}
+                          className="bg-slate-50/90"
+                        >
+                          <td colSpan={8} className="p-3 border-b border-blue-200">
+                            <DepartmentEmployeeSubtable dept={dept} />
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-            )}
-          </section>
-        </div>
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+
+            {/* Dòng TỔNG CỘNG BỘ PHẬN ở cuối bảng */}
+            <tfoot>
+              <tr
+                data-testid="kpi-dept-total-row"
+                className="bg-blue-50/75 border-t-2 border-blue-200 font-bold text-[#14539E]"
+              >
+                <td className="py-3 px-3.5 border-r border-blue-200/70 uppercase tracking-wide text-[11.5px] whitespace-nowrap">
+                  TỔNG CỘNG BỘ PHẬN
+                </td>
+                <td className="py-3 px-2.5 border-r border-blue-200/70 text-center font-mono tabular-nums">
+                  {overall.employeeCount}
+                </td>
+                <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono tabular-nums whitespace-nowrap">
+                  <div
+                    className={
+                      overall.adminAlert ? 'text-rose-600' : 'text-[#14539E]'
+                    }
+                  >
+                    {formatKpiNumberVN(overall.adminHours, 1)}h (
+                    {formatKpiNumberVN(overall.adminPct, 1)}%)
+                  </div>
+                  {(overall.unpaidRegimeDeductedHours > 0 ||
+                    overall.lateOtOffsetHours > 0) && (
+                    <div className="text-[10.5px] font-sans font-medium text-slate-600 mt-0.5">
+                      {[
+                        overall.unpaidRegimeDeductedHours > 0
+                          ? `Trừ KL/CĐ: ${formatKpiNumberVN(
+                              overall.unpaidRegimeDeductedHours,
+                              1
+                            )}h`
+                          : '',
+                        overall.lateOtOffsetHours > 0
+                          ? `Bù muộn–OT: ${formatKpiNumberVN(
+                              overall.lateOtOffsetHours,
+                              1
+                            )}h`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </div>
+                  )}
+                </td>
+                <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono tabular-nums whitespace-nowrap">
+                  <div
+                    className={
+                      overall.ot150Alert ? 'text-rose-600' : 'text-[#14539E]'
+                    }
+                  >
+                    {formatKpiNumberVN(overall.ot150Hours, 1)}h (
+                    {formatKpiNumberVN(overall.ot150Pct, 1)}%)
+                  </div>
+                  <div className="text-[10.5px] font-medium text-slate-500 mt-0.5">
+                    {formatKpiNumberVN(overall.ot150RawHours, 1)}h × 1.5
+                  </div>
+                </td>
+                <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono tabular-nums whitespace-nowrap">
+                  <div
+                    className={
+                      overall.ot200Alert ? 'text-rose-600' : 'text-[#14539E]'
+                    }
+                  >
+                    {formatKpiNumberVN(overall.ot200Hours, 1)}h (
+                    {formatKpiNumberVN(overall.ot200Pct, 1)}%)
+                  </div>
+                  <div
+                    className={`text-[10.5px] font-medium mt-0.5 ${
+                      overall.ot200Alert ? 'text-rose-600' : 'text-slate-500'
+                    }`}
+                  >
+                    {formatKpiNumberVN(overall.ot200RawHours, 1)}h × 2.0
+                  </div>
+                </td>
+                <td className="py-3 px-3 border-r border-blue-200/70 text-right font-mono text-sm font-extrabold text-[#14539E] tabular-nums whitespace-nowrap">
+                  {formatKpiNumberVN(overall.totalHours, 1)}h
+                </td>
+                <td className="py-2.5 px-3 border-r border-blue-200/70 whitespace-nowrap">
+                  {renderRemainingCell(
+                    overall.ot150RemainingRawHours,
+                    overall.ot200RemainingRawHours,
+                    overall.fullPeriodStandardAdminHours > 0
+                  )}
+                </td>
+                <td className="py-3 px-3 text-center whitespace-nowrap">
+                  {!hasHours ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 text-slate-400 border border-slate-200">
+                      —
+                    </span>
+                  ) : overallHasViolation || ot150OverBudget || ot200OverBudget ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 whitespace-nowrap">
+                      <AlertTriangle className="w-3 h-3 shrink-0" />
+                      Vượt ngưỡng
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      Đạt
+                    </span>
+                  )}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        )}
       </DataTableCardShell>
 
       <KpiThresholdSettingsModal

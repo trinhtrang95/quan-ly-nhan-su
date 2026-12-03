@@ -42,7 +42,12 @@ export const DepartmentKpiChartPanel: React.FC<DepartmentKpiChartPanelProps> = (
   ) => {
     const { isTotal = false, isExpanded = false, canExpand = false } = options;
     const hasHours = item.totalHours > 0;
-    const hasViolation = item.adminAlert || item.ot150Alert || item.ot200Alert;
+    const hasViolation =
+      item.adminAlert ||
+      item.ot150Alert ||
+      item.ot200Alert ||
+      item.ot150RemainingRawHours < 0 ||
+      item.ot200RemainingRawHours < 0;
     const isHovered = hoveredDeptKey === item.key;
 
     // Use exact converted hour ratios so 0h segments never produce floating-point slivers
@@ -63,7 +68,7 @@ export const DepartmentKpiChartPanel: React.FC<DepartmentKpiChartPanelProps> = (
       <div
         className={`relative grid grid-cols-1 md:grid-cols-[270px_1fr_88px] items-center gap-2.5 md:gap-3 px-4 py-2.5 transition-colors ${
           isTotal
-            ? 'bg-blue-50/75 border-t-2 border-blue-200 rounded-b-xl'
+            ? 'bg-blue-50/75 border-t-2 border-blue-200'
             : canExpand
               ? isExpanded
                 ? 'bg-blue-50/50 hover:bg-blue-50/70 cursor-pointer'
@@ -273,6 +278,40 @@ export const DepartmentKpiChartPanel: React.FC<DepartmentKpiChartPanelProps> = (
                   </span>
                 </div>
               </div>
+              {item.fullPeriodStandardAdminHours > 0 && (
+                <div className="mt-1.5 pt-1 border-t border-slate-700/80 text-[10.5px] font-mono tabular-nums space-y-0.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="font-sans text-slate-300">Hạn mức OT 150%:</span>
+                    <span
+                      className={
+                        item.ot150RemainingRawHours < 0
+                          ? 'text-rose-300 font-bold'
+                          : 'text-emerald-300 font-semibold'
+                      }
+                    >
+                      {item.ot150RemainingRawHours < 0
+                        ? `Vượt +${formatKpiNumberVN(Math.abs(item.ot150RemainingRawHours), 1)}h`
+                        : `Còn +${formatKpiNumberVN(item.ot150RemainingRawHours, 1)}h`}{' '}
+                      / {formatKpiNumberVN(item.ot150BudgetRawHours, 1)}h
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="font-sans text-slate-300">Hạn mức OT 200%:</span>
+                    <span
+                      className={
+                        item.ot200RemainingRawHours < 0
+                          ? 'text-rose-300 font-bold'
+                          : 'text-emerald-300 font-semibold'
+                      }
+                    >
+                      {item.ot200RemainingRawHours < 0
+                        ? `Vượt +${formatKpiNumberVN(Math.abs(item.ot200RemainingRawHours), 1)}h`
+                        : `Còn +${formatKpiNumberVN(item.ot200RemainingRawHours, 1)}h`}{' '}
+                      / {formatKpiNumberVN(item.ot200BudgetRawHours, 1)}h
+                    </span>
+                  </div>
+                </div>
+              )}
               {(item.unpaidRegimeDeductedHours > 0 ||
                 item.lateOtOffsetHours > 0) && (
                 <div className="mt-1.5 pt-1 border-t border-slate-700/80 text-[10.5px] text-amber-300 font-sans">
