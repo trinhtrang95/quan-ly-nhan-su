@@ -25,6 +25,10 @@ import {
   WorkHoursThresholds,
 } from '../../utils/departmentKpiLogic';
 import {
+  getActiveEmployeesOnDate,
+  isEmployeeActiveOnDate,
+} from '../../utils/hrCalculations';
+import {
   fetchDepartmentGroupThresholds,
   loadLocalGroupThresholds,
   loadWorkHoursThresholds,
@@ -203,15 +207,14 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
     };
     groups.forEach((g) => register(g.name));
     employees.forEach((e) => {
-      const st = String(e.status || '').trim().toLowerCase();
-      if (st === 'resigned' || st === 'inactive' || st.includes('nghỉ việc')) return;
+      if (!isEmployeeActiveOnDate(e, todayInfo.todayIso)) return;
       register(e.department);
     });
     if (map.size === 0) {
       DEFAULT_TECHNICAL_GROUPS.forEach(register);
     }
     return Array.from(map.values());
-  }, [groups, employees]);
+  }, [groups, employees, todayInfo.todayIso]);
 
   useEffect(() => {
     if (
@@ -227,11 +230,8 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
 
   const modalGroupHeadcounts = useMemo(() => {
     const countByKey = new Map<string, number>();
-    for (const emp of employees) {
-      const st = String(emp.status || '').trim().toLowerCase();
-      if (st === 'resigned' || st === 'inactive' || st.includes('nghỉ việc')) {
-        continue;
-      }
+    const activeToday = getActiveEmployeesOnDate(employees, todayInfo.todayIso);
+    for (const emp of activeToday) {
       const deptKey = (emp.department || '').trim().toLowerCase();
       if (!deptKey) continue;
       countByKey.set(deptKey, (countByKey.get(deptKey) ?? 0) + 1);
@@ -240,7 +240,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
       groupName,
       headcount: countByKey.get(groupName.trim().toLowerCase()) ?? 0,
     }));
-  }, [departmentOptions, employees]);
+  }, [departmentOptions, employees, todayInfo.todayIso]);
 
   const activePeriodValue =
     periodMode === 'week'

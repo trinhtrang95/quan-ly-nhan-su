@@ -12,6 +12,7 @@ import {
   WorkShift,
 } from './workScheduleLogic';
 import { getFormEffectiveTimestamp, parseIsoDateParts } from './overtimeReportService';
+import { isEmployeeActiveOnDate } from './hrCalculations';
 
 export type KpiPeriodMode = 'week' | 'month' | 'year';
 export type KpiSubjectFilter = 'ALL' | 'MANAGER' | 'WORKER';
@@ -448,12 +449,17 @@ export function groupKpiCategories(items: DepartmentKpiItem[]): KpiCategoryTab[]
 
 function isEmployeeActiveForKpi(
   emp: Employee,
-  periodStartIso?: string
+  periodStartIso?: string,
+  periodEndIso?: string
 ): boolean {
+  const joinIso = normalizeDateIso(emp.joinDate || emp.join_date);
+  if (periodEndIso && joinIso && joinIso > periodEndIso) {
+    return false;
+  }
   if (emp.status === 'Đã nghỉ việc') {
     const resignIso = normalizeDateIso(emp.resignDate);
     if (periodStartIso && resignIso) {
-      return resignIso >= periodStartIso;
+      return resignIso > periodStartIso;
     }
     return false;
   }
@@ -931,7 +937,7 @@ export function calculateWorkHoursAllocation(params: {
   );
 
   const activeEmployees = (employees || []).filter((emp) =>
-    isEmployeeActiveForKpi(emp, startDate)
+    isEmployeeActiveForKpi(emp, startDate, endDate)
   );
 
   // Build quick lookup maps for OT items referencing employees
@@ -1263,19 +1269,15 @@ export function calculateWorkHoursAllocation(params: {
   for (const emp of activeEmployees) {
     const dept = (emp.department || 'Chưa phân nhóm').trim() || 'Chưa phân nhóm';
     const subject = classifyEmployeeSubject(emp.position);
-    const joinIso = normalizeDateIso(emp.joinDate || emp.join_date);
-    const resignIso =
-      emp.status === 'Đã nghỉ việc' ? normalizeDateIso(emp.resignDate) : '';
     const empDeductedLeaves = deductedLeavesByEmp.get(emp.id) || [];
     const empLateRecords = lateEarlyByEmp.get(emp.id) || [];
     const empOtMap = otWinnersByMemberDate.get(emp.id);
 
-    // Full-period standard admin hours (Mon-Sat non-holiday >= joinDate and <= resignDate) for OT Allowance Budget
+    // Full-period standard admin hours (Mon-Sat non-holiday where isEmployeeActiveOnDate(emp, isoDate)) for OT Allowance Budget
     let empFullPeriodStdAdmin = 0;
     for (const isoDate of fullPeriodDates) {
       if (isHolidayOrSundayDate(isoDate)) continue;
-      if (joinIso && isoDate < joinIso) continue;
-      if (resignIso && isoDate > resignIso) continue;
+      if (!isEmployeeActiveOnDate(emp, isoDate)) continue;
       empFullPeriodStdAdmin += 8;
     }
 
@@ -1297,8 +1299,8 @@ export function calculateWorkHoursAllocation(params: {
         continue;
       }
 
-      // Mon-Sat regular working day: check joinDate / resignDate first
-      if ((joinIso && isoDate < joinIso) || (resignIso && isoDate > resignIso)) {
+      // Mon-Sat regular working day: only accrue standard 8h admin if active on isoDate
+      if (!isEmployeeActiveOnDate(emp, isoDate)) {
         empOt150Raw += rawOtHours;
         continue;
       }

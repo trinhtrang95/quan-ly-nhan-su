@@ -19,7 +19,7 @@ import {
   INITIAL_EMPLOYEES,
   INITIAL_LEAVE_RECORDS,
 } from '../data/mockData';
-import { Employee } from '../types/hr';
+import { Employee, LeaveRecord } from '../types/hr';
 
 test('formatDateVN converts YYYY-MM-DD and DD/MM/YYYY into DD/MM/YYYY accurately', () => {
   assert.equal(formatDateVN('2026-11-12'), '12/11/2026');
@@ -1459,9 +1459,9 @@ test('Quản lý nhân sự nghỉ việc: pack/unpack RESIGN_META, cột bảng
   );
   assert.equal(filterEmployees(allSample, '', 'ALL', 'ALL').length, 3);
 
-  // 3. Date-aware headcount & Dashboard KPIs
-  assert.equal(isEmployeeActiveOnDate(empResigned, '2026-11-15'), true);
-  assert.equal(isEmployeeActiveOnDate(empResigned, '2026-11-16'), false);
+  // 3. Date-aware headcount & Dashboard KPIs (trước ngày resignDate vẫn tính; từ ngày resignDate trở đi loại ra)
+  assert.equal(isEmployeeActiveOnDate(empResigned, '2026-11-14'), true);
+  assert.equal(isEmployeeActiveOnDate(empResigned, '2026-11-15'), false);
 
   const kpisAfterResign = calculateDashboardKPIs(
     allSample,
@@ -1488,10 +1488,10 @@ test('Quản lý nhân sự nghỉ việc: pack/unpack RESIGN_META, cột bảng
     records: [],
     todayIso: '2026-11-20',
   });
+  const nov14 = calCells.find((c) => c.dateStr === '2026-11-14')!;
   const nov15 = calCells.find((c) => c.dateStr === '2026-11-15')!;
-  const nov16 = calCells.find((c) => c.dateStr === '2026-11-16')!;
-  assert.equal(nov15.totalActive, 3);
-  assert.equal(nov16.totalActive, 2);
+  assert.equal(nov14.totalActive, 3);
+  assert.equal(nov15.totalActive, 2);
 
   // 5. Overtime AI scan skips resigned employees
   const preparedOt = prepareScannedOvertimeBlock({
@@ -1531,6 +1531,177 @@ test('Quản lý nhân sự nghỉ việc: pack/unpack RESIGN_META, cột bảng
   assert.equal(hasLeaveHistory.hasActivity, true);
   assert.ok(hasLeaveHistory.leaveLogCount >= 1);
 });
+
+test('Chuẩn hóa quân số dùng chung (isEmployeeActiveOnDate & getHeadcountStatsOnDate): đồng bộ 100% giữa Dashboard, Lịch nghỉ, KPI Bộ phận & Báo cáo', async () => {
+  const {
+    calculateDashboardKPIs,
+    calculateDepartmentDistribution,
+    getActiveEmployeesOnDate,
+    getHeadcountStatsOnDate,
+    isEmployeeActiveOnDate,
+  } = await import('./hrCalculations');
+  const { buildLeaveCalendarGrid } = await import('./leaveCalendarLogic');
+  const { calculateWorkHoursAllocation, DEFAULT_WORK_HOURS_THRESHOLDS } =
+    await import('./departmentKpiLogic');
+  const { calculateMonthlyOvertimeReport } = await import('./overtimeReportService');
+  const { createDefaultAdminShift } = await import('./workScheduleLogic');
+
+  const empCore: Employee = {
+    ...INITIAL_EMPLOYEES[0],
+    id: 'hc-1',
+    employeeCode: 'NV101',
+    fullName: 'Nguyễn Văn Chính',
+    department: 'PE',
+    joinDate: '2024-01-01',
+    status: 'Đang làm việc',
+  };
+  const empFutureJoin: Employee = {
+    ...INITIAL_EMPLOYEES[1],
+    id: 'hc-2',
+    employeeCode: 'NV102',
+    fullName: 'Trần Văn Mới',
+    department: 'PE',
+    joinDate: '2026-11-18',
+    status: 'Đang thử việc',
+  };
+  const empResignedMidMonth: Employee = {
+    ...INITIAL_EMPLOYEES[2],
+    id: 'hc-3',
+    employeeCode: 'NV103',
+    fullName: 'Lê Thị Nghỉ',
+    department: 'ST',
+    joinDate: '2023-05-01',
+    status: 'Đã nghỉ việc',
+    resignDate: '2026-11-16',
+  };
+  const staff = [empCore, empFutureJoin, empResignedMidMonth];
+
+  // 1. Kiểm tra isEmployeeActiveOnDate thuần theo ngày (không lệch múi giờ) với joinDate & resignDate (<)
+  assert.equal(isEmployeeActiveOnDate(empFutureJoin, '2026-11-17'), false);
+  assert.equal(isEmployeeActiveOnDate(empFutureJoin, '2026-11-18'), true);
+  assert.equal(isEmployeeActiveOnDate(empFutureJoin, new Date(2026, 10, 17)), false);
+  assert.equal(isEmployeeActiveOnDate(empFutureJoin, new Date(2026, 10, 18)), true);
+
+  assert.equal(isEmployeeActiveOnDate(empResignedMidMonth, '2026-11-15'), true);
+  assert.equal(isEmployeeActiveOnDate(empResignedMidMonth, '2026-11-16'), false);
+  assert.equal(isEmployeeActiveOnDate(empResignedMidMonth, '15/11/2026'), true);
+  assert.equal(isEmployeeActiveOnDate(empResignedMidMonth, '16/11/2026'), false);
+
+  // 2. Đơn nghỉ ngày 2026-11-18 (1 nghỉ phép, 1 đi muộn, 1 bản ghi xóa mềm)
+  const leaves: (LeaveRecord & { deleted_at?: string | null })[] = [
+    {
+      id: 'lv-hc-1',
+      employeeId: empCore.id,
+      type: 'annual_leave',
+      startDate: '2026-11-18',
+      endDate: '2026-11-18',
+      amount: 1,
+      reason: 'Việc riêng',
+      createdAt: '2026-11-17',
+      approvedBy: 'HR',
+    },
+    {
+      id: 'lv-hc-late',
+      employeeId: empFutureJoin.id,
+      type: 'late_early',
+      startDate: '2026-11-18',
+      endDate: '2026-11-18',
+      amount: 1,
+      reason: 'Đi muộn 1h',
+      createdAt: '2026-11-18',
+      approvedBy: 'HR',
+    },
+    {
+      id: 'lv-hc-deleted',
+      employeeId: empFutureJoin.id,
+      type: 'unpaid_leave',
+      startDate: '2026-11-18',
+      endDate: '2026-11-18',
+      amount: 1,
+      reason: 'Đơn đã hủy',
+      createdAt: '2026-11-18',
+      approvedBy: 'HR',
+      deleted_at: '2026-11-18T10:00:00Z',
+    },
+  ];
+
+  // Ngày 2026-11-18: empCore + empFutureJoin active (2 người); empResignedMidMonth đã nghỉ từ 16/11.
+  // Chỉ trừ empCore (annual_leave), KHÔNG trừ đi muộn & đơn xóa mềm => presentCount = 1/2.
+  const statsNov18 = getHeadcountStatsOnDate(staff, leaves, '2026-11-18');
+  assert.equal(statsNov18.totalCount, 2);
+  assert.equal(statsNov18.presentCount, 1);
+  assert.deepEqual(
+    statsNov18.absentEmployees.map((e) => e.id),
+    [empCore.id]
+  );
+
+  // 3. Đối chiếu đồng bộ 100% giữa Dashboard KPI, Phân bổ nhóm và Lịch nghỉ
+  const kpisNov18 = calculateDashboardKPIs(staff, leaves, '2026-11-18', 11, 2026);
+  const distNov18 = calculateDepartmentDistribution(
+    staff,
+    [
+      { id: 'g-pe', name: 'PE', code: 'PE', color: '#0D9488' },
+      { id: 'g-st', name: 'ST', code: 'ST', color: '#0284C7' },
+    ],
+    '2026-11-18'
+  );
+  const calNov = buildLeaveCalendarGrid({
+    year: 2026,
+    month: 11,
+    employees: staff,
+    records: leaves,
+    todayIso: '2026-11-18',
+  });
+  const calNov18 = calNov.find((c) => c.dateStr === '2026-11-18')!;
+  const calNov15 = calNov.find((c) => c.dateStr === '2026-11-15')!;
+
+  assert.equal(kpisNov18.totalEmployees, statsNov18.totalCount);
+  assert.equal(kpisNov18.onLeaveToday, statsNov18.absentEmployees.length);
+  assert.equal(
+    distNov18.reduce((sum, d) => sum + d.count, 0),
+    statsNov18.totalCount
+  );
+  assert.equal(calNov18.totalActive, statsNov18.totalCount);
+  assert.equal(calNov18.presentCount, statsNov18.presentCount);
+  // Ngày 15/11: empCore + empResignedMidMonth active (2 người); empFutureJoin chưa vào làm
+  assert.equal(
+    calNov15.totalActive,
+    getActiveEmployeesOnDate(staff, '2026-11-15').length
+  );
+
+  // 4. KPI Bộ phận chỉ tính 8h hành chính cho ngày isEmployeeActiveOnDate === true
+  // Tuần 2026-11-16 (T2) .. 2026-11-21 (T7):
+  // - empCore: đủ 6 ngày = 48h
+  // - empFutureJoin (join 2026-11-18): T4..T7 = 4 ngày = 32h
+  // - empResignedMidMonth (resign 2026-11-16): 0 ngày => bị loại hoàn toàn khỏi tuần này
+  const alloc = calculateWorkHoursAllocation({
+    startDate: '2026-11-16',
+    endDate: '2026-11-21',
+    employees: staff,
+    workShifts: [createDefaultAdminShift()],
+    holidays: [],
+    leaveRecords: [],
+    overtimeForms: [],
+    groupNames: ['PE', 'ST'],
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    referenceTodayIso: '2026-11-25',
+  });
+  assert.equal(alloc.overall.employeeCount, 2);
+  assert.equal(alloc.overall.adminRawHours, 80); // 48h + 32h
+
+  // 5. Báo cáo Giờ Tăng ca tháng 10/2026: loại bỏ empFutureJoin (vào làm T11) nếu không có OT T10
+  const otOctReport = calculateMonthlyOvertimeReport({
+    employees: staff,
+    forms: [],
+    year: 2026,
+    month: 10,
+  });
+  assert.deepEqual(
+    otOctReport.rows.map((r) => r.employeeId).sort(),
+    [empCore.id, empResignedMidMonth.id].sort()
+  );
+});
+
 
 
 

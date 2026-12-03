@@ -1376,10 +1376,35 @@ export function calculateMonthlyAttendanceMatrix(
     });
   }
 
-  // Filter employees by department and searchQuery (Mã NV or Họ tên), then sort by default 2-tier priority
+  const monthStartStr = `${year}-${monthPadded}-01`;
+  const monthEndStr = `${year}-${monthPadded}-${String(daysInMonth).padStart(2, '0')}`;
+
+  const empIdsWithMonthRecords = new Set<string>();
+  for (const rec of records) {
+    if (!rec || isLeaveRecordDeleted(rec)) continue;
+    const start = normalizeComparableIsoDate(rec.startDate) || rec.startDate;
+    const end = normalizeComparableIsoDate(rec.endDate) || start;
+    if (start && start <= monthEndStr && end >= monthStartStr) {
+      empIdsWithMonthRecords.add(rec.employeeId);
+    }
+  }
+
+  // Filter employees by period activity (or historical leave records in month), department, and searchQuery
   const q = searchQuery.trim().toLowerCase();
   const filteredEmployees = sortEmployees(
     employees.filter((emp) => {
+      if (!empIdsWithMonthRecords.has(emp.id)) {
+        const joinIso = normalizeComparableIsoDate(emp.joinDate || emp.join_date);
+        if (joinIso && joinIso > monthEndStr) {
+          return false;
+        }
+        if (emp.status === 'Đã nghỉ việc') {
+          const resignIso = normalizeComparableIsoDate(emp.resignDate);
+          if (!resignIso || resignIso <= monthStartStr) {
+            return false;
+          }
+        }
+      }
       if (departmentFilter !== 'ALL' && emp.department !== departmentFilter) {
         return false;
       }
@@ -1393,9 +1418,6 @@ export function calculateMonthlyAttendanceMatrix(
     null,
     null
   );
-
-  const monthStartStr = `${year}-${monthPadded}-01`;
-  const monthEndStr = `${year}-${monthPadded}-${String(daysInMonth).padStart(2, '0')}`;
 
   let totalAnnualAndRegimeDays = 0;
   let totalAnnualAndRegimeCount = 0;
@@ -1557,21 +1579,147 @@ export function calculateMonthlyAttendanceMatrix(
 }
 
 /**
- * Kiểm tra nhân sự còn hoạt động tại một ngày YYYY-MM-DD cụ thể.
- * - Nếu Đã nghỉ việc: vẫn tính nếu targetIsoDate <= resignDate; sau ngày nghỉ việc (hoặc không có resignDate) => false.
- * - Ngược lại: tính Đang làm việc / Đang thử việc.
+ * Chuẩn hóa ngày (YYYY-MM-DD, DD/MM/YYYY, hoặc Date) về chuỗi thuần YYYY-MM-DD
+ * theo giờ địa phương để so sánh chính xác từng ngày mà không lệch múi giờ UTC.
+ */
+export function normalizeComparableIsoDate(
+  input?: string | Date | null
+): string {
+  if (!input) return '';
+  if (input instanceof Date) {
+    if (Number.isNaN(input.getTime())) return '';
+    const y = input.getFullYear();
+    const m = String(input.getMonth() + 1).padStart(2, '0');
+    const d = String(input.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const raw = String(input).trim();
+  if (!raw || raw === '-' || raw === '—') return '';
+
+  const isoPrefix = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T|\s)/);
+  if (isoPrefix) {
+    const [, y, m, d] = isoPrefix;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+
+  const slashYmd = raw.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  if (slashYmd) {
+    const [, y, m, d] = slashYmd;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+
+  const dmy = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    const [, d, m, y] = dmy;
+    return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  }
+
+  return '';
+}
+
+function isLeaveRecordDeleted(rec: LeaveRecord): boolean {
+  const ext = rec as LeaveRecord & {
+    deleted_at?: string | null;
+    deletedAt?: string | null;
+    is_deleted?: boolean | null;
+  };
+  return Boolean(ext.deleted_at || ext.deletedAt || ext.is_deleted === true);
+}
+
+/**
+ * Kiểm tra nhân sự có được tính vào quân số tại một ngày `targetDate` cụ thể hay không.
+ * - Điều kiện 1 (Đã vào làm): Nếu có `joinDate` và `targetDate < joinDate` => `false`.
+ * - Điều kiện 2 (Chưa nghỉ việc tại `targetDate`):
+ *   + Nếu `status === 'Đã nghỉ việc'`:
+ *     * Nếu có `resignDate`: trả về `targetDate < resignDate` (trước ngày nghỉ việc vẫn tính; từ ngày `resignDate` trở đi mới loại ra).
+ *     * Nếu không có `resignDate`: trả về `false`.
+ *   + Ngược lại (`Đang làm việc` / `Đang thử việc`) => `true`.
  */
 export function isEmployeeActiveOnDate(
-  emp: Pick<Employee, 'status' | 'resignDate'>,
-  targetIsoDate?: string
+  emp: Pick<Employee, 'status' | 'joinDate' | 'join_date' | 'resignDate'>,
+  targetDate: string | Date = new Date()
 ): boolean {
+  const targetIso =
+    normalizeComparableIsoDate(targetDate) ||
+    normalizeComparableIsoDate(new Date());
+
+  const joinIso = normalizeComparableIsoDate(emp.joinDate || emp.join_date);
+  if (joinIso && targetIso < joinIso) {
+    return false;
+  }
+
   if (emp.status === 'Đã nghỉ việc') {
-    if (targetIsoDate && emp.resignDate) {
-      return targetIsoDate <= emp.resignDate;
+    const resignIso = normalizeComparableIsoDate(emp.resignDate);
+    if (resignIso) {
+      return targetIso < resignIso;
     }
     return false;
   }
+
   return emp.status === 'Đang làm việc' || emp.status === 'Đang thử việc';
+}
+
+export function getActiveEmployeesOnDate(
+  employees: Employee[],
+  targetDate: string | Date = new Date()
+): Employee[] {
+  return (employees || []).filter((emp) =>
+    isEmployeeActiveOnDate(emp, targetDate)
+  );
+}
+
+export interface HeadcountStatsOnDate {
+  targetDate: string;
+  activeEmployees: Employee[];
+  totalCount: number;
+  absentEmployees: Employee[];
+  presentCount: number;
+}
+
+/**
+ * Hàm chuẩn hóa dùng chung tính quân số (Đi làm / Tổng quân số) theo từng ngày `targetDate`.
+ * Dùng chung cho Trang chủ, Đơn nghỉ (Lịch & Copy báo cáo), KPI Bộ phận và Báo cáo tổng hợp.
+ * Chỉ trừ các đơn nghỉ nguyên/nửa ngày (`annual_leave`, `unpaid_leave`, `regime_leave`),
+ * không trừ `late_early` (Đi muộn / Về sớm) và bỏ qua bản ghi đã xóa mềm.
+ */
+export function getHeadcountStatsOnDate(
+  employees: Employee[],
+  leaveLogs: LeaveRecord[],
+  targetDate: string | Date = new Date()
+): HeadcountStatsOnDate {
+  const targetIso =
+    normalizeComparableIsoDate(targetDate) ||
+    normalizeComparableIsoDate(new Date());
+
+  const activeEmployees = getActiveEmployeesOnDate(employees, targetIso);
+  const totalCount = activeEmployees.length;
+  const activeEmpIds = new Set(activeEmployees.map((e) => e.id));
+
+  const absentEmpIds = new Set<string>();
+  for (const rec of leaveLogs || []) {
+    if (!rec || isLeaveRecordDeleted(rec)) continue;
+    if (!activeEmpIds.has(rec.employeeId)) continue;
+    if (rec.type === 'late_early') continue;
+
+    const startIso = normalizeComparableIsoDate(rec.startDate) || rec.startDate;
+    const endIso = normalizeComparableIsoDate(rec.endDate) || startIso;
+    if (!startIso) continue;
+
+    if (targetIso >= startIso && targetIso <= endIso) {
+      absentEmpIds.add(rec.employeeId);
+    }
+  }
+
+  const absentEmployees = activeEmployees.filter((e) => absentEmpIds.has(e.id));
+  const presentCount = Math.max(0, totalCount - absentEmployees.length);
+
+  return {
+    targetDate: targetIso,
+    activeEmployees,
+    totalCount,
+    absentEmployees,
+    presentCount,
+  };
 }
 
 /**
@@ -1589,40 +1737,24 @@ export function calculateDashboardKPIs(
   const resolvedYear = currentYear ?? now.getFullYear();
   const resolvedMonth = currentMonth ?? now.getMonth() + 1;
   const resolvedTodayStr =
-    todayDateStr ||
-    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    normalizeComparableIsoDate(todayDateStr) ||
+    normalizeComparableIsoDate(now);
 
-  const currentHeadcountEmployees = employees.filter(
-    (e) =>
-      e.status !== 'Đã nghỉ việc' ||
-      isEmployeeActiveOnDate(e, resolvedTodayStr)
+  const headcount = getHeadcountStatsOnDate(
+    employees,
+    records,
+    resolvedTodayStr
   );
-  const currentHeadcountIds = new Set(currentHeadcountEmployees.map((e) => e.id));
-
-  const totalEmployees = currentHeadcountEmployees.length;
-  const activeEmployees = employees.filter((e) =>
-    isEmployeeActiveOnDate(e, resolvedTodayStr)
-  ).length;
-
-  // Employees on leave today (excluding late_early which is still working that day, and excluding already-resigned staff)
-  const onLeaveTodayEmpIds = new Set<string>();
-  for (const rec of records) {
-    if (
-      currentHeadcountIds.has(rec.employeeId) &&
-      rec.type !== 'late_early' &&
-      isDateInRange(resolvedTodayStr, rec.startDate, rec.endDate)
-    ) {
-      onLeaveTodayEmpIds.add(rec.employeeId);
-    }
-  }
-  const onLeaveTodayNames = currentHeadcountEmployees
-    .filter((e) => onLeaveTodayEmpIds.has(e.id))
-    .map((e) => e.fullName);
+  const currentHeadcountEmployees = headcount.activeEmployees;
+  const totalEmployees = headcount.totalCount;
+  const activeEmployees = headcount.totalCount;
+  const onLeaveTodayNames = headcount.absentEmployees.map((e) => e.fullName);
 
   // Late count & total hours in resolvedMonth / resolvedYear
   let lateCountInMonth = 0;
   let lateHoursInMonth = 0;
   for (const rec of records) {
+    if (!rec || isLeaveRecordDeleted(rec)) continue;
     if (rec.type === 'late_early') {
       const { year, month } = getYearMonth(rec.startDate);
       if (year === resolvedYear && month === resolvedMonth) {
@@ -1632,7 +1764,7 @@ export function calculateDashboardKPIs(
     }
   }
 
-  // Employees with remaining annual leave <= 2 days in resolvedYear (only active / non-resigned staff)
+  // Employees with remaining annual leave <= 2 days in resolvedYear (only active staff on resolvedTodayStr)
   const matrixRows = calculateAnnualMatrixReport(
     currentHeadcountEmployees,
     records,
@@ -1646,7 +1778,7 @@ export function calculateDashboardKPIs(
   return {
     totalEmployees,
     activeEmployees,
-    onLeaveToday: onLeaveTodayEmpIds.size,
+    onLeaveToday: headcount.absentEmployees.length,
     onLeaveTodayNames,
     lateCountInMonth,
     lateHoursInMonth,
@@ -1658,18 +1790,17 @@ export function calculateDashboardKPIs(
 }
 
 /**
-- Calculates horizontal bar distribution of employees by Department/Group (excluding resigned employees)
+- Calculates horizontal bar distribution of employees by Department/Group (using shared getActiveEmployeesOnDate)
  */
 export function calculateDepartmentDistribution(
   employees: Employee[],
   groups: DepartmentGroup[],
-  referenceDateStr?: string
+  referenceDateStr?: string | Date
 ): DistributionItem[] {
-  const scopedEmployees = employees.filter(
-    (emp) =>
-      emp.status !== 'Đã nghỉ việc' ||
-      (referenceDateStr ? isEmployeeActiveOnDate(emp, referenceDateStr) : false)
-  );
+  const resolvedRefDate =
+    normalizeComparableIsoDate(referenceDateStr) ||
+    normalizeComparableIsoDate(new Date());
+  const scopedEmployees = getActiveEmployeesOnDate(employees, resolvedRefDate);
   const total = scopedEmployees.length || 1;
   const countsMap = new Map<string, number>();
 
@@ -1703,6 +1834,20 @@ export function calculateDepartmentDistribution(
       color: grp.color || palette[idx % palette.length],
       subLabel: `${count} nhân sự`,
     });
+  });
+
+  // Include any remaining active employees whose department is not in `groups` so totals match 100%
+  let extraIdx = 0;
+  countsMap.forEach((count, rawName) => {
+    if (count <= 0) return;
+    result.push({
+      label: rawName || 'Chưa phân nhóm',
+      count,
+      percentage: Math.round((count / total) * 100),
+      color: palette[(groups.length + extraIdx) % palette.length],
+      subLabel: `${count} nhân sự`,
+    });
+    extraIdx += 1;
   });
 
   return result.sort((a, b) => b.count - a.count);

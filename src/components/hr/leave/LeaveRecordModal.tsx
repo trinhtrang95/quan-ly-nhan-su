@@ -23,6 +23,7 @@ import {
 import {
   calculateLeaveAccrualBreakdown,
   getYearMonth,
+  isEmployeeActiveOnDate,
   sortEmployees,
 } from '../../../utils/hrCalculations';
 import {
@@ -182,10 +183,11 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
   const sortedEmployees = useMemo(() => {
     const eligible = employees.filter(
       (e) =>
-        e.status !== 'Đã nghỉ việc' || editingRecord?.employeeId === e.id
+        isEmployeeActiveOnDate(e, startDate || undefined) ||
+        editingRecord?.employeeId === e.id
     );
     return sortEmployees(eligible, null, null);
-  }, [employees, editingRecord?.employeeId]);
+  }, [employees, startDate, editingRecord?.employeeId]);
 
   useEffect(() => {
     if (!isOpen) return;

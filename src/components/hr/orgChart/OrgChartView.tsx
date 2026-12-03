@@ -24,6 +24,7 @@ import {
 } from '../../../utils/orgChartLogic';
 import { EmployeeProfileDrawer } from '../employees/EmployeeProfileDrawer';
 import type { EmployeeActivityHistoryResult } from '../../../services/hrService';
+import { getActiveEmployeesOnDate } from '../../../utils/hrCalculations';
 
 const GROUP_COLOR_OPTIONS = [
   '#0D9488',
@@ -456,7 +457,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
           <Users className="w-3.5 h-3.5 text-[#4B7F38]" />
           <span>
             <strong className="font-bold text-slate-900">
-              {employees.filter((e) => e.status !== 'Đã nghỉ việc').length}
+              {getActiveEmployeesOnDate(employees).length}
             </strong>{' '}
             nhân sự đang làm việc
           </span>

@@ -5,6 +5,7 @@ import {
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
 } from '../services/hrService';
+import { isEmployeeActiveOnDate } from './hrCalculations';
 
 export interface ScannedScheduleParticipant {
   employeeId?: string;
@@ -356,7 +357,7 @@ export function prepareScannedOvertimeBlock(params: {
   const excludedAlreadyRecordedNames: string[] = [];
 
   for (const item of dedupedMatched) {
-    if (item.emp.status === 'Đã nghỉ việc') {
+    if (!isEmployeeActiveOnDate(item.emp, resolvedDate)) {
       continue;
     }
     if (onLeaveMap.has(item.emp.id)) {

@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';  
 import { DepartmentGroup, Employee, LeaveRecord } from '../../../types/hr';
+import { isEmployeeActiveOnDate } from '../../../utils/hrCalculations';
 import { INITIAL_DEPARTMENT_GROUPS, INITIAL_EMPLOYEES } from '../../../data/mockData';
 import {
   formatNumberVN,
@@ -678,7 +679,8 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
     const selectedSet = new Set(currentSelectedEmployeeIds);
     const available = employees.filter(
       (emp) =>
-        (emp.status !== 'Đã nghỉ việc' || selectedSet.has(emp.id)) &&
+        (isEmployeeActiveOnDate(emp, blockOvertimeDate) ||
+          selectedSet.has(emp.id)) &&
         !alreadyRecordedIdsForCurrentDate.has(emp.id)
     );
     const normalizedGroup = (selectedGroupFilter || '').trim();
@@ -692,7 +694,14 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
                emp.employeeCode.toLowerCase().includes(query) ||
                emp.department.toLowerCase().includes(query)
     );
-  }, [employees, currentSelectedEmployeeIds, selectedGroupFilter, employeeSearchQuery, alreadyRecordedIdsForCurrentDate]);
+  }, [
+    employees,
+    currentSelectedEmployeeIds,
+    selectedGroupFilter,
+    employeeSearchQuery,
+    alreadyRecordedIdsForCurrentDate,
+    blockOvertimeDate,
+  ]);
 
   const selectableFilteredEmployees = useMemo(
     () =>

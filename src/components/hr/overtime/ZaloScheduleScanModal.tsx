@@ -38,7 +38,10 @@ import {
   normalize24hTime,
   sanitize24hTimeInput,
 } from '../../../utils/workScheduleLogic';
-import { sortEmployees } from '../../../utils/hrCalculations';
+import {
+  isEmployeeActiveOnDate,
+  sortEmployees,
+} from '../../../utils/hrCalculations';
 import {
   filterEmployeesByQuery,
   insertSelectedEmployeeIdByReferenceOrder,
@@ -294,11 +297,15 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
         ? normalizeOvertimeGroupKey(presetContext.targetGroupName)
         : '';
 
+    const targetOtDate = activeBlock?.overtimeDate || defaultDate;
     const aiSet = new Set(activeBlock?.aiDetectedEmployeeIds || []);
     const selectedSet = new Set(activeBlock?.selectedEmployeeIds || []);
 
     const scopedRaw = employees.filter((emp) => {
-      if (emp.status === 'Đã nghỉ việc' && !selectedSet.has(emp.id)) {
+      if (
+        !isEmployeeActiveOnDate(emp, targetOtDate) &&
+        !selectedSet.has(emp.id)
+      ) {
         return false;
       }
       if (!targetGroupKey) return true;
@@ -332,8 +339,10 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     employees,
     presetContext?.presetType,
     presetContext?.targetGroupName,
+    activeBlock?.overtimeDate,
     activeBlock?.aiDetectedEmployeeIds,
     activeBlock?.selectedEmployeeIds,
+    defaultDate,
   ]);
 
   const selectableGridEmployees = useMemo(

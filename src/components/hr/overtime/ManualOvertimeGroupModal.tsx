@@ -48,7 +48,10 @@ import {
   ConfirmableOvertimeBlockPayload,
   OvertimeModalPresetContext,
 } from './ZaloScheduleScanModal';
-import { sortEmployees } from '../../../utils/hrCalculations';
+import {
+  isEmployeeActiveOnDate,
+  sortEmployees,
+} from '../../../utils/hrCalculations';
 import {
   buildPrevDayMultiGroupPayload,
   filterEmployeesByQuery,
@@ -665,8 +668,13 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     const selectedSet = new Set(selectedEmployeeIds);
     const normGroupKey = normalizeOvertimeGroupKey(selectedGroupFilter);
     const subset = employees.filter((e) => {
+      const isEligibleOnTargetDates =
+        isPrevDayMode && includeTwoConsecutivePrevDays
+          ? isEmployeeActiveOnDate(e, prevDayD1) ||
+            isEmployeeActiveOnDate(e, prevDayD2)
+          : isEmployeeActiveOnDate(e, overtimeDate || baseShellDate);
       if (
-        e.status === 'Đã nghỉ việc' &&
+        !isEligibleOnTargetDates &&
         !activeSeedSet.has(e.id) &&
         !selectedSet.has(e.id)
       ) {
@@ -676,7 +684,18 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       return normalizeOvertimeGroupKey(e.department) === normGroupKey;
     });
     return sortEmployees(subset, null, null);
-  }, [employees, selectedGroupFilter, activeEditSeed?.selectedEmployeeIds, selectedEmployeeIds]);
+  }, [
+    employees,
+    selectedGroupFilter,
+    activeEditSeed?.selectedEmployeeIds,
+    selectedEmployeeIds,
+    isPrevDayMode,
+    includeTwoConsecutivePrevDays,
+    prevDayD1,
+    prevDayD2,
+    overtimeDate,
+    baseShellDate,
+  ]);
 
   const selectableFilteredEmployees = useMemo(
     () =>

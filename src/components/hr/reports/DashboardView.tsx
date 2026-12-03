@@ -21,8 +21,9 @@ import {
 } from '../../../types/hr';
 import {
   formatDateVN,
+  getActiveEmployeesOnDate,
+  getHeadcountStatsOnDate,
   isDateInRange,
-  isEmployeeActiveOnDate,
   LEAVE_TYPE_META,
 } from '../../../utils/hrCalculations';
 import { StandardPageToolbar } from '../../common/StandardPageToolbar';
@@ -76,19 +77,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     currentTime.getMonth() + 1
   ).padStart(2, '0')}-${String(currentTime.getDate()).padStart(2, '0')}`;
 
-  // 1. Active employees & working today calculation
-  const activeEmployeesList = employees.filter((e) =>
-    isEmployeeActiveOnDate(e, todayStr)
-  );
-  const activeEmployeesCount = activeEmployeesList.length;
+  // 1. Active employees & working today calculation (100% synced via shared getHeadcountStatsOnDate)
+  const todayHeadcount = getHeadcountStatsOnDate(employees, records, todayStr);
+  const activeEmployeesCount = todayHeadcount.totalCount;
   const activeHeadcountEmpIds = new Set(
-    employees
-      .filter(
-        (e) =>
-          e.status !== 'Đã nghỉ việc' || isEmployeeActiveOnDate(e, todayStr)
-      )
-      .map((e) => e.id)
+    todayHeadcount.activeEmployees.map((e) => e.id)
   );
+  const workingTodayCount = todayHeadcount.presentCount;
 
   // 2. Leave today records (Phép năm, Không lương, Chế độ)
   const leaveTodayRecords = records.filter(
@@ -97,10 +92,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       r.type !== 'late_early' &&
       isDateInRange(todayStr, r.startDate, r.endDate || r.startDate)
   );
-  const onLeaveTodayEmpCount = new Set(leaveTodayRecords.map((r) => r.employeeId)).size;
   const leaveTodayCount = leaveTodayRecords.length;
-
-  const workingTodayCount = Math.max(0, activeEmployeesCount - onLeaveTodayEmpCount);
 
   // 3. Late today records (Đi muộn / Về sớm hôm nay)
   const lateTodayRecords = records.filter(
@@ -182,7 +174,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   // Compute Upcoming Birthdays for Column 1 Bottom
   const upcomingBirthdays = React.useMemo(() => {
     const todayMidnight = new Date(currentYear, currentMonth - 1, currentDay);
-    const activeEmps = employees.filter((e) => e.status !== 'Đã nghỉ việc');
+    const activeEmps = getActiveEmployeesOnDate(employees, todayStr);
 
     const parsed: {
       id: string;

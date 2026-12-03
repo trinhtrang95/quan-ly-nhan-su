@@ -1,5 +1,6 @@
 import { Employee, LeaveRecord, LeaveRecordType, UserAccount } from '../types/hr';
 import {
+  getHeadcountStatsOnDate,
   isEmployeeActiveOnDate,
   LEAVE_TYPE_META,
   parseComparableDate,
@@ -361,20 +362,10 @@ export function buildLeaveCalendarGrid(params: {
 
   const empMap = new Map<string, Employee>(employees.map((e) => [e.id, e]));
 
-  const scopedEligibleEmployees = employees.filter((emp) => {
-    if (emp.status === 'Đã nghỉ việc' && !emp.resignDate) return false;
-    if (
-      emp.status !== 'Đã nghỉ việc' &&
-      emp.status !== 'Đang làm việc' &&
-      emp.status !== 'Đang thử việc'
-    ) {
-      return false;
-    }
-    if (departmentFilter !== 'ALL' && emp.department !== departmentFilter) {
-      return false;
-    }
-    return true;
-  });
+  const deptScopedEmployees =
+    departmentFilter !== 'ALL'
+      ? employees.filter((emp) => emp.department === departmentFilter)
+      : employees;
 
   // Determine Monday-based leading offset for the 1st of month
   const firstDay = new Date(year, month - 1, 1);
@@ -430,19 +421,25 @@ export function buildLeaveCalendarGrid(params: {
     const isFuture = dateStr > todayIso;
     const isSunday = d.getDay() === 0;
 
-    const totalActive = scopedEligibleEmployees.filter((emp) =>
-      isActiveEmployeeForAttendance(emp, dateStr)
-    ).length;
+    const headcountStats = getHeadcountStatsOnDate(
+      deptScopedEmployees,
+      relevantRecords,
+      dateStr
+    );
+    const totalActive = headcountStats.totalCount;
+    const presentCount = headcountStats.presentCount;
 
     const leaveEntries: LeaveCalendarEntry[] = [];
     const lateEntries: LeaveCalendarEntry[] = [];
-    const onLeaveEmpIds = new Set<string>();
     const seenLeaveRecordEmpIds = new Set<string>();
 
     for (const rec of relevantRecords) {
       if (!isRecordCoveringDate(rec, dateStr)) continue;
       const emp = empMap.get(rec.employeeId);
       if (!emp) continue;
+      if (departmentFilter !== 'ALL' && emp.department !== departmentFilter) {
+        continue;
+      }
 
       const meta = LEAVE_TYPE_META[rec.type as LeaveRecordType];
       const shortName = formatReportPersonName(emp, effectiveCurrentUserEmp);
@@ -462,10 +459,6 @@ export function buildLeaveCalendarGrid(params: {
           });
         }
       } else {
-        // Always track all active leaves for full department headcount (Phòng kỹ thuật : X/34)
-        if (isActiveEmployeeForAttendance(emp, dateStr)) {
-          onLeaveEmpIds.add(emp.id);
-        }
         // Only add to displayed list if matching searchQuery (avoiding duplicate employee names per day)
         if (matchesSearch && !seenLeaveRecordEmpIds.has(emp.id)) {
           seenLeaveRecordEmpIds.add(emp.id);
@@ -479,7 +472,6 @@ export function buildLeaveCalendarGrid(params: {
       }
     }
 
-    const presentCount = Math.max(0, totalActive - onLeaveEmpIds.size);
     const hasEvents = leaveEntries.length > 0 || lateEntries.length > 0;
     const hasSearchMatch = Boolean(trimmedSearch) && hasEvents;
     const showSummary =

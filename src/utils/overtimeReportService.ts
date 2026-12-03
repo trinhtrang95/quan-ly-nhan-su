@@ -4,7 +4,10 @@ import {
   isOvertimeFormLocked,
   OvertimeFormWithItems,
 } from './overtimeFormsService';
-import { compareEmployeesByDefaultPriority } from './hrCalculations';
+import {
+  compareEmployeesByDefaultPriority,
+  normalizeComparableIsoDate,
+} from './hrCalculations';
 
 export interface OvertimeMonthlyMemberRow {
   stt: number;
@@ -148,9 +151,23 @@ export function calculateMonthlyOvertimeReport({
   // Tracks the winning (latest) form record per (bucketKey -> day)
   const winningFormByMemberDay = new Map<string, Map<number, FormDayCandidate>>();
 
-  // Seed buckets with all current employees so everyone in the selected group is visible
+  const monthPadded = String(month).padStart(2, '0');
+  const monthStartStr = `${year}-${monthPadded}-01`;
+  const monthEndStr = `${year}-${monthPadded}-${String(daysInMonth).padStart(2, '0')}`;
+
+  // Seed buckets with employees active during at least 1 day of the selected month (historical OT items still materialize below)
   const sortedEmployees = [...employees].sort(compareEmployeesByDefaultPriority);
   for (const emp of sortedEmployees) {
+    const joinIso = normalizeComparableIsoDate(emp.joinDate || emp.join_date);
+    if (joinIso && joinIso > monthEndStr) {
+      continue;
+    }
+    if (emp.status === 'Đã nghỉ việc') {
+      const resignIso = normalizeComparableIsoDate(emp.resignDate);
+      if (!resignIso || resignIso <= monthStartStr) {
+        continue;
+      }
+    }
     buckets.set(emp.id, {
       employeeId: emp.id,
       employeeCode: emp.employeeCode || '',
