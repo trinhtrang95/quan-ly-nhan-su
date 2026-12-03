@@ -767,7 +767,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <div className="mt-2 flex items-baseline justify-between gap-2">
                   <div
                     data-testid="wh-100-pct"
                     className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
@@ -786,6 +786,13 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                   >
                     {formatKpiNumberVN(overall.adminHours, 1)} h
                   </div>
+                </div>
+                <div
+                  data-testid="wh-100-note"
+                  className="mt-1.5 text-[10.5px] text-slate-500 leading-snug"
+                >
+                  6 ngày/tuần (T2–T7) • Trừ KL/CĐ &amp; bù{' '}
+                  {formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT
                 </div>
               </div>
 
@@ -825,7 +832,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <div className="mt-2 flex items-baseline justify-between gap-2">
                   <div
                     data-testid="wh-150-pct"
                     className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
@@ -842,6 +849,12 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                   >
                     {formatKpiNumberVN(overall.ot150Hours, 1)} h
                   </div>
+                </div>
+                <div
+                  data-testid="wh-150-note"
+                  className="mt-1.5 text-[11px] text-slate-500 font-mono leading-tight truncate"
+                >
+                  {formatKpiNumberVN(overall.ot150RawHours, 1)}h × 1.5
                 </div>
               </div>
 
@@ -881,7 +894,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                   )}
                 </div>
 
-                <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <div className="mt-2 flex items-baseline justify-between gap-2">
                   <div
                     data-testid="wh-200-pct"
                     className={`text-2xl font-extrabold font-mono tabular-nums tracking-tight whitespace-nowrap ${
@@ -899,9 +912,17 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                     {formatKpiNumberVN(overall.ot200Hours, 1)} h
                   </div>
                 </div>
+                <div
+                  data-testid="wh-200-note"
+                  className={`mt-1.5 text-[11px] font-mono leading-tight truncate ${
+                    overall.ot200Alert ? 'text-rose-600 font-semibold' : 'text-slate-500'
+                  }`}
+                >
+                  {formatKpiNumberVN(overall.ot200RawHours, 1)}h × 2.0
+                </div>
               </div>
 
-              {/* Card 4: Tổng quỹ giờ làm việc + Nút mở Modal chi tiết */}
+              {/* Card 4: Tổng quỹ giờ quy đổi + Nút mở Modal chi tiết */}
               <div
                 data-testid="kpi-card-total"
                 className="rounded-xl border border-blue-200/80 bg-blue-50/40 p-3.5 shadow-2xs flex flex-col justify-between"
@@ -909,20 +930,20 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-xs font-bold text-[#14539E]">
-                      Tổng quỹ giờ làm việc
+                      Tổng quỹ giờ quy đổi
                     </div>
                     <div className="text-[11px] text-slate-500">
                       {overall.employeeCount} nhân sự •{' '}
-                      {hasHours ? '100% quỹ giờ' : 'Chưa phát sinh'}
+                      {hasHours ? 'Đã nhân hệ số 1.0 / 1.5 / 2.0' : 'Chưa phát sinh'}
                     </div>
                   </div>
                   <Users className="w-4 h-4 text-[#14539E]/80 shrink-0" />
                 </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5">
                   <div
                     data-testid="wh-total-hours"
-                    className="text-xl font-extrabold font-mono tabular-nums tracking-tight text-[#14539E] whitespace-nowrap"
+                    className="text-lg xl:text-xl font-extrabold font-mono tabular-nums tracking-tight text-[#14539E] whitespace-nowrap"
                   >
                     {formatKpiNumberVN(overall.totalHours, 1)} h
                   </div>
@@ -930,10 +951,10 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
                     type="button"
                     data-testid="btn-open-work-hours-breakdown"
                     onClick={() => setIsBreakdownModalOpen(true)}
-                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-white hover:bg-blue-50 border border-blue-200 text-[11px] font-semibold text-[#14539E] shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-blue-50 border border-blue-200 text-[10.5px] font-semibold text-[#14539E] shadow-2xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
                   >
-                    <span>Chi tiết Nhóm &amp; QL/CN</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
+                    <span>Chi tiết Nhóm/QL</span>
+                    <ArrowUpRight className="w-3 h-3 shrink-0" />
                   </button>
                 </div>
               </div>

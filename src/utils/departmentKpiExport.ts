@@ -90,14 +90,14 @@ export async function exportDepartmentKpiToExcel(params: {
 
   let rowIdx = 4;
 
-  // Block A: Work Hours Allocation
+  // Block A: Work Hours Allocation (Salary-converted 1.0 / 1.5 / 2.0)
   sheet.mergeCells(rowIdx, 1, rowIdx, 4);
   const blockATitle = sheet.getCell(rowIdx, 1);
-  blockATitle.value = 'A. PHÂN BỔ GIỜ LÀM VIỆC (100% / 150% / 200%)';
+  blockATitle.value = 'A. PHÂN BỔ QUỸ GIỜ QUY ĐỔI (100% ×1.0 / 150% ×1.5 / 200% ×2.0)';
   blockATitle.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FF14539E' } };
   rowIdx += 1;
 
-  const blockAHeaders = ['Loại hình làm việc', 'Mục tiêu', 'Thực tế (h)', 'Thực tế (%)'];
+  const blockAHeaders = ['Loại hình làm việc', 'Mục tiêu', 'Giờ quy đổi (h)', 'Tỷ lệ (%)'];
   const headerARow = sheet.getRow(rowIdx);
   headerARow.height = 22;
   blockAHeaders.forEach((h, i) => {
@@ -113,28 +113,28 @@ export async function exportDepartmentKpiToExcel(params: {
   const { overall } = allocation;
   const workRows = [
     {
-      name: 'Tổng số giờ làm việc Hành chính (총 행정 근무 시간)',
+      name: `Giờ Hành chính 100% (T2–T7 • Trừ KL/CĐ, bù ${formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT)`,
       target: `>= ${thresholds.adminMinPct}%`,
       hours: formatKpiNumberVN(overall.adminHours, 1),
       pct: `${formatKpiNumberVN(overall.adminPct, 1)}%`,
       alert: overall.adminAlert,
     },
     {
-      name: 'Tăng ca 150% (연장근무 150%)',
+      name: `Tăng ca 150% (Gốc: ${formatKpiNumberVN(overall.ot150RawHours, 1)}h × 1.5)`,
       target: `<= ${thresholds.ot150MaxPct}%`,
       hours: formatKpiNumberVN(overall.ot150Hours, 1),
       pct: `${formatKpiNumberVN(overall.ot150Pct, 1)}%`,
       alert: overall.ot150Alert,
     },
     {
-      name: 'Tăng ca 200% (연장근무 200%)',
+      name: `Tăng ca 200% (Gốc: ${formatKpiNumberVN(overall.ot200RawHours, 1)}h × 2.0)`,
       target: `<= ${thresholds.ot200MaxPct}%`,
       hours: formatKpiNumberVN(overall.ot200Hours, 1),
       pct: `${formatKpiNumberVN(overall.ot200Pct, 1)}%`,
       alert: overall.ot200Alert,
     },
     {
-      name: 'Tổng số giờ làm việc (총 근무 시간)',
+      name: 'Tổng quỹ giờ quy đổi (Hệ số 1.0 / 1.5 / 2.0)',
       target: '100%',
       hours: formatKpiNumberVN(overall.totalHours, 1),
       pct: '100%',

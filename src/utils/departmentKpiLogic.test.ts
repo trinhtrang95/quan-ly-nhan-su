@@ -91,16 +91,25 @@ test('evaluateKpiGrade applies >= and <= formulas and A/B/C boundaries', () => {
   assert.deepEqual(evaluateKpiGrade(null, 90, '>='), { ratio: null, grade: null });
 });
 
-test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Sunday/holiday OT, subtracts unpaid leave, ignores unlocked OT, and triggers alerts', () => {
-  // Default shift Mon-Fri 08:00-17:00 (8h/day), Sat-Sun off
+test('calculateWorkHoursAllocation applies 6-day Mon-Sat workweek, deducts unpaid/regime leave only, offsets late_early with same-day OT, applies 1.0/1.5/2.0 multipliers, and ignores unlocked OT', () => {
   const shift = createDefaultAdminShift();
   const employees: Employee[] = [
     makeEmployee({ id: 'e1', employeeCode: 'NV01', fullName: 'Quản lý ST', department: 'ST', position: 'Trưởng nhóm' }),
     makeEmployee({ id: 'e2', employeeCode: 'NV02', fullName: 'Nhân viên PE', department: 'PE', position: 'Nhân viên' }),
   ];
 
-  // Week 2026-11-23 (Mon) .. 2026-11-29 (Sun): 5 weekdays = 40h/emp -> 80h raw
-  // Give e2 1 day unpaid leave on 2026-11-25 -> -8h => 72h admin (100%)
+  // Period: 2026-11-23 (Mon) .. 2026-11-29 (Sun) -> 6 Mon-Sat working days = 48h/emp
+  // e1:
+  // - 2026-11-24 (Tue): annual_leave 1.0 -> NOT deducted (still 8h!)
+  // - 2026-11-25 (Wed): late_early 2h + locked OT 5h -> offset 2h => 8h admin + 3h OT150
+  // - 2026-11-26 (Thu): late_early 2h + no OT -> 6h admin + 0h OT150
+  // => e1 total: 46h adminRaw, 3h ot150Raw, 0h ot200Raw, 2h offset
+  // e2:
+  // - 2026-11-25 (Wed): unpaid_leave 1.0 -> 0h admin
+  // - 2026-11-27 (Fri): regime_leave 0.5 -> 4h admin
+  // - 2026-11-28 (Sat): normal 8h admin
+  // - 2026-11-29 (Sun): locked OT 10h -> 10h ot200Raw
+  // => e2 total: 36h adminRaw (48 - 8 - 4), 0h ot150Raw, 10h ot200Raw, 0h offset
   const leaveRecords: LeaveRecord[] = [
     {
       id: 'lv-1',
@@ -113,9 +122,19 @@ test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Su
       createdAt: '2026-11-24T00:00:00Z',
       approvedBy: 'Admin',
     },
-    // Annual leave does NOT subtract admin hours per paid leave semantics
     {
-      id: 'lv-2',
+      id: 'lv-regime-half',
+      employeeId: 'e2',
+      type: 'regime_leave',
+      startDate: '2026-11-27',
+      endDate: '2026-11-27',
+      amount: 0.5,
+      reason: 'Khám thai',
+      createdAt: '2026-11-26T00:00:00Z',
+      approvedBy: 'Admin',
+    },
+    {
+      id: 'lv-annual-ignored',
       employeeId: 'e1',
       type: 'annual_leave',
       startDate: '2026-11-24',
@@ -125,29 +144,64 @@ test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Su
       createdAt: '2026-11-23T00:00:00Z',
       approvedBy: 'Admin',
     },
+    {
+      id: 'lv-late-offset',
+      employeeId: 'e1',
+      type: 'late_early',
+      startDate: '2026-11-25',
+      endDate: '2026-11-25',
+      amount: 2,
+      reason: 'Đi muộn 2h',
+      createdAt: '2026-11-25T00:00:00Z',
+      approvedBy: 'Admin',
+    },
+    {
+      id: 'lv-late-no-ot',
+      employeeId: 'e1',
+      type: 'late_early',
+      startDate: '2026-11-26',
+      endDate: '2026-11-26',
+      amount: 2,
+      reason: 'Về sớm 2h',
+      createdAt: '2026-11-26T00:00:00Z',
+      approvedBy: 'Admin',
+    },
+    // Soft-deleted record MUST be ignored
+    {
+      id: 'lv-deleted',
+      employeeId: 'e2',
+      type: 'unpaid_leave',
+      startDate: '2026-11-28',
+      endDate: '2026-11-28',
+      amount: 1,
+      reason: 'Deleted',
+      createdAt: '2026-11-27T00:00:00Z',
+      approvedBy: 'Admin',
+      deleted_at: '2026-11-28T00:00:00Z',
+    } as LeaveRecord,
   ];
 
   const overtimeForms: OvertimeFormWithItems[] = [
-    // Locked weekday OT: 20h total on 2026-11-23 (Mon) -> 150%
+    // Locked weekday OT: 5h on 2026-11-25 for e1 (2h offsets late_early -> 3h remains as 150%)
     {
       id: 'ot-1',
-      form_code: 'TC-20261123',
-      department: 'Bộ phận Kỹ thuật',
-      overtime_date: '2026-11-23',
-      overtime_dates: ['2026-11-23'],
+      form_code: 'TC-20261125',
+      department: 'ST',
+      overtime_date: '2026-11-25',
+      overtime_dates: ['2026-11-25'],
       total_blocks: 1,
       total_participants: 1,
-      total_hours: 30,
+      total_hours: 5,
       status: 'Đã chốt',
       is_locked: true,
-      created_at: '2026-11-23T08:00:00Z',
-      updated_at: '2026-11-23T09:00:00Z',
+      created_at: '2026-11-25T08:00:00Z',
+      updated_at: '2026-11-25T09:00:00Z',
       deleted_at: null,
       items: [
         {
           id: 'i1',
           form_id: 'ot-1',
-          overtime_date: '2026-11-23',
+          overtime_date: '2026-11-25',
           block_order: 0,
           item_order: 0,
           employee_id: 'e1',
@@ -156,22 +210,22 @@ test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Su
           reason_vi: 'OT tuần',
           reason_kr: '',
           start_time: '17:00',
-          end_time: '20:00',
-          total_hours: 30,
+          end_time: '22:00',
+          total_hours: 5,
           deleted_at: null,
         },
       ],
     },
-    // Locked Sunday OT on 2026-11-29 -> 200%
+    // Locked Sunday OT on 2026-11-29 -> 10h raw -> 20h converted (200%)
     {
       id: 'ot-2',
       form_code: 'TC-20261129',
-      department: 'Bộ phận Kỹ thuật',
+      department: 'PE',
       overtime_date: '2026-11-29',
       overtime_dates: ['2026-11-29'],
       total_blocks: 1,
       total_participants: 1,
-      total_hours: 18,
+      total_hours: 10,
       status: 'Đã chốt',
       is_locked: true,
       created_at: '2026-11-29T08:00:00Z',
@@ -190,8 +244,8 @@ test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Su
           reason_vi: 'OT CN',
           reason_kr: '',
           start_time: '08:00',
-          end_time: '17:00',
-          total_hours: 18,
+          end_time: '18:00',
+          total_hours: 10,
           deleted_at: null,
         },
       ],
@@ -200,7 +254,7 @@ test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Su
     {
       id: 'ot-3',
       form_code: 'TC-20261126',
-      department: 'Bộ phận Kỹ thuật',
+      department: 'ST',
       overtime_date: '2026-11-26',
       overtime_dates: ['2026-11-26'],
       total_blocks: 1,
@@ -243,15 +297,22 @@ test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Su
     referenceTodayIso: '2026-12-02',
   });
 
-  // Total: 72h admin + 30h ot150 + 18h ot200 = 120h
-  assert.equal(res.overall.adminHours, 72);
-  assert.equal(res.overall.ot150Hours, 30);
-  assert.equal(res.overall.ot200Hours, 18);
-  assert.equal(res.overall.totalHours, 120);
-  assert.equal(res.overall.adminPct, 60);   // < 65% => alert!
-  assert.equal(res.overall.ot150Pct, 25);   // <= 30% => ok
-  assert.equal(res.overall.ot200Pct, 15);   // > 5% => alert!
-  assert.equal(res.overall.adminAlert, true);
+  // Raw: admin = 46 + 36 = 82h, ot150 = 3h, ot200 = 10h, offset = 2h
+  // Converted: admin = 82 * 1.0 = 82h, ot150 = 3 * 1.5 = 4.5h, ot200 = 10 * 2.0 = 20h -> total = 106.5h
+  assert.equal(res.overall.adminRawHours, 82);
+  assert.equal(res.overall.ot150RawHours, 3);
+  assert.equal(res.overall.ot200RawHours, 10);
+  assert.equal(res.overall.lateOtOffsetHours, 2);
+
+  assert.equal(res.overall.adminHours, 82);
+  assert.equal(res.overall.ot150Hours, 4.5);
+  assert.equal(res.overall.ot200Hours, 20);
+  assert.equal(res.overall.totalHours, 106.5);
+
+  assert.equal(res.overall.adminPct, 77);    // 82 / 106.5 = 76.995 -> 77%
+  assert.equal(res.overall.ot150Pct, 4.2);   // 4.5 / 106.5 = 4.2%
+  assert.equal(res.overall.ot200Pct, 18.8);  // 20 / 106.5 = 18.8% (> 5% -> alert!)
+  assert.equal(res.overall.adminAlert, false);
   assert.equal(res.overall.ot150Alert, false);
   assert.equal(res.overall.ot200Alert, true);
 
@@ -259,26 +320,44 @@ test('calculateWorkHoursAllocation computes 100% admin, 150% weekday OT, 200% Su
   assert.equal(res.bySubject.length, 2);
   const managerRow = res.bySubject.find((r) => r.key === 'MANAGER')!;
   const workerRow = res.bySubject.find((r) => r.key === 'WORKER')!;
-  assert.equal(managerRow.adminHours, 40);
-  assert.equal(managerRow.ot150Hours, 30);
-  assert.equal(workerRow.adminHours, 32);
-  assert.equal(workerRow.ot200Hours, 18);
+  assert.equal(managerRow.adminHours, 46);
+  assert.equal(managerRow.ot150RawHours, 3);
+  assert.equal(managerRow.ot150Hours, 4.5);
+  assert.equal(managerRow.lateOtOffsetHours, 2);
+  assert.equal(workerRow.adminHours, 36);
+  assert.equal(workerRow.ot200RawHours, 10);
+  assert.equal(workerRow.ot200Hours, 20);
 
-  // Department filter check
-  const stOnly = calculateWorkHoursAllocation({
-    startDate: '2026-11-23',
-    endDate: '2026-11-29',
-    employees,
-    workShifts: [shift],
-    holidays: [],
-    leaveRecords,
-    overtimeForms,
-    departmentFilter: 'ST',
+  // Holiday (non-makeup) -> 0h admin & OT -> 200%, while makeup_work -> 8h admin & OT -> 150%
+  const holidayTest = calculateWorkHoursAllocation({
+    startDate: '2026-11-28', // Saturday
+    endDate: '2026-11-29',   // Sunday
+    employees: [employees[0]],
+    holidays: [
+      {
+        id: 'h1',
+        year: 2026,
+        holidayDate: '2026-11-28',
+        name: 'Nghỉ lễ đặc biệt',
+        holidayType: 'holiday',
+        isManual: true,
+      },
+      {
+        id: 'h2',
+        year: 2026,
+        holidayDate: '2026-11-29',
+        name: 'Làm bù CN',
+        holidayType: 'makeup_work',
+        isManual: true,
+      },
+    ],
+    leaveRecords: [],
+    overtimeForms: [],
     referenceTodayIso: '2026-12-02',
   });
-  assert.equal(stOnly.overall.adminHours, 40);
-  assert.equal(stOnly.overall.ot150Hours, 30);
-  assert.equal(stOnly.overall.ot200Hours, 0);
+  // Sat is holiday (0h), Sun is makeup_work (8h) => 8h adminRaw
+  assert.equal(holidayTest.overall.adminRawHours, 8);
+  assert.equal(holidayTest.overall.adminHours, 8);
 });
 
 test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handle auto + manual + custom groups', () => {
@@ -319,6 +398,10 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
       ot150Hours: 25,
       ot200Hours: 5,
       totalHours: 100,
+      adminRawHours: 70,
+      ot150RawHours: 16.7,
+      ot200RawHours: 2.5,
+      lateOtOffsetHours: 0,
       adminPct: 70,
       ot150Pct: 25,
       ot200Pct: 5,
@@ -345,6 +428,10 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
       ot150Hours: m <= 11 ? 25 : 0,
       ot200Hours: m <= 11 ? 5 : 0,
       totalHours: m <= 11 ? 100 : 0,
+      adminRawHours: m <= 11 ? 70 : 0,
+      ot150RawHours: m <= 11 ? 16.7 : 0,
+      ot200RawHours: m <= 11 ? 2.5 : 0,
+      lateOtOffsetHours: 0,
       adminPct: m <= 11 ? 70 : 0,
       ot150Pct: m <= 11 ? 25 : 0,
       ot200Pct: m <= 11 ? 5 : 0,

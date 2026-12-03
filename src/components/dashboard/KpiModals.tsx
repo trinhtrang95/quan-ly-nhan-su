@@ -628,7 +628,7 @@ export const WorkHoursBreakdownModal: React.FC<WorkHoursBreakdownModalProps> = (
                 id="work-hours-breakdown-modal-title"
                 className="text-sm font-bold truncate"
               >
-                Chi tiết phân bổ giờ làm việc (100% / 150% / 200%)
+                Chi tiết quỹ giờ quy đổi (Hệ số 1.0 / 1.5 / 2.0)
               </h3>
               <p className="text-[11px] text-blue-100/90 truncate">
                 {periodLabel} ({formattedRange})
@@ -688,17 +688,17 @@ export const WorkHoursBreakdownModal: React.FC<WorkHoursBreakdownModalProps> = (
             data-testid="kpi-breakdown-subtable"
             className="overflow-x-auto rounded-xl border border-slate-200 bg-white"
           >
-            <table className="w-full min-w-[540px] text-left border-collapse text-xs">
+            <table className="w-full min-w-[580px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-100/90 border-b border-slate-200 text-slate-700 font-bold">
                   <th className="py-2.5 px-3.5">
                     {activeTab === 'subject' ? 'Đối tượng' : 'Nhóm'}
                   </th>
                   <th className="py-2.5 px-3 text-center">Nhân sự</th>
-                  <th className="py-2.5 px-3 text-right">Hành chính (100%)</th>
-                  <th className="py-2.5 px-3 text-right">Tăng ca 150%</th>
-                  <th className="py-2.5 px-3 text-right">Tăng ca 200%</th>
-                  <th className="py-2.5 px-3.5 text-right">Tổng giờ</th>
+                  <th className="py-2.5 px-3 text-right">Hành chính (×1.0)</th>
+                  <th className="py-2.5 px-3 text-right">Tăng ca 150% (×1.5)</th>
+                  <th className="py-2.5 px-3 text-right">Tăng ca 200% (×2.0)</th>
+                  <th className="py-2.5 px-3.5 text-right">Tổng quy đổi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
@@ -727,8 +727,15 @@ export const WorkHoursBreakdownModal: React.FC<WorkHoursBreakdownModalProps> = (
                             : 'text-slate-700'
                         }`}
                       >
-                        {formatKpiNumberVN(row.adminHours, 1)}h (
-                        {formatKpiNumberVN(row.adminPct, 1)}%)
+                        <div>
+                          {formatKpiNumberVN(row.adminHours, 1)}h (
+                          {formatKpiNumberVN(row.adminPct, 1)}%)
+                        </div>
+                        {row.lateOtOffsetHours > 0 && (
+                          <div className="text-[10px] font-sans text-slate-400">
+                            Bù muộn–OT: {formatKpiNumberVN(row.lateOtOffsetHours, 1)}h
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right ${
@@ -737,8 +744,15 @@ export const WorkHoursBreakdownModal: React.FC<WorkHoursBreakdownModalProps> = (
                             : 'text-slate-700'
                         }`}
                       >
-                        {formatKpiNumberVN(row.ot150Hours, 1)}h (
-                        {formatKpiNumberVN(row.ot150Pct, 1)}%)
+                        <div>
+                          {formatKpiNumberVN(row.ot150Hours, 1)}h (
+                          {formatKpiNumberVN(row.ot150Pct, 1)}%)
+                        </div>
+                        {row.ot150RawHours > 0 && (
+                          <div className="text-[10px] text-slate-400">
+                            {formatKpiNumberVN(row.ot150RawHours, 1)}h × 1.5
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`py-2.5 px-3 text-right ${
@@ -747,8 +761,15 @@ export const WorkHoursBreakdownModal: React.FC<WorkHoursBreakdownModalProps> = (
                             : 'text-slate-700'
                         }`}
                       >
-                        {formatKpiNumberVN(row.ot200Hours, 1)}h (
-                        {formatKpiNumberVN(row.ot200Pct, 1)}%)
+                        <div>
+                          {formatKpiNumberVN(row.ot200Hours, 1)}h (
+                          {formatKpiNumberVN(row.ot200Pct, 1)}%)
+                        </div>
+                        {row.ot200RawHours > 0 && (
+                          <div className="text-[10px] text-slate-400">
+                            {formatKpiNumberVN(row.ot200RawHours, 1)}h × 2.0
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3.5 text-right font-bold text-[#14539E]">
                         {formatKpiNumberVN(row.totalHours, 1)}h
