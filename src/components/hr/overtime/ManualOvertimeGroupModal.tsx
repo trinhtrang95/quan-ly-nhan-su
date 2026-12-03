@@ -50,11 +50,14 @@ import {
 } from './ZaloScheduleScanModal';
 import { sortEmployees } from '../../../utils/hrCalculations';
 import {
+  buildPrevDayMultiGroupPayload,
   filterEmployeesByQuery,
+  groupSelectedEmployeesByDepartment,
   insertSelectedEmployeeIdByReferenceOrder,
   isSelectionMatchingReferenceOrder,
   moveSelectedEmployeeId,
   orderEmployeesForModalDisplay,
+  type OvertimePrevDayGroupConfig,
 } from '../../../utils/overtimeFormsService';
 
 export interface ManualOvertimeGroupModalProps {
@@ -97,6 +100,45 @@ function formatIsoToDDMM(isoDate: string): string {
   const m = (isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return isoDate;
   return `${m[3]}/${m[2]}`;
+}
+
+function isPrevDaySelectionGroupedCleanly(
+  selectedIds: string[],
+  employeeMap: Map<string, Employee>,
+  referenceAllIds: string[]
+): boolean {
+  if (selectedIds.length <= 1) return true;
+  const closedDepts = new Set<string>();
+  let currentDept: string | null = null;
+  for (const id of selectedIds) {
+    const deptKey =
+      normalizeOvertimeGroupKey(employeeMap.get(id)?.department) || '__other__';
+    if (deptKey !== currentDept) {
+      if (closedDepts.has(deptKey)) return false;
+      if (currentDept !== null) closedDepts.add(currentDept);
+      currentDept = deptKey;
+    }
+  }
+  const rankMap = new Map<string, number>();
+  referenceAllIds.forEach((id, idx) => {
+    if (!rankMap.has(id)) rankMap.set(id, idx);
+  });
+  let prevDept: string | null = null;
+  let lastRank = -1;
+  for (const id of selectedIds) {
+    const deptKey =
+      normalizeOvertimeGroupKey(employeeMap.get(id)?.department) || '__other__';
+    if (deptKey !== prevDept) {
+      prevDept = deptKey;
+      lastRank = -1;
+    }
+    const rank = rankMap.get(id);
+    if (rank !== undefined) {
+      if (rank < lastRank) return false;
+      lastRank = rank;
+    }
+  }
+  return true;
 }
 
 export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> = ({
@@ -161,6 +203,13 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const [reasonVi, setReasonVi] = useState('');
   const [reasonKr, setReasonKr] = useState('');
   const [isKrManuallyEdited, setIsKrManuallyEdited] = useState(false);
+  const [prevDayGroupConfigs, setPrevDayGroupConfigs] = useState<
+    Record<string, OvertimePrevDayGroupConfig>
+  >({});
+  const [prevDayGroupKrManual, setPrevDayGroupKrManual] = useState<
+    Record<string, boolean>
+  >({});
+  const [activePrevDayScope, setActivePrevDayScope] = useState<string>('ALL');
   const [isReasonDropdownOpen, setIsReasonDropdownOpen] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
@@ -192,6 +241,35 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     [baseShellDate]
   );
   const isPrevDayMode = presetContext?.presetType === 'prev_day';
+
+  const selectedDepartmentGroups = useMemo(
+    () => groupSelectedEmployeesByDepartment(selectedEmployeeIds, employeeMap),
+    [selectedEmployeeIds, employeeMap]
+  );
+  const isPrevDayMultiGroupActive =
+    isPrevDayMode && selectedDepartmentGroups.length >= 2;
+  const activePrevDayGroupBucket = useMemo(() => {
+    if (!isPrevDayMultiGroupActive || activePrevDayScope === 'ALL') return null;
+    return (
+      selectedDepartmentGroups.find(
+        (b) => b.groupKey === activePrevDayScope
+      ) || null
+    );
+  }, [isPrevDayMultiGroupActive, activePrevDayScope, selectedDepartmentGroups]);
+
+  const activeGroupKey = activePrevDayGroupBucket?.groupKey || null;
+  const activeGroupConfig = activeGroupKey
+    ? prevDayGroupConfigs[activeGroupKey]
+    : undefined;
+  const displayedStartTime = activeGroupConfig?.startTime ?? startTime;
+  const displayedEndTime = activeGroupConfig?.endTime ?? endTime;
+  const displayedReasonVi =
+    activeGroupConfig !== undefined ? activeGroupConfig.reasonVi : reasonVi;
+  const displayedReasonKr =
+    activeGroupConfig !== undefined ? activeGroupConfig.reasonKr : reasonKr;
+  const displayedIsKrManuallyEdited = activeGroupKey
+    ? Boolean(prevDayGroupKrManual[activeGroupKey])
+    : isKrManuallyEdited;
 
   const dayEvaluation = useMemo(() => {
     const empDepts = selectedEmployeeIds
@@ -261,10 +339,16 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       setIncludeTwoConsecutivePrevDays(false);
       setSelectedEmployeeIds([...editSeed.selectedEmployeeIds]);
       setHasManuallyReordered(
-        !isSelectionMatchingReferenceOrder(
-          editSeed.selectedEmployeeIds,
-          referenceAllIds
-        )
+        presetContext?.presetType === 'prev_day'
+          ? !isPrevDaySelectionGroupedCleanly(
+              editSeed.selectedEmployeeIds,
+              employeeMap,
+              referenceAllIds
+            )
+          : !isSelectionMatchingReferenceOrder(
+              editSeed.selectedEmployeeIds,
+              referenceAllIds
+            )
       );
       setCustomTimes({ ...editSeed.customTimes });
       setEditingTimeEmpId(null);
@@ -278,6 +362,31 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       setReasonVi(editSeed.reasonVi || '');
       setReasonKr(editSeed.reasonKr || '');
       setIsKrManuallyEdited(Boolean((editSeed.reasonKr || '').trim()));
+      if (
+        presetContext?.presetType === 'prev_day' &&
+        editSeed.hasDistinctGroupConfigs &&
+        editSeed.groupConfigs
+      ) {
+        const clonedConfigs: Record<string, OvertimePrevDayGroupConfig> = {};
+        const krManualFlags: Record<string, boolean> = {};
+        for (const [gKey, cfg] of Object.entries(editSeed.groupConfigs)) {
+          clonedConfigs[gKey] = { ...cfg };
+          krManualFlags[gKey] = Boolean((cfg.reasonKr || '').trim());
+        }
+        const initialBuckets = groupSelectedEmployeesByDepartment(
+          editSeed.selectedEmployeeIds,
+          employeeMap
+        );
+        const firstGroupKey =
+          initialBuckets[0]?.groupKey || Object.keys(clonedConfigs)[0] || 'ALL';
+        setPrevDayGroupConfigs(clonedConfigs);
+        setPrevDayGroupKrManual(krManualFlags);
+        setActivePrevDayScope(firstGroupKey);
+      } else {
+        setPrevDayGroupConfigs({});
+        setPrevDayGroupKrManual({});
+        setActivePrevDayScope('ALL');
+      }
       setIsReasonDropdownOpen(false);
       setIsTranslating(false);
       setIsConfirming(false);
@@ -323,6 +432,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setReasonVi(initialReasonVi);
     setReasonKr(initialReasonKr);
     setIsKrManuallyEdited(false);
+    setPrevDayGroupConfigs({});
+    setPrevDayGroupKrManual({});
+    setActivePrevDayScope('ALL');
     setIsReasonDropdownOpen(false);
     setIsTranslating(false);
     setIsConfirming(false);
@@ -335,6 +447,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     departmentOptions,
     companyHolidays,
     workShifts,
+    employees,
+    employeeMap,
   ]);
 
   // Sync suggested start/end when schedule shifts and user hasn't manually overridden (Create mode only)
@@ -354,6 +468,53 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     dayEvaluation.suggestedDefaultEndTime,
     isStartManuallyEdited,
     isEndManuallyEdited,
+  ]);
+
+  // Keep activePrevDayScope valid and promote single remaining group's config if shrinking from >=2 to 1 group
+  useEffect(() => {
+    if (!isPrevDayMultiGroupActive) {
+      if (isPrevDayMode && selectedDepartmentGroups.length === 1) {
+        const onlyBucket = selectedDepartmentGroups[0];
+        const onlyCfg = prevDayGroupConfigs[onlyBucket.groupKey];
+        if (
+          onlyCfg &&
+          (activePrevDayScope === onlyBucket.groupKey ||
+            (!reasonVi.trim() && Boolean(onlyCfg.reasonVi.trim())))
+        ) {
+          if (onlyCfg.startTime) {
+            setStartTime(onlyCfg.startTime);
+            setIsStartManuallyEdited(true);
+          }
+          if (onlyCfg.endTime) {
+            setEndTime(onlyCfg.endTime);
+            setIsEndManuallyEdited(true);
+          }
+          setReasonVi(onlyCfg.reasonVi);
+          setReasonKr(onlyCfg.reasonKr);
+          setIsKrManuallyEdited(
+            Boolean(prevDayGroupKrManual[onlyBucket.groupKey])
+          );
+        }
+      }
+      if (activePrevDayScope !== 'ALL') {
+        setActivePrevDayScope('ALL');
+      }
+      return;
+    }
+    if (
+      activePrevDayScope !== 'ALL' &&
+      !selectedDepartmentGroups.some((b) => b.groupKey === activePrevDayScope)
+    ) {
+      setActivePrevDayScope('ALL');
+    }
+  }, [
+    isPrevDayMode,
+    isPrevDayMultiGroupActive,
+    activePrevDayScope,
+    selectedDepartmentGroups,
+    prevDayGroupConfigs,
+    prevDayGroupKrManual,
+    reasonVi,
   ]);
 
   useEffect(() => {
@@ -519,6 +680,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   );
 
   const selectedGroupsForCombobox = useMemo(() => {
+    if (activePrevDayGroupBucket) {
+      return normalizeTargetGroups([activePrevDayGroupBucket.department]);
+    }
     const fromSelected = normalizeTargetGroups(
       selectedEmployeeIds.map((id) => employeeMap.get(id)?.department || '')
     );
@@ -527,38 +691,86 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       return [selectedGroupFilter];
     }
     return [];
-  }, [selectedEmployeeIds, employeeMap, selectedGroupFilter]);
+  }, [
+    activePrevDayGroupBucket,
+    selectedEmployeeIds,
+    employeeMap,
+    selectedGroupFilter,
+  ]);
 
   const filteredGlossary = useMemo(
     () =>
       filterAndSortGlossaryForCombobox({
         entries: glossaryEntries,
-        selectedGroupFilter,
+        selectedGroupFilter: activePrevDayGroupBucket
+          ? activePrevDayGroupBucket.department
+          : selectedGroupFilter,
         selectedEmployeeDepartments: selectedGroupsForCombobox,
-        searchText: reasonVi,
+        searchText: displayedReasonVi,
       }),
-    [glossaryEntries, selectedGroupFilter, selectedGroupsForCombobox, reasonVi]
+    [
+      glossaryEntries,
+      activePrevDayGroupBucket,
+      selectedGroupFilter,
+      selectedGroupsForCombobox,
+      displayedReasonVi,
+    ]
   );
 
-  // Auto-translate reasonVi -> reasonKr
+  // Auto-translate reasonVi -> reasonKr (for active group tab or shared 'Tất cả')
   useEffect(() => {
-    if (!isOpen || isKrManuallyEdited) {
+    if (!isOpen || displayedIsKrManuallyEdited) {
       setIsTranslating(false);
       return;
     }
-    const cleanVi = reasonVi.trim();
+    const targetGroupKey = activeGroupKey;
+    const targetDepartment = activePrevDayGroupBucket?.department || '';
+    const applyKr = (nextKr: string) => {
+      if (!targetGroupKey) {
+        setReasonKr(nextKr);
+        return;
+      }
+      setPrevDayGroupConfigs((prev) => {
+        const existing = prev[targetGroupKey];
+        if (!existing && nextKr === reasonKr) return prev;
+        const base = existing || {
+          groupKey: targetGroupKey,
+          department: targetDepartment,
+          startTime,
+          endTime,
+          reasonVi,
+          reasonKr,
+        };
+        if (base.reasonKr === nextKr) return prev;
+        return {
+          ...prev,
+          [targetGroupKey]: {
+            ...base,
+            reasonKr: nextKr,
+          },
+        };
+      });
+    };
+
+    const cleanVi = displayedReasonVi.trim();
     if (!cleanVi) {
       setIsTranslating(false);
-      setReasonKr('');
+      if (
+        targetGroupKey
+          ? Boolean(prevDayGroupConfigs[targetGroupKey]?.reasonKr)
+          : Boolean(reasonKr)
+      ) {
+        applyKr('');
+      }
       return;
     }
     const allVerifiedKr = resolveAllVerifiedMultilineKorean(
-      reasonVi,
+      displayedReasonVi,
       glossaryEntries
     );
     if (allVerifiedKr !== null) {
       setIsTranslating(false);
-      setReasonKr(allVerifiedKr);
+      applyKr(allVerifiedKr);
       return;
     }
 
@@ -567,10 +779,10 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     const timer = window.setTimeout(async () => {
       try {
         const translated = await translateMultilineKorean(
-          reasonVi,
+          displayedReasonVi,
           glossaryEntries
         );
-        if (!cancelled) setReasonKr(translated);
+        if (!cancelled) applyKr(translated);
       } finally {
         if (!cancelled) setIsTranslating(false);
       }
@@ -580,7 +792,15 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [isOpen, reasonVi, isKrManuallyEdited, glossaryEntries, translateMultilineKorean]);
+  }, [
+    isOpen,
+    activeGroupKey,
+    activePrevDayGroupBucket?.department,
+    displayedReasonVi,
+    displayedIsKrManuallyEdited,
+    glossaryEntries,
+    translateMultilineKorean,
+  ]);
 
   const handleToggleEmployee = (empId: string) => {
     if (onLeaveMap.has(empId) || alreadyRecordedIds.has(empId)) return;
@@ -704,18 +924,107 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setEditingTimeEmpId(null);
     setCustomReasons({});
     setEditingReasonEmpId(null);
+    setPrevDayGroupConfigs({});
+    setPrevDayGroupKrManual({});
+    setActivePrevDayScope('ALL');
+  };
+
+  const updateActiveScopeConfig = (
+    patch: Partial<
+      Pick<
+        OvertimePrevDayGroupConfig,
+        'startTime' | 'endTime' | 'reasonVi' | 'reasonKr'
+      >
+    >,
+    krManualFlag?: boolean
+  ) => {
+    if (!activePrevDayGroupBucket) {
+      if (patch.startTime !== undefined) {
+        setIsStartManuallyEdited(true);
+        setStartTime(patch.startTime);
+      }
+      if (patch.endTime !== undefined) {
+        setIsEndManuallyEdited(true);
+        setEndTime(patch.endTime);
+      }
+      if (patch.reasonVi !== undefined) {
+        setReasonVi(patch.reasonVi);
+        if (isEditMode && krManualFlag === undefined) {
+          setIsKrManuallyEdited(false);
+        }
+      }
+      if (patch.reasonKr !== undefined) {
+        setReasonKr(patch.reasonKr);
+      }
+      if (krManualFlag !== undefined) {
+        setIsKrManuallyEdited(krManualFlag);
+      }
+      return;
+    }
+
+    const gKey = activePrevDayGroupBucket.groupKey;
+    const gDept = activePrevDayGroupBucket.department;
+    setPrevDayGroupConfigs((prev) => {
+      const existing = prev[gKey] || {
+        groupKey: gKey,
+        department: gDept,
+        startTime,
+        endTime,
+        reasonVi,
+        reasonKr,
+      };
+      return {
+        ...prev,
+        [gKey]: {
+          ...existing,
+          department: gDept,
+          ...patch,
+        },
+      };
+    });
+    if (krManualFlag !== undefined) {
+      setPrevDayGroupKrManual((prev) => ({ ...prev, [gKey]: krManualFlag }));
+    } else if (patch.reasonVi !== undefined && isEditMode) {
+      setPrevDayGroupKrManual((prev) => ({ ...prev, [gKey]: false }));
+    }
   };
 
   const handleRetranslate = async () => {
-    if (!reasonVi.trim()) return;
+    if (!displayedReasonVi.trim()) return;
+    const targetGroupKey = activeGroupKey;
+    const targetDepartment = activePrevDayGroupBucket?.department || '';
     setIsTranslating(true);
     try {
       const translated = await translateMultilineKorean(
-        reasonVi,
+        displayedReasonVi,
         glossaryEntries
       );
-      setReasonKr(translated);
-      setIsKrManuallyEdited(false);
+      if (!targetGroupKey) {
+        setReasonKr(translated);
+        setIsKrManuallyEdited(false);
+      } else {
+        setPrevDayGroupConfigs((prev) => {
+          const existing = prev[targetGroupKey] || {
+            groupKey: targetGroupKey,
+            department: targetDepartment,
+            startTime,
+            endTime,
+            reasonVi,
+            reasonKr,
+          };
+          return {
+            ...prev,
+            [targetGroupKey]: {
+              ...existing,
+              reasonKr: translated,
+            },
+          };
+        });
+        setPrevDayGroupKrManual((prev) => ({
+          ...prev,
+          [targetGroupKey]: false,
+        }));
+      }
     } finally {
       setIsTranslating(false);
     }
@@ -792,13 +1101,37 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         setIsKrManuallyEdited(Boolean(nextSeed.reasonKr.trim()));
         setSelectedEmployeeIds([...nextSeed.selectedEmployeeIds]);
         setHasManuallyReordered(
-          !isSelectionMatchingReferenceOrder(
+          !isPrevDaySelectionGroupedCleanly(
             nextSeed.selectedEmployeeIds,
+            employeeMap,
             sortEmployees(employees, null, null).map((e) => e.id)
           )
         );
         setCustomTimes({ ...nextSeed.customTimes });
         setCustomReasons({ ...nextSeed.customReasons });
+        if (nextSeed.hasDistinctGroupConfigs && nextSeed.groupConfigs) {
+          const clonedConfigs: Record<string, OvertimePrevDayGroupConfig> = {};
+          const krManualFlags: Record<string, boolean> = {};
+          for (const [gKey, cfg] of Object.entries(nextSeed.groupConfigs)) {
+            clonedConfigs[gKey] = { ...cfg };
+            krManualFlags[gKey] = Boolean((cfg.reasonKr || '').trim());
+          }
+          const initialBuckets = groupSelectedEmployeesByDepartment(
+            nextSeed.selectedEmployeeIds,
+            employeeMap
+          );
+          setPrevDayGroupConfigs(clonedConfigs);
+          setPrevDayGroupKrManual(krManualFlags);
+          setActivePrevDayScope(
+            initialBuckets[0]?.groupKey ||
+              Object.keys(clonedConfigs)[0] ||
+              'ALL'
+          );
+        } else {
+          setPrevDayGroupConfigs({});
+          setPrevDayGroupKrManual({});
+          setActivePrevDayScope('ALL');
+        }
         return;
       }
 
@@ -831,6 +1164,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       setReasonVi('');
       setReasonKr('');
       setIsKrManuallyEdited(false);
+      setPrevDayGroupConfigs({});
+      setPrevDayGroupKrManual({});
+      setActivePrevDayScope('ALL');
       setHasManuallyReordered(false);
       setSelectedEmployeeIds([]);
       setCustomTimes({});
@@ -888,7 +1224,27 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       return;
     }
 
-    if (!reasonVi.trim()) {
+    if (isPrevDayMultiGroupActive) {
+      const missingBuckets = selectedDepartmentGroups.filter((bucket) => {
+        const cfg = prevDayGroupConfigs[bucket.groupKey];
+        const hasGroupReason = cfg
+          ? Boolean(cfg.reasonVi.trim())
+          : Boolean(reasonVi.trim());
+        const allMembersHaveIndividual = bucket.employeeIds.every((id) =>
+          Boolean((customReasons[id]?.reasonVi || '').trim())
+        );
+        return !hasGroupReason && !allMembersHaveIndividual;
+      });
+      if (missingBuckets.length > 0) {
+        setActivePrevDayScope(missingBuckets[0].groupKey);
+        setErrorMessage(
+          `Vui lòng nhập Lý do tăng ca (Tiếng Việt) cho nhóm: ${missingBuckets
+            .map((b) => b.department)
+            .join(', ')}.`
+        );
+        return;
+      }
+    } else if (!reasonVi.trim()) {
       setErrorMessage('Vui lòng nhập Lý do tăng ca (Tiếng Việt).');
       return;
     }
@@ -917,7 +1273,220 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       const cleanVi = reasonVi.trim();
       const finalKr = reasonKr.trim()
         ? reasonKr.trim()
-        : await translateMultilineKorean(cleanVi, glossaryEntries);
+        : cleanVi
+          ? await translateMultilineKorean(cleanVi, glossaryEntries)
+          : '';
+
+      if (isPrevDayMultiGroupActive) {
+        const resolvedGroupConfigs: Record<
+          string,
+          OvertimePrevDayGroupConfig
+        > = {};
+        for (const bucket of selectedDepartmentGroups) {
+          const rawCfg = prevDayGroupConfigs[bucket.groupKey];
+          if (!rawCfg) continue;
+          const gVi = rawCfg.reasonVi.trim();
+          let gKr = rawCfg.reasonKr.trim();
+          if (gVi && !gKr) {
+            gKr = (await translateMultilineKorean(gVi, glossaryEntries)).trim();
+          }
+          resolvedGroupConfigs[bucket.groupKey] = {
+            groupKey: bucket.groupKey,
+            department: bucket.department,
+            startTime: normalize24hTime(rawCfg.startTime, normStart),
+            endTime: normalize24hTime(rawCfg.endTime, normEnd),
+            reasonVi: gVi,
+            reasonKr: gKr,
+          };
+        }
+
+        const resolvedCustomReasons: Record<
+          string,
+          { reasonVi: string; reasonKr: string }
+        > = {};
+        for (const empId of selectedEmployeeIds) {
+          const r = customReasons[empId];
+          if (!r) continue;
+          const rVi = (r.reasonVi || '').trim();
+          let rKr = (r.reasonKr || '').trim();
+          if (rVi && !rKr) {
+            rKr = (await translateMultilineKorean(rVi, glossaryEntries)).trim();
+          }
+          if (!rVi && !rKr) continue;
+          const empDeptKey =
+            normalizeOvertimeGroupKey(employeeMap.get(empId)?.department) ||
+            '__other__';
+          const grpCfg = resolvedGroupConfigs[empDeptKey];
+          const baseVi = (grpCfg?.reasonVi || cleanVi).trim();
+          const baseKr = (grpCfg ? grpCfg.reasonKr : finalKr).trim();
+          if (rVi !== baseVi || (rKr && rKr !== baseKr)) {
+            resolvedCustomReasons[empId] = {
+              reasonVi: rVi || baseVi,
+              reasonKr: rKr,
+            };
+          }
+        }
+
+        const previewMulti = buildPrevDayMultiGroupPayload({
+          overtimeDate: overtimeDate || defaultDate || getLocalTodayIsoDate(),
+          selectedEmployeeIds,
+          employeeMap,
+          sharedStartTime: normStart,
+          sharedEndTime: normEnd,
+          sharedReasonVi: cleanVi,
+          sharedReasonKr: finalKr,
+          groupConfigs: resolvedGroupConfigs,
+          customTimes,
+          customReasons: resolvedCustomReasons,
+          preserveManualOrder: hasManuallyReordered,
+        });
+
+        const primaryPayload = previewMulti.payload;
+        if (primaryPayload.reasonVi && primaryPayload.reasonKr) {
+          const primaryDeptSet = new Set<string>();
+          for (const empId of primaryPayload.selectedEmployeeIds) {
+            if (!primaryPayload.customReasons?.[empId]) {
+              const dept = employeeMap.get(empId)?.department || '';
+              if (dept) primaryDeptSet.add(dept);
+            }
+          }
+          const customGlossaryItems = Object.entries(
+            primaryPayload.customReasons || {}
+          )
+            .filter(([, r]) => r.reasonVi?.trim() && r.reasonKr?.trim())
+            .map(([empId, r]) => ({
+              reasonVi: r.reasonVi,
+              reasonKr: r.reasonKr,
+              targetGroups: normalizeTargetGroups([
+                employeeMap.get(empId)?.department || '',
+              ]),
+            }));
+
+          void saveBlockAndCustomReasonsToGlossary({
+            groupReasonVi: primaryPayload.reasonVi,
+            groupReasonKr: primaryPayload.reasonKr,
+            groupTargetGroups: normalizeTargetGroups(Array.from(primaryDeptSet)),
+            customReasons: customGlossaryItems,
+            existingEntries: glossaryEntries,
+          }).then((entries) => onGlossaryEntriesUpdated?.(entries));
+        }
+
+        if (includeTwoConsecutivePrevDays) {
+          const targetDates = [prevDayD2, prevDayD1];
+          const payloadsToSave: ConfirmableOvertimeBlockPayload[] = [];
+          for (const d of targetDates) {
+            const leaveForDay = buildOnLeaveEmployeeMapForDate(
+              d,
+              activeLeaves,
+              employees
+            );
+            const dupForDay = getAlreadyRecordedIdsForDate(d);
+            const validForDay = selectedEmployeeIds.filter(
+              (id) => !leaveForDay.has(id) && !dupForDay.has(id)
+            );
+            if (validForDay.length > 0) {
+              const dayBuilt = buildPrevDayMultiGroupPayload({
+                overtimeDate: d,
+                selectedEmployeeIds: validForDay,
+                employeeMap,
+                sharedStartTime: normStart,
+                sharedEndTime: normEnd,
+                sharedReasonVi: cleanVi,
+                sharedReasonKr: finalKr,
+                groupConfigs: resolvedGroupConfigs,
+                customTimes,
+                customReasons: resolvedCustomReasons,
+                preserveManualOrder: hasManuallyReordered,
+              });
+              payloadsToSave.push({
+                overtimeDate: dayBuilt.payload.overtimeDate,
+                startTime: dayBuilt.payload.startTime,
+                endTime: dayBuilt.payload.endTime,
+                reasonVi: dayBuilt.payload.reasonVi,
+                reasonKr: dayBuilt.payload.reasonKr,
+                selectedEmployeeIds: dayBuilt.payload.selectedEmployeeIds,
+                customTimes: dayBuilt.payload.customTimes,
+                customReasons: dayBuilt.payload.customReasons || {},
+              });
+            }
+          }
+          if (payloadsToSave.length === 0) {
+            setErrorMessage(
+              `Tất cả nhân sự đã chọn đều đang nghỉ hoặc đã có lịch trong cả 2 ngày ${formatIsoToDDMM(
+                prevDayD2
+              )} & ${formatIsoToDDMM(prevDayD1)}.`
+            );
+            return;
+          }
+          if (onConfirmMultiple) {
+            await onConfirmMultiple(payloadsToSave);
+          } else {
+            for (const p of payloadsToSave) {
+              await onConfirm(p);
+            }
+          }
+          return;
+        }
+
+        const resolvedDate =
+          overtimeDate || defaultDate || getLocalTodayIsoDate();
+        const freshLeaveMap = buildOnLeaveEmployeeMapForDate(
+          resolvedDate,
+          activeLeaves,
+          employees
+        );
+        const conflictIds = selectedEmployeeIds.filter((id) =>
+          freshLeaveMap.has(id)
+        );
+        if (conflictIds.length > 0) {
+          const conflictSet = new Set(conflictIds);
+          setSelectedEmployeeIds((prev) =>
+            prev.filter((id) => !conflictSet.has(id))
+          );
+          const names = conflictIds
+            .slice(0, 3)
+            .map((id) => employeeMap.get(id)?.fullName || id)
+            .join(', ');
+          setErrorMessage(
+            `Không thể ghi nhận: ${names}${
+              conflictIds.length > 3
+                ? ` và ${conflictIds.length - 3} người khác`
+                : ''
+            } đang có đơn nghỉ ngày ${formatIsoToDDMMYYYY(resolvedDate)}.`
+          );
+          return;
+        }
+
+        const singleBuilt = buildPrevDayMultiGroupPayload({
+          overtimeDate: resolvedDate,
+          selectedEmployeeIds,
+          employeeMap,
+          sharedStartTime: normStart,
+          sharedEndTime: normEnd,
+          sharedReasonVi: cleanVi,
+          sharedReasonKr: finalKr,
+          groupConfigs: resolvedGroupConfigs,
+          customTimes,
+          customReasons: resolvedCustomReasons,
+          preserveManualOrder: hasManuallyReordered,
+        });
+        const singlePayload: ConfirmableOvertimeBlockPayload = {
+          overtimeDate: singleBuilt.payload.overtimeDate,
+          startTime: singleBuilt.payload.startTime,
+          endTime: singleBuilt.payload.endTime,
+          reasonVi: singleBuilt.payload.reasonVi,
+          reasonKr: singleBuilt.payload.reasonKr,
+          selectedEmployeeIds: singleBuilt.payload.selectedEmployeeIds,
+          customTimes: singleBuilt.payload.customTimes,
+          customReasons: singleBuilt.payload.customReasons || {},
+        };
+        if (activeEditSeed && onConfirmEdit) {
+          await onConfirmEdit(singlePayload, activeEditSeed.editingBlockIndices);
+        } else {
+          await onConfirm(singlePayload);
+        }
+        return;
+      }
 
       const normalizedCustomReasons: Record<
         string,
@@ -1250,15 +1819,109 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                 </div>
               )}
 
-              {/* HÀNG 1: Giờ bắt đầu & Giờ kết thúc (chung) */}
+              {isPrevDayMultiGroupActive && (
+                <div
+                  data-testid="manual-prev-day-group-scope-bar"
+                  className="rounded-xl border border-slate-200 bg-slate-50/80 p-2 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2 px-0.5">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Phạm vi giờ &amp; lý do theo nhóm
+                    </span>
+                    {activePrevDayGroupBucket &&
+                      prevDayGroupConfigs[activePrevDayGroupBucket.groupKey] && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const gKey = activePrevDayGroupBucket.groupKey;
+                            setPrevDayGroupConfigs((prev) => {
+                              const next = { ...prev };
+                              delete next[gKey];
+                              return next;
+                            });
+                            setPrevDayGroupKrManual((prev) => {
+                              const next = { ...prev };
+                              delete next[gKey];
+                              return next;
+                            });
+                          }}
+                          className="text-[10px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                        >
+                          Dùng theo Tất cả
+                        </button>
+                      )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="manual-prev-day-scope-all"
+                      onClick={() => {
+                        setActivePrevDayScope('ALL');
+                        setIsReasonDropdownOpen(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                        activePrevDayScope === 'ALL'
+                          ? 'bg-[#14539E] text-white border-[#14539E] shadow-2xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E] hover:text-[#14539E]'
+                      }`}
+                    >
+                      Tất cả ({selectedEmployeeIds.length})
+                    </button>
+                    {selectedDepartmentGroups.map((bucket) => {
+                      const isActive = activePrevDayScope === bucket.groupKey;
+                      const cfg = prevDayGroupConfigs[bucket.groupKey];
+                      const hasOwnConfig = Boolean(
+                        cfg &&
+                          (cfg.reasonVi.trim() !== reasonVi.trim() ||
+                            cfg.startTime !== startTime ||
+                            cfg.endTime !== endTime ||
+                            (Boolean(cfg.reasonVi.trim()) && !reasonVi.trim()))
+                      );
+                      return (
+                        <button
+                          key={bucket.groupKey}
+                          type="button"
+                          data-testid={`manual-prev-day-scope-${bucket.groupKey}`}
+                          onClick={() => {
+                            setActivePrevDayScope(bucket.groupKey);
+                            setIsReasonDropdownOpen(false);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                            isActive
+                              ? 'bg-[#14539E] text-white border-[#14539E] shadow-2xs'
+                              : hasOwnConfig
+                                ? 'bg-blue-50/80 text-[#14539E] border-[#14539E]/40 hover:border-[#14539E]'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E] hover:text-[#14539E]'
+                          }`}
+                        >
+                          <span>
+                            {bucket.department} ({bucket.employeeIds.length})
+                          </span>
+                          {hasOwnConfig && (
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                isActive ? 'bg-emerald-300' : 'bg-emerald-500'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* HÀNG 1: Giờ bắt đầu & Giờ kết thúc (chung hoặc theo nhóm đang chọn) */}
               <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3">
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label
                       htmlFor="manual-group-start-time"
-                      className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
                     >
-                      Giờ bắt đầu (chung)
+                      {activePrevDayGroupBucket
+                        ? `Giờ bắt đầu (${activePrevDayGroupBucket.department})`
+                        : 'Giờ bắt đầu (chung)'}
                     </label>
                     <div className="relative">
                       <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1268,19 +1931,20 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                         type="text"
                         inputMode="numeric"
                         maxLength={5}
-                        value={startTime}
+                        value={displayedStartTime}
                         onChange={(e) => {
-                          setIsStartManuallyEdited(true);
-                          setStartTime(sanitize24hTimeInput(e.target.value));
+                          updateActiveScopeConfig({
+                            startTime: sanitize24hTimeInput(e.target.value),
+                          });
                         }}
-                        onBlur={() =>
-                          setStartTime((prev) =>
-                            normalize24hTime(
-                              prev,
+                        onBlur={() => {
+                          updateActiveScopeConfig({
+                            startTime: normalize24hTime(
+                              displayedStartTime,
                               dayEvaluation.suggestedStartTime || '16:10'
-                            )
-                          )
-                        }
+                            ),
+                          });
+                        }}
                         className="w-full h-9 pl-8 pr-2.5 text-xs font-mono font-medium text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
                       />
                     </div>
@@ -1289,9 +1953,11 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                   <div>
                     <label
                       htmlFor="manual-group-end-time"
-                      className="block text-[11px] font-semibold text-slate-600 mb-1"
+                      className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
                     >
-                      Giờ kết thúc (chung)
+                      {activePrevDayGroupBucket
+                        ? `Giờ kết thúc (${activePrevDayGroupBucket.department})`
+                        : 'Giờ kết thúc (chung)'}
                     </label>
                     <div className="relative">
                       <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1301,19 +1967,20 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                         type="text"
                         inputMode="numeric"
                         maxLength={5}
-                        value={endTime}
+                        value={displayedEndTime}
                         onChange={(e) => {
-                          setIsEndManuallyEdited(true);
-                          setEndTime(sanitize24hTimeInput(e.target.value));
+                          updateActiveScopeConfig({
+                            endTime: sanitize24hTimeInput(e.target.value),
+                          });
                         }}
-                        onBlur={() =>
-                          setEndTime((prev) =>
-                            normalize24hTime(
-                              prev,
+                        onBlur={() => {
+                          updateActiveScopeConfig({
+                            endTime: normalize24hTime(
+                              displayedEndTime,
                               dayEvaluation.suggestedDefaultEndTime || '18:10'
-                            )
-                          )
-                        }
+                            ),
+                          });
+                        }}
                         className="w-full h-9 pl-8 pr-2.5 text-xs font-mono font-medium text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
                       />
                     </div>
@@ -1330,11 +1997,10 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                         key={t}
                         type="button"
                         onClick={() => {
-                          setIsEndManuallyEdited(true);
-                          setEndTime(t);
+                          updateActiveScopeConfig({ endTime: t });
                         }}
                         className={`h-7 px-2.5 text-[11px] font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
-                          endTime === t
+                          displayedEndTime === t
                             ? 'bg-[#14539E] text-white border-[#14539E]'
                             : 'border-slate-200 bg-white text-slate-600 hover:bg-blue-50 hover:text-[#14539E]'
                         }`}
@@ -1350,12 +2016,19 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
               <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3">
                 <div ref={reasonDropdownRef} className="relative">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label
-                      htmlFor="manual-group-reason-vi"
-                      className="text-[11px] font-semibold text-slate-600"
-                    >
-                      Lý do (Tiếng Việt)
-                    </label>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <label
+                        htmlFor="manual-group-reason-vi"
+                        className="text-[11px] font-semibold text-slate-600 shrink-0"
+                      >
+                        Lý do (Tiếng Việt)
+                      </label>
+                      {activePrevDayGroupBucket && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] font-bold truncate">
+                          {activePrevDayGroupBucket.department}
+                        </span>
+                      )}
+                    </div>
                     {isTranslating && (
                       <span className="inline-flex items-center gap-1 text-[10px] text-[#14539E]">
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -1368,16 +2041,17 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                       id="manual-group-reason-vi"
                       data-testid="manual-group-reason-vi"
                       rows={3}
-                      value={reasonVi}
+                      value={displayedReasonVi}
                       onFocus={() => setIsReasonDropdownOpen(true)}
                       onChange={(e) => {
-                        setReasonVi(e.target.value);
-                        if (isEditMode) {
-                          setIsKrManuallyEdited(false);
-                        }
+                        updateActiveScopeConfig({ reasonVi: e.target.value });
                         if (!isReasonDropdownOpen) setIsReasonDropdownOpen(true);
                       }}
-                      placeholder="Chọn từ điển hoặc nhập lý do tăng ca..."
+                      placeholder={
+                        activePrevDayGroupBucket
+                          ? `Chọn từ điển hoặc nhập lý do riêng cho ${activePrevDayGroupBucket.department}...`
+                          : 'Chọn từ điển hoặc nhập lý do tăng ca...'
+                      }
                       className="w-full pl-2.5 pr-7 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
                     />
                     <button
@@ -1400,14 +2074,19 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                             type="button"
                             onClick={() => {
                               const next = appendGlossarySelectionToMultiline({
-                                currentVi: reasonVi,
-                                currentKr: reasonKr,
+                                currentVi: displayedReasonVi,
+                                currentKr: displayedReasonKr,
                                 selectedVi: item.reasonVi,
                                 selectedKr: item.reasonKr,
                                 entries: glossaryEntries,
                               });
-                              setReasonVi(next.reasonVi);
-                              setReasonKr(next.reasonKr);
+                              updateActiveScopeConfig(
+                                {
+                                  reasonVi: next.reasonVi,
+                                  reasonKr: next.reasonKr,
+                                },
+                                false
+                              );
                               setIsReasonDropdownOpen(false);
                             }}
                             className="w-full text-left px-2 py-1.5 rounded-md text-[11px] hover:bg-blue-50 flex items-center justify-between gap-2 cursor-pointer"
@@ -1425,12 +2104,19 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label
-                      htmlFor="manual-group-reason-kr"
-                      className="text-[11px] font-semibold text-slate-600"
-                    >
-                      Lý do (Tiếng Hàn)
-                    </label>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <label
+                        htmlFor="manual-group-reason-kr"
+                        className="text-[11px] font-semibold text-slate-600 shrink-0"
+                      >
+                        Lý do (Tiếng Hàn)
+                      </label>
+                      {activePrevDayGroupBucket && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] font-bold truncate">
+                          {activePrevDayGroupBucket.department}
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={() => void handleRetranslate()}
@@ -1444,10 +2130,12 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                     id="manual-group-reason-kr"
                     data-testid="manual-group-reason-kr"
                     rows={3}
-                    value={reasonKr}
+                    value={displayedReasonKr}
                     onChange={(e) => {
-                      setReasonKr(e.target.value);
-                      setIsKrManuallyEdited(true);
+                      updateActiveScopeConfig(
+                        { reasonKr: e.target.value },
+                        true
+                      );
                     }}
                     placeholder="생산 당직 (Tự động gợi ý từ từ điển)..."
                     className="w-full px-2.5 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
@@ -1573,8 +2261,19 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                       ? selectedEmployeeIds.indexOf(emp.id)
                       : -1;
 
-                    const empStart = customTimes[emp.id]?.startTime || startTime;
-                    const empEnd = customTimes[emp.id]?.endTime || endTime;
+                    const empDeptKey =
+                      normalizeOvertimeGroupKey(emp.department) || '__other__';
+                    const empGroupCfg = isPrevDayMultiGroupActive
+                      ? prevDayGroupConfigs[empDeptKey]
+                      : undefined;
+                    const groupDefaultStart =
+                      empGroupCfg?.startTime || startTime;
+                    const groupDefaultEnd = empGroupCfg?.endTime || endTime;
+
+                    const empStart =
+                      customTimes[emp.id]?.startTime || groupDefaultStart;
+                    const empEnd =
+                      customTimes[emp.id]?.endTime || groupDefaultEnd;
                     const isCustomTime = Boolean(customTimes[emp.id]);
                     const isEditingTime = editingTimeEmpId === emp.id;
 
@@ -1674,7 +2373,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                                               e.target.value
                                             ),
                                             endTime:
-                                              prev[emp.id]?.endTime || endTime,
+                                              prev[emp.id]?.endTime ||
+                                              groupDefaultEnd,
                                           },
                                         }))
                                       }
@@ -1684,10 +2384,11 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                                           [emp.id]: {
                                             startTime: normalize24hTime(
                                               empStart,
-                                              startTime
+                                              groupDefaultStart
                                             ),
                                             endTime:
-                                              prev[emp.id]?.endTime || endTime,
+                                              prev[emp.id]?.endTime ||
+                                              groupDefaultEnd,
                                           },
                                         }))
                                       }
@@ -1706,7 +2407,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                                           ...prev,
                                           [emp.id]: {
                                             startTime:
-                                              prev[emp.id]?.startTime || startTime,
+                                              prev[emp.id]?.startTime ||
+                                              groupDefaultStart,
                                             endTime: sanitize24hTimeInput(
                                               e.target.value
                                             ),
@@ -1718,10 +2420,11 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                                           ...prev,
                                           [emp.id]: {
                                             startTime:
-                                              prev[emp.id]?.startTime || startTime,
+                                              prev[emp.id]?.startTime ||
+                                              groupDefaultStart,
                                             endTime: normalize24hTime(
                                               empEnd,
-                                              endTime
+                                              groupDefaultEnd
                                             ),
                                           },
                                         }))

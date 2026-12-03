@@ -5,6 +5,7 @@ import {
   applyEditedStandardGroupToBlocks,
   buildOnLeaveEmployeeMapForDate,
   buildOvertimeFormItemsFromBlocks,
+  buildPrevDayMultiGroupPayload,
   buildPrintableDateGroupsFromItems,
   buildUpdatedOvertimeForm,
   calculateHoursBetween,
@@ -19,6 +20,7 @@ import {
   formatOvertimeFormCodeDisplay,
   generateOvertimeFormCode,
   getLeaveTypeShortLabel,
+  groupSelectedEmployeesByDepartment,
   insertSelectedEmployeeIdByReferenceOrder,
   isLeaveRecordCoveringDate,
   isOvertimeFormLocked,
@@ -1820,7 +1822,196 @@ describe('overtimeFormsService pure logic', () => {
     assert.equal(seedD2.startTime, '16:10');
     assert.equal(seedD2.endTime, '20:10');
   });
+
+  it('supports multiple department groups on the same prev_day with distinct times/reasons, edit-seed hydration, and TV-PSGC2022 A4/PNG/Excel rowSpan sync', async () => {
+    const jigEmps: Employee[] = Array.from({ length: 6 }, (_, i) => ({
+      ...sampleEmployees[0],
+      id: `jig-${i + 1}`,
+      employeeCode: `JIG0${i + 1}`,
+      fullName: `Nhân sự JIG ${i + 1}`,
+      department: 'JIG/AUTO 2',
+    }));
+    const btEmps: Employee[] = Array.from({ length: 2 }, (_, i) => ({
+      ...sampleEmployees[0],
+      id: `bt-${i + 1}`,
+      employeeCode: `BT0${i + 1}`,
+      fullName: `Nhân sự Bảo trì ${i + 1}`,
+      department: 'Bảo trì',
+    }));
+    const allEmps = [...jigEmps, ...btEmps];
+    const empMap = new Map(allEmps.map((e) => [e.id, e]));
+
+    // Intentionally interleaved selection order to verify automatic grouping by department
+    const interleavedIds = [
+      'jig-1',
+      'bt-1',
+      'jig-2',
+      'jig-3',
+      'bt-2',
+      'jig-4',
+      'jig-5',
+      'jig-6',
+    ];
+
+    const buckets = groupSelectedEmployeesByDepartment(interleavedIds, empMap);
+    assert.equal(buckets.length, 2);
+    assert.equal(buckets[0].department, 'JIG/AUTO 2');
+    assert.equal(buckets[0].employeeIds.length, 6);
+    assert.equal(buckets[1].department, 'Bảo trì');
+    assert.equal(buckets[1].employeeIds.length, 2);
+
+    // Missing reason validation catches missing group when shared reason is empty
+    const missingCheck = buildPrevDayMultiGroupPayload({
+      overtimeDate: '2026-11-29',
+      selectedEmployeeIds: interleavedIds,
+      employeeMap: empMap,
+      sharedStartTime: '16:10',
+      sharedEndTime: '18:10',
+      sharedReasonVi: '',
+      sharedReasonKr: '',
+      groupConfigs: {
+        [buckets[0].groupKey]: {
+          groupKey: buckets[0].groupKey,
+          department: 'JIG/AUTO 2',
+          startTime: '16:10',
+          endTime: '20:10',
+          reasonVi: 'Gia công đồ gá model mới',
+          reasonKr: '신규 모델 지그 가공',
+        },
+      },
+      customTimes: {},
+      customReasons: {},
+    });
+    assert.deepEqual(missingCheck.missingReasonGroupLabels, ['Bảo trì']);
+
+    // Complete per-group configuration for JIG/AUTO 2 (6) and Bảo trì (2)
+    const built = buildPrevDayMultiGroupPayload({
+      overtimeDate: '2026-11-29',
+      selectedEmployeeIds: interleavedIds,
+      employeeMap: empMap,
+      sharedStartTime: '16:10',
+      sharedEndTime: '18:10',
+      sharedReasonVi: '',
+      sharedReasonKr: '',
+      groupConfigs: {
+        [buckets[0].groupKey]: {
+          groupKey: buckets[0].groupKey,
+          department: 'JIG/AUTO 2',
+          startTime: '16:10',
+          endTime: '20:10',
+          reasonVi: 'Gia công đồ gá model mới',
+          reasonKr: '신규 모델 지그 가공',
+        },
+        [buckets[1].groupKey]: {
+          groupKey: buckets[1].groupKey,
+          department: 'Bảo trì',
+          startTime: '16:10',
+          endTime: '19:10',
+          reasonVi: 'Sửa chữa máy nén khí',
+          reasonKr: '공기 압축기 수리',
+        },
+      },
+      customTimes: {},
+      customReasons: {},
+    });
+
+    assert.deepEqual(built.missingReasonGroupKeys, []);
+    assert.deepEqual(built.payload.selectedEmployeeIds, [
+      'jig-1',
+      'jig-2',
+      'jig-3',
+      'jig-4',
+      'jig-5',
+      'jig-6',
+      'bt-1',
+      'bt-2',
+    ]);
+    assert.equal(built.payload.startTime, '16:10');
+    assert.equal(built.payload.endTime, '20:10');
+    assert.equal(built.payload.reasonVi, 'Gia công đồ gá model mới');
+
+    const prevDef = OVERTIME_STANDARD_GROUPS.find((g) => g.id === 'prev_day')!;
+    const savedBlocks = applyEditedStandardGroupToBlocks({
+      existingBlocks: [],
+      editingBlockIndices: [],
+      groupDef: prevDef,
+      editedPayload: built.payload,
+      shellOvertimeDate: '2026-11-30',
+      employeeMap: empMap,
+    });
+    assert.equal(savedBlocks.length, 1);
+
+    // Reopening in Edit Mode automatically hydrates per-group tabs without spurious individual overrides
+    const hydratedSeed = extractStandardGroupEditSeed({
+      blocks: savedBlocks,
+      groupDef: prevDef,
+      shellOvertimeDate: '2026-11-30',
+      employeeMap: empMap,
+      preferredPriorDate: '2026-11-29',
+    });
+    assert.ok(hydratedSeed);
+    assert.equal(hydratedSeed.hasDistinctGroupConfigs, true);
+    assert.ok(hydratedSeed.groupConfigs);
+    assert.equal(
+      hydratedSeed.groupConfigs[buckets[0].groupKey].reasonVi,
+      'Gia công đồ gá model mới'
+    );
+    assert.equal(hydratedSeed.groupConfigs[buckets[0].groupKey].endTime, '20:10');
+    assert.equal(
+      hydratedSeed.groupConfigs[buckets[1].groupKey].reasonVi,
+      'Sửa chữa máy nén khí'
+    );
+    assert.equal(hydratedSeed.groupConfigs[buckets[1].groupKey].endTime, '19:10');
+    assert.deepEqual(hydratedSeed.customTimes, {});
+    assert.deepEqual(hydratedSeed.customReasons, {});
+
+    // Preview A4 & Zalo PNG model merges 6 JIG/AUTO 2 rows + 2 Bảo trì rows separately
+    const items = buildOvertimeFormItemsFromBlocks(
+      'form-prev-multi',
+      savedBlocks,
+      allEmps,
+      '2026-11-30'
+    );
+    const printable = buildPrintableDateGroupsFromItems(items, {
+      employees: allEmps,
+      shellOvertimeDate: '2026-11-30',
+      autoSortStandardOrder: true,
+    });
+    assert.equal(printable.length, 1);
+    const rows = printable[0].blocks[0].rows;
+    assert.equal(rows.length, 8);
+    assert.equal(rows[0].isFirstInBlock, true);
+    assert.equal(rows[0].rowSpan, 6);
+    assert.match(rows[0].combinedReason, /Gia công đồ gá model mới/);
+    assert.equal(rows[5].isFirstInBlock, false);
+    assert.equal(rows[6].isFirstInBlock, true);
+    assert.equal(rows[6].rowSpan, 2);
+    assert.match(rows[6].combinedReason, /Sửa chữa máy nén khí/);
+    assert.equal(rows[7].isFirstInBlock, false);
+
+    // Excel export merges C10:E15 (6 rows) and C16:E17 (2 rows) with distinct reasons
+    const { workbook } = await overtimeExportService.buildWorkbook({
+      department: 'Bộ phận Kỹ thuật',
+      overtimeDate: '2026-11-30',
+      employees: allEmps,
+      blocks: savedBlocks,
+    });
+    const sheet = workbook.getWorksheet('TV-PSGC2022');
+    assert.ok(sheet);
+    assert.equal(
+      sheet.getRow(10).getCell('C').value,
+      'Gia công đồ gá model mới\n신규 모델 지그 가공'
+    );
+    assert.equal(sheet.getRow(15).getCell('C').master, sheet.getRow(10).getCell('C'));
+    assert.notEqual(sheet.getRow(16).getCell('C').master, sheet.getRow(10).getCell('C'));
+    assert.equal(
+      sheet.getRow(16).getCell('C').value,
+      'Sửa chữa máy nén khí\n공기 압축기 수리'
+    );
+    assert.equal(sheet.getRow(17).getCell('C').master, sheet.getRow(16).getCell('C'));
+  });
 });
+
 
 
 
