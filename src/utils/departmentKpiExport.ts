@@ -2,8 +2,6 @@ import ExcelJS from 'exceljs';
 import { saveAs } from 'file-saver';
 import {
   formatKpiNumberVN,
-  KpiAnnualRow,
-  KpiEvaluationRow,
   KpiPeriodMode,
   WorkHoursAllocationResult,
   WorkHoursThresholds,
@@ -23,29 +21,13 @@ const HEADER_FILL: ExcelJS.Fill = {
 };
 
 export async function exportDepartmentKpiToExcel(params: {
-  categoryName: string;
   periodMode: KpiPeriodMode;
   periodLabel: string;
   departmentFilter: string;
-  subjectLabel: string;
   thresholds: WorkHoursThresholds;
   allocation: WorkHoursAllocationResult;
-  evaluationRows: KpiEvaluationRow[];
-  annualRows: KpiAnnualRow[];
-  year: number;
 }): Promise<void> {
-  const {
-    categoryName,
-    periodMode,
-    periodLabel,
-    departmentFilter,
-    subjectLabel,
-    thresholds,
-    allocation,
-    evaluationRows,
-    annualRows,
-    year,
-  } = params;
+  const { periodLabel, departmentFilter, thresholds, allocation } = params;
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'HR Pro';
@@ -61,10 +43,10 @@ export async function exportDepartmentKpiToExcel(params: {
     },
   });
 
-  const colCount = periodMode === 'year' ? 17 : 8;
+  const colCount = 13;
   sheet.mergeCells(1, 1, 1, colCount);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `BÁO CÁO KPI BỘ PHẬN — ${categoryName.toUpperCase()} (${periodLabel})`;
+  titleCell.value = `BÁO CÁO QUỸ GIỜ QUY ĐỔI & KPI BỘ PHẬN (${periodLabel.toUpperCase()})`;
   titleCell.font = {
     name: 'Arial',
     size: 13,
@@ -78,7 +60,10 @@ export async function exportDepartmentKpiToExcel(params: {
   const subCell = sheet.getCell(2, 1);
   subCell.value = `Nhóm: ${
     departmentFilter === 'ALL' ? 'Tất cả nhóm' : departmentFilter
-  }  •  Đối tượng: ${subjectLabel}  •  Phạm vi: ${allocation.startDate} → ${allocation.endDate}`;
+  }  •  Phạm vi: ${allocation.startDate.split('-').reverse().join('/')} → ${allocation.endDate
+    .split('-')
+    .reverse()
+    .join('/')}  •  Tổng nhân sự: ${allocation.overall.employeeCount}`;
   subCell.font = {
     name: 'Arial',
     size: 10,
@@ -90,10 +75,10 @@ export async function exportDepartmentKpiToExcel(params: {
 
   let rowIdx = 4;
 
-  // Block A: Work Hours Allocation (Salary-converted 1.0 / 1.5 / 2.0)
+  // Block A: 4 Summary KPI metrics
   sheet.mergeCells(rowIdx, 1, rowIdx, 4);
   const blockATitle = sheet.getCell(rowIdx, 1);
-  blockATitle.value = 'A. PHÂN BỔ QUỸ GIỜ QUY ĐỔI (100% ×1.0 / 150% ×1.5 / 200% ×2.0)';
+  blockATitle.value = 'A. TỔNG HỢP QUỸ GIỜ QUY ĐỔI BỘ PHẬN (HỆ SỐ 1.0 / 1.5 / 2.0)';
   blockATitle.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FF14539E' } };
   rowIdx += 1;
 
@@ -113,7 +98,10 @@ export async function exportDepartmentKpiToExcel(params: {
   const { overall } = allocation;
   const workRows = [
     {
-      name: `Giờ Hành chính 100% (T2–T7 • Trừ KL/CĐ, bù ${formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT)`,
+      name: `Giờ Hành chính 100% (T2–T7 • Trừ KL/CĐ ${formatKpiNumberVN(
+        overall.unpaidRegimeDeductedHours,
+        1
+      )}h, bù ${formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT)`,
       target: `>= ${thresholds.adminMinPct}%`,
       hours: formatKpiNumberVN(overall.adminHours, 1),
       pct: `${formatKpiNumberVN(overall.adminPct, 1)}%`,
@@ -171,173 +159,202 @@ export async function exportDepartmentKpiToExcel(params: {
 
   rowIdx += 1;
 
-  // Block B: Evaluation or 12-Month Matrix
+  // Block B: Main 8-group breakdown table
   sheet.mergeCells(rowIdx, 1, rowIdx, colCount);
   const blockBTitle = sheet.getCell(rowIdx, 1);
-  blockBTitle.value =
-    periodMode === 'year'
-      ? `B. THEO DÕI KPI CẢ NĂM ${year} (T1 → T12)`
-      : `B. BẢNG ĐÁNH GIÁ CHỈ TIÊU KPI — ${periodLabel.toUpperCase()}`;
+  blockBTitle.value = `B. CHI TIẾT QUỸ GIỜ QUY ĐỔI THEO TỪNG NHÓM — ${periodLabel.toUpperCase()}`;
   blockBTitle.font = { name: 'Arial', size: 11, bold: true, color: { argb: 'FF14539E' } };
   rowIdx += 1;
 
-  if (periodMode === 'year') {
-    const headers = [
-      'Nhóm KPI',
-      'Hạng mục chỉ tiêu',
-      ...Array.from({ length: 12 }, (_, idx) => `T${idx + 1}`),
-      'TB/Lũy kế năm',
-      'Mục tiêu năm',
-      'Đánh giá',
+  const deptHeaders = [
+    'Nhóm',
+    'Nhân sự',
+    'Hành chính (×1.0)',
+    'Tỷ lệ HC (%)',
+    'Trừ KL/CĐ (h)',
+    'Bù muộn–OT (h)',
+    'TC 150% gốc (h)',
+    'TC 150% quy đổi (h)',
+    'Tỷ lệ 150% (%)',
+    'TC 200% gốc (h)',
+    'TC 200% quy đổi (h)',
+    'Tỷ lệ 200% (%)',
+    'Tổng quy đổi (h)',
+  ];
+  const deptHeaderRow = sheet.getRow(rowIdx);
+  deptHeaderRow.height = 24;
+  deptHeaders.forEach((h, i) => {
+    const c = deptHeaderRow.getCell(i + 1);
+    c.value = h;
+    c.font = { name: 'Arial', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = HEADER_FILL;
+    c.alignment = { horizontal: i === 0 ? 'left' : 'center', vertical: 'middle', wrapText: true };
+    c.border = THIN_BORDER;
+  });
+  rowIdx += 1;
+
+  allocation.byDepartment.forEach((dept) => {
+    const r = sheet.getRow(rowIdx);
+    r.height = 22;
+    const vals = [
+      dept.label,
+      dept.employeeCount,
+      dept.adminHours,
+      `${formatKpiNumberVN(dept.adminPct, 1)}%`,
+      dept.unpaidRegimeDeductedHours,
+      dept.lateOtOffsetHours,
+      dept.ot150RawHours,
+      dept.ot150Hours,
+      `${formatKpiNumberVN(dept.ot150Pct, 1)}%`,
+      dept.ot200RawHours,
+      dept.ot200Hours,
+      `${formatKpiNumberVN(dept.ot200Pct, 1)}%`,
+      dept.totalHours,
     ];
-    const hRow = sheet.getRow(rowIdx);
-    hRow.height = 24;
-    headers.forEach((h, i) => {
-      const c = hRow.getCell(i + 1);
-      c.value = h;
-      c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
-      c.fill = HEADER_FILL;
-      c.alignment = { horizontal: i <= 1 ? 'left' : 'center', vertical: 'middle' };
+    vals.forEach((v, i) => {
+      const c = r.getCell(i + 1);
+      c.value = v;
       c.border = THIN_BORDER;
-    });
-    rowIdx += 1;
-
-    annualRows.forEach((ar) => {
-      const r = sheet.getRow(rowIdx);
-      r.height = 24;
-      const vals: (string | number)[] = [
-        ar.item.category_name,
-        `${ar.item.title_vi}${ar.item.title_kr ? `\n${ar.item.title_kr}` : ''}`,
-      ];
-      for (let m = 1; m <= 12; m += 1) {
-        const cellVal = ar.months[m]?.actualValue;
-        vals.push(
-          cellVal !== null && cellVal !== undefined
-            ? `${formatKpiNumberVN(cellVal, 1)}${ar.item.unit}`
-            : '—'
-        );
-      }
-      vals.push(
-        ar.annualActual !== null
-          ? `${formatKpiNumberVN(ar.annualActual, 1)}${ar.item.unit}`
-          : '—'
-      );
-      vals.push(`${ar.item.operator} ${formatKpiNumberVN(ar.item.target_value, 1)}${ar.item.unit}`);
-      vals.push(ar.annualGrade || '—');
-
-      vals.forEach((v, i) => {
-        const c = r.getCell(i + 1);
-        c.value = v;
-        c.border = THIN_BORDER;
-        c.alignment = {
-          horizontal: i === 1 ? 'left' : 'center',
-          vertical: 'middle',
-          wrapText: true,
-        };
-        c.font = { name: 'Arial', size: 9, bold: i === vals.length - 1 };
-      });
-      rowIdx += 1;
-    });
-
-    sheet.getColumn(1).width = 18;
-    sheet.getColumn(2).width = 36;
-    for (let i = 3; i <= 14; i += 1) sheet.getColumn(i).width = 8;
-    sheet.getColumn(15).width = 14;
-    sheet.getColumn(16).width = 13;
-    sheet.getColumn(17).width = 10;
-  } else {
-    const headers = [
-      'Nhóm KPI',
-      'Hạng mục chỉ tiêu',
-      'Kế hoạch thực hiện',
-      'Đơn vị',
-      'Trọng số',
-      'Mục tiêu chung',
-      'Thực tế',
-      'Đánh giá',
-    ];
-    const hRow = sheet.getRow(rowIdx);
-    hRow.height = 24;
-    headers.forEach((h, i) => {
-      const c = hRow.getCell(i + 1);
-      c.value = h;
-      c.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
-      c.fill = HEADER_FILL;
-      c.alignment = {
-        horizontal: i === 1 || i === 2 ? 'left' : 'center',
-        vertical: 'middle',
+      c.alignment = { horizontal: i === 0 ? 'left' : 'center', vertical: 'middle' };
+      const isAlertCol =
+        (i === 2 || i === 3) && dept.adminAlert
+          ? true
+          : (i === 7 || i === 8) && dept.ot150Alert
+            ? true
+            : (i === 10 || i === 11) && dept.ot200Alert;
+      c.font = {
+        name: 'Arial',
+        size: 9.5,
+        bold: i === 0 || i === 12 || isAlertCol,
+        color: {
+          argb: isAlertCol ? 'FFDC2626' : i === 12 ? 'FF14539E' : 'FF0F172A',
+        },
       };
-      c.border = THIN_BORDER;
     });
     rowIdx += 1;
+  });
 
-    let totalWeight = 0;
-    evaluationRows.forEach((er) => {
-      totalWeight += er.item.weight;
-      const r = sheet.getRow(rowIdx);
-      r.height = 28;
+  // Overall total row
+  const totalDeptRow = sheet.getRow(rowIdx);
+  totalDeptRow.height = 24;
+  const totalVals = [
+    'TỔNG CỘNG BỘ PHẬN',
+    overall.employeeCount,
+    overall.adminHours,
+    `${formatKpiNumberVN(overall.adminPct, 1)}%`,
+    overall.unpaidRegimeDeductedHours,
+    overall.lateOtOffsetHours,
+    overall.ot150RawHours,
+    overall.ot150Hours,
+    `${formatKpiNumberVN(overall.ot150Pct, 1)}%`,
+    overall.ot200RawHours,
+    overall.ot200Hours,
+    `${formatKpiNumberVN(overall.ot200Pct, 1)}%`,
+    overall.totalHours,
+  ];
+  totalVals.forEach((v, i) => {
+    const c = totalDeptRow.getCell(i + 1);
+    c.value = v;
+    c.border = THIN_BORDER;
+    c.alignment = { horizontal: i === 0 ? 'left' : 'center', vertical: 'middle' };
+    c.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF14539E' } };
+    c.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FFEFF6FF' },
+    };
+  });
+
+  const colWidths = [20, 10, 15, 13, 13, 13, 14, 16, 13, 14, 16, 13, 16];
+  colWidths.forEach((w, idx) => {
+    sheet.getColumn(idx + 1).width = w;
+  });
+
+  // Sheet 2: Employee-level breakdown
+  const empSheet = workbook.addWorksheet('Chi_Tiet_Nhan_Su', {
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+    },
+  });
+
+  empSheet.mergeCells(1, 1, 1, 11);
+  const empTitle = empSheet.getCell(1, 1);
+  empTitle.value = `CHI TIẾT QUỸ GIỜ TỪNG NHÂN SỰ — ${periodLabel.toUpperCase()}`;
+  empTitle.font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FF14539E' } };
+  empTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+  empSheet.getRow(1).height = 24;
+
+  const empHeaders = [
+    'Nhóm',
+    'Mã NV',
+    'Họ tên',
+    'Chức vụ',
+    'Hành chính (h)',
+    'TC 150% gốc (h)',
+    'TC 150% quy đổi (h)',
+    'TC 200% gốc (h)',
+    'TC 200% quy đổi (h)',
+    'Tổng quy đổi (h)',
+    'Chi tiết nghỉ / bù giờ',
+  ];
+  const empHRow = empSheet.getRow(3);
+  empHRow.height = 24;
+  empHeaders.forEach((h, i) => {
+    const c = empHRow.getCell(i + 1);
+    c.value = h;
+    c.font = { name: 'Arial', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = HEADER_FILL;
+    c.alignment = {
+      horizontal: i <= 3 || i === 10 ? 'left' : 'center',
+      vertical: 'middle',
+    };
+    c.border = THIN_BORDER;
+  });
+
+  let empRowIdx = 4;
+  allocation.byDepartment.forEach((dept) => {
+    dept.employees.forEach((emp) => {
+      const r = empSheet.getRow(empRowIdx);
+      r.height = 20;
       const vals = [
-        er.item.category_name,
-        `${er.item.title_vi}${er.item.title_kr ? `\n${er.item.title_kr}` : ''}`,
-        `${er.item.plan_vi}${er.item.plan_kr ? `\n${er.item.plan_kr}` : ''}`,
-        er.item.unit,
-        er.item.weight,
-        `${er.item.operator} ${formatKpiNumberVN(er.item.target_value, 1)}${er.item.unit}`,
-        er.actualValue !== null
-          ? `${formatKpiNumberVN(er.actualValue, 1)}${er.item.unit}`
-          : '—',
-        er.grade || '—',
+        dept.label,
+        emp.employeeCode,
+        emp.fullName,
+        emp.position,
+        emp.adminHours,
+        emp.ot150RawHours,
+        emp.ot150Hours,
+        emp.ot200RawHours,
+        emp.ot200Hours,
+        emp.totalHours,
+        emp.detailSummary || 'Đủ công chuẩn',
       ];
       vals.forEach((v, i) => {
         const c = r.getCell(i + 1);
         c.value = v;
         c.border = THIN_BORDER;
         c.alignment = {
-          horizontal: i === 1 || i === 2 ? 'left' : 'center',
+          horizontal: i <= 3 || i === 10 ? 'left' : 'center',
           vertical: 'middle',
-          wrapText: true,
         };
         c.font = {
           name: 'Arial',
           size: 9.5,
-          bold: i === 0 || i === 7,
+          bold: i === 9,
+          color: { argb: i === 9 ? 'FF14539E' : 'FF0F172A' },
         };
-        if (i === 0) {
-          c.fill = {
-            type: 'pattern',
-            pattern: 'solid',
-            fgColor: { argb: 'FFFEF9C3' },
-          };
-        }
       });
-      rowIdx += 1;
+      empRowIdx += 1;
     });
+  });
 
-    const totalRow = sheet.getRow(rowIdx);
-    totalRow.height = 22;
-    totalRow.getCell(1).value = 'Tổng cộng';
-    totalRow.getCell(5).value = totalWeight;
-    for (let i = 1; i <= 8; i += 1) {
-      const c = totalRow.getCell(i);
-      c.border = THIN_BORDER;
-      c.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF14539E' } };
-      c.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: 'FFEFF6FF' },
-      };
-      c.alignment = { horizontal: i === 5 ? 'center' : 'left', vertical: 'middle' };
-    }
-
-    sheet.getColumn(1).width = 18;
-    sheet.getColumn(2).width = 38;
-    sheet.getColumn(3).width = 38;
-    sheet.getColumn(4).width = 10;
-    sheet.getColumn(5).width = 11;
-    sheet.getColumn(6).width = 15;
-    sheet.getColumn(7).width = 13;
-    sheet.getColumn(8).width = 11;
-  }
+  [16, 11, 24, 20, 14, 14, 16, 14, 16, 15, 32].forEach((w, idx) => {
+    empSheet.getColumn(idx + 1).width = w;
+  });
 
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], {

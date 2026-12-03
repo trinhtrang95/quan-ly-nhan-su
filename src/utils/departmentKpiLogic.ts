@@ -139,6 +139,7 @@ export interface WorkHoursMetrics {
   ot150RawHours: number;       // Giờ Tăng ca 150% gốc (sau bù muộn)
   ot200RawHours: number;       // Giờ Tăng ca 200% gốc (Chủ nhật / Ngày lễ)
   lateOtOffsetHours: number;   // Tổng giờ tăng ca đã bù trừ cho đi muộn/về sớm
+  unpaidRegimeDeductedHours: number; // Tổng giờ đã trừ do nghỉ KL & CĐ
   adminPct: number;
   ot150Pct: number;
   ot200Pct: number;
@@ -149,10 +150,32 @@ export interface WorkHoursMetrics {
   employeeCount: number;
 }
 
+export interface EmployeeWorkHoursDetail {
+  employeeId: string;
+  employeeCode: string;
+  fullName: string;
+  position: string;
+  department: string;
+  adminHours: number;
+  ot150RawHours: number;
+  ot150Hours: number;
+  ot200RawHours: number;
+  ot200Hours: number;
+  totalHours: number;
+  unpaidDeductedHours: number;
+  regimeDeductedHours: number;
+  unpaidRegimeDeductedHours: number;
+  lateRawHours: number;
+  lateOtOffsetHours: number;
+  lateUncompensatedHours: number;
+  detailSummary: string;
+}
+
 export interface WorkHoursBreakdownRow extends WorkHoursMetrics {
   key: string;
   label: string;
   subLabel?: string;
+  employees: EmployeeWorkHoursDetail[];
 }
 
 export interface WorkHoursAllocationResult {
@@ -160,8 +183,8 @@ export interface WorkHoursAllocationResult {
   endDate: string;
   effectiveAdminEndDate: string;
   overall: WorkHoursMetrics;
-  bySubject: WorkHoursBreakdownRow[]; // Quản lý vs Công nhân
-  byDepartment: WorkHoursBreakdownRow[]; // Per Nhóm
+  bySubject: WorkHoursBreakdownRow[]; // Legacy compatibility
+  byDepartment: WorkHoursBreakdownRow[]; // Per Nhóm with per-employee details
 }
 
 export interface KpiGradeResult {
@@ -389,6 +412,7 @@ function finalizeMetrics(params: {
   ot150RawHours: number;
   ot200RawHours: number;
   lateOtOffsetHours: number;
+  unpaidRegimeDeductedHours: number;
   employeeCount: number;
   thresholds: WorkHoursThresholds;
 }): WorkHoursMetrics {
@@ -396,6 +420,10 @@ function finalizeMetrics(params: {
   const ot150RawHours = roundTo(Math.max(0, params.ot150RawHours), 1);
   const ot200RawHours = roundTo(Math.max(0, params.ot200RawHours), 1);
   const lateOtOffsetHours = roundTo(Math.max(0, params.lateOtOffsetHours), 1);
+  const unpaidRegimeDeductedHours = roundTo(
+    Math.max(0, params.unpaidRegimeDeductedHours),
+    1
+  );
 
   const adminHours = roundTo(adminRawHours * 1.0, 1);
   const ot150Hours = roundTo(ot150RawHours * 1.5, 1);
@@ -443,6 +471,7 @@ function finalizeMetrics(params: {
     ot150RawHours,
     ot200RawHours,
     lateOtOffsetHours,
+    unpaidRegimeDeductedHours,
     adminPct,
     ot150Pct,
     ot200Pct,
@@ -502,6 +531,7 @@ export function calculateWorkHoursAllocation(params: {
   holidays: CompanyHoliday[];
   leaveRecords: LeaveRecord[];
   overtimeForms: OvertimeFormWithItems[];
+  groupNames?: string[];
   departmentFilter?: string; // 'ALL' or department name
   subjectFilter?: KpiSubjectFilter;
   thresholds?: WorkHoursThresholds;
@@ -514,6 +544,7 @@ export function calculateWorkHoursAllocation(params: {
     holidays,
     leaveRecords,
     overtimeForms,
+    groupNames = [],
     departmentFilter = 'ALL',
     subjectFilter = 'ALL',
     thresholds = DEFAULT_WORK_HOURS_THRESHOLDS,
@@ -536,7 +567,7 @@ export function calculateWorkHoursAllocation(params: {
     }
   }
 
-  // Index holidays by YYYY-MM-DD (if multiple on same date, non-makeup_work takes precedence unless explicitly makeup_work)
+  // Index holidays by YYYY-MM-DD
   const holidayByDate = new Map<string, CompanyHoliday>();
   for (const h of holidays || []) {
     const hDate = normalizeDateIso(h?.holidayDate);
@@ -560,6 +591,9 @@ export function calculateWorkHoursAllocation(params: {
     isMultiDay: boolean;
     order: number;
     empId: string;
+    employeeCode: string;
+    employeeName: string;
+    position: string;
     department: string;
     subject: 'MANAGER' | 'WORKER';
     matchedActiveEmp: boolean;
@@ -592,6 +626,9 @@ export function calculateWorkHoursAllocation(params: {
         {
           hours: number;
           empId: string;
+          employeeCode: string;
+          employeeName: string;
+          position: string;
           department: string;
           subject: 'MANAGER' | 'WORKER';
           matchedActiveEmp: boolean;
@@ -639,6 +676,9 @@ export function calculateWorkHoursAllocation(params: {
         dateMap.set(isoDate, {
           hours: itemHours,
           empId: matchedEmp?.id || memberKey,
+          employeeCode: matchedEmp?.employeeCode || item.employee_code || '—',
+          employeeName: matchedEmp?.fullName || item.employee_name || 'Nhân sự OT',
+          position: matchedEmp?.position || 'Nhân viên',
           department,
           subject,
           matchedActiveEmp,
@@ -672,6 +712,9 @@ export function calculateWorkHoursAllocation(params: {
             isMultiDay,
             order: formIndex,
             empId: entry.empId,
+            employeeCode: entry.employeeCode,
+            employeeName: entry.employeeName,
+            position: entry.position,
             department: entry.department,
             subject: entry.subject,
             matchedActiveEmp: entry.matchedActiveEmp,
@@ -693,7 +736,6 @@ export function calculateWorkHoursAllocation(params: {
           ? latestLockedOtDateInRange
           : todayIso;
     } else {
-      // Pure future period
       effectiveAdminEndDate = latestLockedOtDateInRange || '';
     }
   }
@@ -725,14 +767,18 @@ export function calculateWorkHoursAllocation(params: {
     ot150RawHours: number;
     ot200RawHours: number;
     lateOtOffsetHours: number;
+    unpaidRegimeDeductedHours: number;
     empIds: Set<string>;
+    employees: EmployeeWorkHoursDetail[];
   }
   const createAcc = (): BucketAcc => ({
     adminRawHours: 0,
     ot150RawHours: 0,
     ot200RawHours: 0,
     lateOtOffsetHours: 0,
+    unpaidRegimeDeductedHours: 0,
     empIds: new Set<string>(),
+    employees: [],
   });
 
   const subjectAcc: Record<'MANAGER' | 'WORKER', BucketAcc> = {
@@ -740,6 +786,17 @@ export function calculateWorkHoursAllocation(params: {
     WORKER: createAcc(),
   };
   const deptAccMap = new Map<string, BucketAcc>();
+
+  // Pre-seed configured groups so all 8 groups appear even if 0h when departmentFilter === 'ALL'
+  if (!normalizedDeptFilter) {
+    for (const rawName of groupNames) {
+      const cleanName = (rawName || '').trim();
+      if (cleanName && !deptAccMap.has(cleanName)) {
+        deptAccMap.set(cleanName, createAcc());
+      }
+    }
+  }
+
   const filteredAcc = createAcc();
 
   const matchesFilters = (dept: string, subject: 'MANAGER' | 'WORKER'): boolean => {
@@ -752,6 +809,28 @@ export function calculateWorkHoursAllocation(params: {
     return true;
   };
 
+  const buildEmployeeDetailSummary = (p: {
+    unpaidDeductedHours: number;
+    regimeDeductedHours: number;
+    lateOtOffsetHours: number;
+    lateUncompensatedHours: number;
+  }): string => {
+    const parts: string[] = [];
+    if (p.unpaidDeductedHours > 0) {
+      parts.push(`Trừ KL: ${formatKpiNumberVN(p.unpaidDeductedHours, 1)}h`);
+    }
+    if (p.regimeDeductedHours > 0) {
+      parts.push(`Trừ CĐ: ${formatKpiNumberVN(p.regimeDeductedHours, 1)}h`);
+    }
+    if (p.lateOtOffsetHours > 0) {
+      parts.push(`Bù muộn–OT: ${formatKpiNumberVN(p.lateOtOffsetHours, 1)}h`);
+    }
+    if (p.lateUncompensatedHours > 0) {
+      parts.push(`Muộn trừ HC: ${formatKpiNumberVN(p.lateUncompensatedHours, 1)}h`);
+    }
+    return parts.join(' • ');
+  };
+
   const addToBuckets = (
     empKey: string,
     dept: string,
@@ -759,7 +838,9 @@ export function calculateWorkHoursAllocation(params: {
     adminRaw: number,
     ot150Raw: number,
     ot200Raw: number,
-    offset: number
+    offset: number,
+    unpaidRegimeDeducted: number,
+    empDetail: EmployeeWorkHoursDetail
   ) => {
     const matchesDeptOnly =
       !normalizedDeptFilter || normalizeSearchKey(dept) === normalizedDeptFilter;
@@ -768,18 +849,22 @@ export function calculateWorkHoursAllocation(params: {
       subjectAcc[subject].ot150RawHours += ot150Raw;
       subjectAcc[subject].ot200RawHours += ot200Raw;
       subjectAcc[subject].lateOtOffsetHours += offset;
+      subjectAcc[subject].unpaidRegimeDeductedHours += unpaidRegimeDeducted;
       subjectAcc[subject].empIds.add(empKey);
+      subjectAcc[subject].employees.push(empDetail);
     }
 
     const matchesSubjectOnly = subjectFilter === 'ALL' || subject === subjectFilter;
-    if (matchesSubjectOnly) {
+    if (matchesSubjectOnly && (!normalizedDeptFilter || normalizeSearchKey(dept) === normalizedDeptFilter)) {
       if (!deptAccMap.has(dept)) deptAccMap.set(dept, createAcc());
       const dAcc = deptAccMap.get(dept)!;
       dAcc.adminRawHours += adminRaw;
       dAcc.ot150RawHours += ot150Raw;
       dAcc.ot200RawHours += ot200Raw;
       dAcc.lateOtOffsetHours += offset;
+      dAcc.unpaidRegimeDeductedHours += unpaidRegimeDeducted;
       dAcc.empIds.add(empKey);
+      dAcc.employees.push(empDetail);
     }
 
     if (matchesFilters(dept, subject)) {
@@ -787,6 +872,7 @@ export function calculateWorkHoursAllocation(params: {
       filteredAcc.ot150RawHours += ot150Raw;
       filteredAcc.ot200RawHours += ot200Raw;
       filteredAcc.lateOtOffsetHours += offset;
+      filteredAcc.unpaidRegimeDeductedHours += unpaidRegimeDeducted;
       filteredAcc.empIds.add(empKey);
     }
   };
@@ -803,6 +889,10 @@ export function calculateWorkHoursAllocation(params: {
     let empOt150Raw = 0;
     let empOt200Raw = 0;
     let empOffset = 0;
+    let empUnpaidDeducted = 0;
+    let empRegimeDeducted = 0;
+    let empLateRaw = 0;
+    let empLateUncompensated = 0;
 
     for (const isoDate of periodDates) {
       const rawOtHours = empOtMap?.get(isoDate)?.hours ?? 0;
@@ -820,19 +910,34 @@ export function calculateWorkHoursAllocation(params: {
       }
 
       // 1) Standard daily admin hours = 8h, minus ONLY unpaid_leave & regime_leave
-      let leaveFactor = 0;
+      let unpaidFactor = 0;
+      let regimeFactor = 0;
       for (const lv of empDeductedLeaves) {
         const s = normalizeDateIso(lv.startDate);
         const e = normalizeDateIso(lv.endDate) || s;
         if (!s || isoDate < s || isoDate > e) continue;
-        if (s === e && typeof lv.amount === 'number' && lv.amount > 0 && lv.amount < 1) {
-          leaveFactor += lv.amount;
+        const factor =
+          s === e && typeof lv.amount === 'number' && lv.amount > 0 && lv.amount < 1
+            ? lv.amount
+            : 1;
+        if (lv.type === 'unpaid_leave') {
+          unpaidFactor += factor;
         } else {
-          leaveFactor += 1;
+          regimeFactor += factor;
         }
       }
-      const clampedLeaveFactor = Math.min(1, Math.max(0, leaveFactor));
-      const standardAdminHours = 8 * (1 - clampedLeaveFactor);
+      const clampedUnpaidFactor = Math.min(1, Math.max(0, unpaidFactor));
+      const clampedTotalLeaveFactor = Math.min(
+        1,
+        Math.max(0, clampedUnpaidFactor + regimeFactor)
+      );
+      const clampedRegimeFactor = Math.max(
+        0,
+        clampedTotalLeaveFactor - clampedUnpaidFactor
+      );
+      const dayUnpaidDeducted = 8 * clampedUnpaidFactor;
+      const dayRegimeDeducted = 8 * clampedRegimeFactor;
+      const standardAdminHours = 8 * (1 - clampedTotalLeaveFactor);
 
       // 2) Late/early hours on exact day isoDate
       let lateHours = 0;
@@ -850,10 +955,15 @@ export function calculateWorkHoursAllocation(params: {
       const offsetHours = Math.min(lateHours, rawOtHours);
       const dayAdminHours = Math.max(0, standardAdminHours - lateHours + offsetHours);
       const dayOt150Hours = Math.max(0, rawOtHours - offsetHours);
+      const dayLateUncompensated = Math.max(0, standardAdminHours - dayAdminHours);
 
       empAdminRaw += dayAdminHours;
       empOt150Raw += dayOt150Hours;
       empOffset += offsetHours;
+      empUnpaidDeducted += dayUnpaidDeducted;
+      empRegimeDeducted += dayRegimeDeducted;
+      empLateRaw += lateHours;
+      empLateUncompensated += dayLateUncompensated;
     }
 
     // Handle any locked OT dates for this employee outside periodDates (if any exist in [startDate..endDate])
@@ -868,6 +978,38 @@ export function calculateWorkHoursAllocation(params: {
       });
     }
 
+    const totalUnpaidRegimeDeducted = roundTo(empUnpaidDeducted + empRegimeDeducted, 1);
+    const empOt150Conv = roundTo(empOt150Raw * 1.5, 1);
+    const empOt200Conv = roundTo(empOt200Raw * 2.0, 1);
+    const empAdminConv = roundTo(empAdminRaw * 1.0, 1);
+    const empTotalConv = roundTo(empAdminConv + empOt150Conv + empOt200Conv, 1);
+
+    const empDetail: EmployeeWorkHoursDetail = {
+      employeeId: emp.id,
+      employeeCode: emp.employeeCode || '—',
+      fullName: emp.fullName || 'Chưa rõ tên',
+      position: emp.position || 'Nhân viên',
+      department: dept,
+      adminHours: empAdminConv,
+      ot150RawHours: roundTo(empOt150Raw, 1),
+      ot150Hours: empOt150Conv,
+      ot200RawHours: roundTo(empOt200Raw, 1),
+      ot200Hours: empOt200Conv,
+      totalHours: empTotalConv,
+      unpaidDeductedHours: roundTo(empUnpaidDeducted, 1),
+      regimeDeductedHours: roundTo(empRegimeDeducted, 1),
+      unpaidRegimeDeductedHours: totalUnpaidRegimeDeducted,
+      lateRawHours: roundTo(empLateRaw, 1),
+      lateOtOffsetHours: roundTo(empOffset, 1),
+      lateUncompensatedHours: roundTo(empLateUncompensated, 1),
+      detailSummary: buildEmployeeDetailSummary({
+        unpaidDeductedHours: roundTo(empUnpaidDeducted, 1),
+        regimeDeductedHours: roundTo(empRegimeDeducted, 1),
+        lateOtOffsetHours: roundTo(empOffset, 1),
+        lateUncompensatedHours: roundTo(empLateUncompensated, 1),
+      }),
+    };
+
     addToBuckets(
       emp.id,
       dept,
@@ -875,25 +1017,61 @@ export function calculateWorkHoursAllocation(params: {
       empAdminRaw,
       empOt150Raw,
       empOt200Raw,
-      empOffset
+      empOffset,
+      totalUnpaidRegimeDeducted,
+      empDetail
     );
   }
 
   // Also include any locked OT records whose employee was not in activeEmployees
   otWinnersByMemberDate.forEach((dateMap, memberKey) => {
+    let extraOt150 = 0;
+    let extraOt200 = 0;
+    let meta: OtDayWinner | null = null;
     dateMap.forEach((winner, isoDate) => {
       if (winner.matchedActiveEmp) return;
-      const is200 = isHolidayOrSundayDate(isoDate);
-      addToBuckets(
-        memberKey,
-        winner.department || 'Chưa phân nhóm',
-        winner.subject,
-        0,
-        is200 ? 0 : winner.hours,
-        is200 ? winner.hours : 0,
-        0
-      );
+      meta = winner;
+      if (isHolidayOrSundayDate(isoDate)) {
+        extraOt200 += winner.hours;
+      } else {
+        extraOt150 += winner.hours;
+      }
     });
+    if (!meta || (extraOt150 === 0 && extraOt200 === 0)) return;
+    const sample: OtDayWinner = meta;
+    const ot150Conv = roundTo(extraOt150 * 1.5, 1);
+    const ot200Conv = roundTo(extraOt200 * 2.0, 1);
+    const detail: EmployeeWorkHoursDetail = {
+      employeeId: sample.empId,
+      employeeCode: sample.employeeCode,
+      fullName: sample.employeeName,
+      position: sample.position,
+      department: sample.department || 'Chưa phân nhóm',
+      adminHours: 0,
+      ot150RawHours: roundTo(extraOt150, 1),
+      ot150Hours: ot150Conv,
+      ot200RawHours: roundTo(extraOt200, 1),
+      ot200Hours: ot200Conv,
+      totalHours: roundTo(ot150Conv + ot200Conv, 1),
+      unpaidDeductedHours: 0,
+      regimeDeductedHours: 0,
+      unpaidRegimeDeductedHours: 0,
+      lateRawHours: 0,
+      lateOtOffsetHours: 0,
+      lateUncompensatedHours: 0,
+      detailSummary: 'Chỉ phát sinh tăng ca',
+    };
+    addToBuckets(
+      memberKey,
+      sample.department || 'Chưa phân nhóm',
+      sample.subject,
+      0,
+      extraOt150,
+      extraOt200,
+      0,
+      0,
+      detail
+    );
   });
 
   const overall = finalizeMetrics({
@@ -901,19 +1079,29 @@ export function calculateWorkHoursAllocation(params: {
     ot150RawHours: filteredAcc.ot150RawHours,
     ot200RawHours: filteredAcc.ot200RawHours,
     lateOtOffsetHours: filteredAcc.lateOtOffsetHours,
+    unpaidRegimeDeductedHours: filteredAcc.unpaidRegimeDeductedHours,
     employeeCount: filteredAcc.empIds.size,
     thresholds,
   });
+
+  const sortEmployees = (list: EmployeeWorkHoursDetail[]) =>
+    [...list].sort(
+      (a, b) =>
+        b.totalHours - a.totalHours ||
+        a.employeeCode.localeCompare(b.employeeCode, 'vi')
+    );
 
   const bySubject: WorkHoursBreakdownRow[] = [
     {
       key: 'MANAGER',
       label: 'Quản lý (관리자)',
+      employees: sortEmployees(subjectAcc.MANAGER.employees),
       ...finalizeMetrics({
         adminRawHours: subjectAcc.MANAGER.adminRawHours,
         ot150RawHours: subjectAcc.MANAGER.ot150RawHours,
         ot200RawHours: subjectAcc.MANAGER.ot200RawHours,
         lateOtOffsetHours: subjectAcc.MANAGER.lateOtOffsetHours,
+        unpaidRegimeDeductedHours: subjectAcc.MANAGER.unpaidRegimeDeductedHours,
         employeeCount: subjectAcc.MANAGER.empIds.size,
         thresholds,
       }),
@@ -921,11 +1109,13 @@ export function calculateWorkHoursAllocation(params: {
     {
       key: 'WORKER',
       label: 'Công nhân (작업자)',
+      employees: sortEmployees(subjectAcc.WORKER.employees),
       ...finalizeMetrics({
         adminRawHours: subjectAcc.WORKER.adminRawHours,
         ot150RawHours: subjectAcc.WORKER.ot150RawHours,
         ot200RawHours: subjectAcc.WORKER.ot200RawHours,
         lateOtOffsetHours: subjectAcc.WORKER.lateOtOffsetHours,
+        unpaidRegimeDeductedHours: subjectAcc.WORKER.unpaidRegimeDeductedHours,
         employeeCount: subjectAcc.WORKER.empIds.size,
         thresholds,
       }),
@@ -936,11 +1126,13 @@ export function calculateWorkHoursAllocation(params: {
     .map(([deptName, acc]) => ({
       key: deptName,
       label: deptName,
+      employees: sortEmployees(acc.employees),
       ...finalizeMetrics({
         adminRawHours: acc.adminRawHours,
         ot150RawHours: acc.ot150RawHours,
         ot200RawHours: acc.ot200RawHours,
         lateOtOffsetHours: acc.lateOtOffsetHours,
+        unpaidRegimeDeductedHours: acc.unpaidRegimeDeductedHours,
         employeeCount: acc.empIds.size,
         thresholds,
       }),

@@ -316,17 +316,45 @@ test('calculateWorkHoursAllocation applies 6-day Mon-Sat workweek, deducts unpai
   assert.equal(res.overall.ot150Alert, false);
   assert.equal(res.overall.ot200Alert, true);
 
-  // Breakdown checks
-  assert.equal(res.bySubject.length, 2);
-  const managerRow = res.bySubject.find((r) => r.key === 'MANAGER')!;
-  const workerRow = res.bySubject.find((r) => r.key === 'WORKER')!;
-  assert.equal(managerRow.adminHours, 46);
-  assert.equal(managerRow.ot150RawHours, 3);
-  assert.equal(managerRow.ot150Hours, 4.5);
-  assert.equal(managerRow.lateOtOffsetHours, 2);
-  assert.equal(workerRow.adminHours, 36);
-  assert.equal(workerRow.ot200RawHours, 10);
-  assert.equal(workerRow.ot200Hours, 20);
+  // Breakdown checks (byDepartment + per-employee drill-down)
+  const stDept = res.byDepartment.find((d) => d.key === 'ST')!;
+  const peDept = res.byDepartment.find((d) => d.key === 'PE')!;
+  assert.equal(stDept.employeeCount, 1);
+  assert.equal(stDept.adminHours, 46);
+  assert.equal(stDept.ot150RawHours, 3);
+  assert.equal(stDept.ot150Hours, 4.5);
+  assert.equal(stDept.lateOtOffsetHours, 2);
+  assert.equal(stDept.unpaidRegimeDeductedHours, 0);
+  assert.equal(stDept.employees.length, 1);
+  assert.equal(stDept.employees[0].employeeCode, 'NV01');
+  assert.equal(stDept.employees[0].lateOtOffsetHours, 2);
+  assert.equal(stDept.employees[0].lateUncompensatedHours, 2);
+  assert.ok(stDept.employees[0].detailSummary.includes('Bù muộn–OT: 2h'));
+  assert.ok(stDept.employees[0].detailSummary.includes('Muộn trừ HC: 2h'));
+
+  assert.equal(peDept.employeeCount, 1);
+  assert.equal(peDept.adminHours, 36);
+  assert.equal(peDept.unpaidRegimeDeductedHours, 12);
+  assert.equal(peDept.ot200RawHours, 10);
+  assert.equal(peDept.ot200Hours, 20);
+  assert.equal(peDept.employees.length, 1);
+  assert.equal(peDept.employees[0].unpaidDeductedHours, 8);
+  assert.equal(peDept.employees[0].regimeDeductedHours, 4);
+  assert.ok(peDept.employees[0].detailSummary.includes('Trừ KL: 8h'));
+  assert.ok(peDept.employees[0].detailSummary.includes('Trừ CĐ: 4h'));
+
+  // Configured groupNames appear even if no employees are assigned
+  const withEmptyGroup = calculateWorkHoursAllocation({
+    startDate: '2026-11-23',
+    endDate: '2026-11-29',
+    employees,
+    holidays: [],
+    leaveRecords: [],
+    overtimeForms: [],
+    groupNames: ['ST', 'PE', 'Văn Phòng'],
+    referenceTodayIso: '2026-12-02',
+  });
+  assert.equal(withEmptyGroup.byDepartment.some((d) => d.key === 'Văn Phòng' && d.employeeCount === 0), true);
 
   // Holiday (non-makeup) -> 0h admin & OT -> 200%, while makeup_work -> 8h admin & OT -> 150%
   const holidayTest = calculateWorkHoursAllocation({
@@ -402,6 +430,7 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
       ot150RawHours: 16.7,
       ot200RawHours: 2.5,
       lateOtOffsetHours: 0,
+      unpaidRegimeDeductedHours: 0,
       adminPct: 70,
       ot150Pct: 25,
       ot200Pct: 5,
@@ -432,6 +461,7 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
       ot150RawHours: m <= 11 ? 16.7 : 0,
       ot200RawHours: m <= 11 ? 2.5 : 0,
       lateOtOffsetHours: 0,
+      unpaidRegimeDeductedHours: 0,
       adminPct: m <= 11 ? 70 : 0,
       ot150Pct: m <= 11 ? 25 : 0,
       ot200Pct: m <= 11 ? 5 : 0,
