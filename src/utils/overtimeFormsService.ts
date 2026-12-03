@@ -3368,6 +3368,683 @@ export async function updateOvertimeFormInHistory(
   return updatedForm;
 }
 
+export interface ReplaceOvertimeFormFromExcelResult {
+  form: OvertimeFormWithItems;
+  replacedExisting: boolean;
+}
+
+/**
+ * Idempotent Excel import saver for a single date (`TC-YYYYMMDD`):
+ * 1. Checks Supabase for an existing `TC-YYYYMMDD` (or active form on `overtimeDate`).
+ *    - If locked, unlocks temporarily so items can be replaced.
+ * 2. Hard-deletes ALL old `overtime_form_items` belonging to that form (falling back
+ *    to soft-delete only if RLS restricts hard DELETE), ensuring zero duplicate or
+ *    accumulated records on repeated imports of the same Excel file.
+ * 3. Inserts ONLY the new deduplicated Excel items, updates header totals, and locks
+ *    the form (`is_locked = true`, `status = 'Đã chốt'`) for immediate KPI sync.
+ */
+export async function replaceOvertimeFormItemsFromExcel(
+  input: SaveOvertimeFormInput
+): Promise<ReplaceOvertimeFormFromExcelResult> {
+  const client = getOvertimeSupabaseClient();
+  const cleanDate = (input.overtimeDate || '').trim() || getLocalTodayIsoDate();
+  const knownSubGroups = input.knownSubGroups || [];
+  const departmentLabel = resolveOvertimeMainDepartment(
+    input.department || DEFAULT_OVERTIME_DEPARTMENT,
+    knownSubGroups
+  );
+
+  // 1. Find existing active form TC-YYYYMMDD, restore soft-deleted, or create shell
+  const shellRes = await createOrOpenOvertimeShell(cleanDate, {
+    department: departmentLabel,
+    knownSubGroups,
+  });
+  let targetForm = shellRes.form;
+  const replacedExisting = shellRes.action === 'opened_existing';
+
+  if (isOvertimeFormLocked(targetForm)) {
+    targetForm = await unlockOvertimeForm(targetForm);
+  }
+
+  // 2. Defensively deduplicate blocks so each employee in this date appears at most once per (date, employeeId, startTime, endTime)
+  const employeeMap = new Map(input.employees.map((e) => [e.id, e]));
+  const seenEmpSlotKeys = new Set<string>();
+  const dedupedBlocks: OvertimeBlockInput[] = [];
+  for (const blk of input.blocks) {
+    const bDate = (blk.overtimeDate || cleanDate).trim();
+    const uniqueParticipants = blk.participants.filter((p) => {
+      const slotKey = `${bDate}|${p.employeeId}|${p.startTime}|${p.endTime}`;
+      if (seenEmpSlotKeys.has(slotKey)) return false;
+      seenEmpSlotKeys.add(slotKey);
+      return true;
+    });
+    if (uniqueParticipants.length > 0) {
+      dedupedBlocks.push({
+        ...blk,
+        overtimeDate: bDate,
+        selectedEmployeeIds: uniqueParticipants.map((p) => p.employeeId),
+        participants: uniqueParticipants,
+      });
+    }
+  }
+
+  const sortedBlocks = sortOvertimeBlocksByStandardOrder(
+    dedupedBlocks,
+    cleanDate,
+    employeeMap
+  );
+
+  const updatedForm = buildUpdatedOvertimeForm(
+    { ...targetForm, items: [] },
+    {
+      ...input,
+      department: departmentLabel,
+      overtimeDate: cleanDate,
+      blocks: sortedBlocks,
+    }
+  );
+  const nowIso = updatedForm.updated_at || new Date().toISOString();
+
+  // 3. Wipe ALL old `overtime_form_items` of this form on Supabase before inserting fresh Excel rows
+  const hardDeleteRes = await client
+    .from('overtime_form_items')
+    .delete()
+    .eq('form_id', targetForm.id);
+
+  if (hardDeleteRes.error) {
+    const softDeleteRes = await client
+      .from('overtime_form_items')
+      .update({ deleted_at: nowIso })
+      .eq('form_id', targetForm.id)
+      .is('deleted_at', null);
+
+    if (softDeleteRes.error) {
+      throw softDeleteRes.error;
+    }
+  }
+
+  // 4. Update parent form header totals
+  const updateFormRes = await client
+    .from('overtime_forms')
+    .update({
+      department: updatedForm.department,
+      overtime_date: updatedForm.overtime_date,
+      total_blocks: updatedForm.total_blocks,
+      total_employees: updatedForm.total_participants,
+      total_hours: updatedForm.total_hours,
+      status: updatedForm.status,
+      updated_at: nowIso,
+    })
+    .eq('id', targetForm.id)
+    .is('deleted_at', null);
+
+  if (updateFormRes.error) {
+    throw updateFormRes.error;
+  }
+
+  // 5. Insert fresh items from Excel
+  if (updatedForm.items.length > 0) {
+    const insertedItemsRes = await client
+      .from('overtime_form_items')
+      .insert(
+        updatedForm.items.map((item) => ({
+          form_id: targetForm.id,
+          overtime_date: item.overtime_date,
+          block_order: item.block_order,
+          item_order: item.item_order,
+          block_id: item.block_id || `block-${item.block_order}`,
+          employee_id: UUID_REGEX.test(item.employee_id)
+            ? item.employee_id
+            : null,
+          employee_code: item.employee_code,
+          full_name: item.employee_name,
+          reason_vi: item.reason_vi,
+          reason_kr: item.reason_kr,
+          start_time: item.start_time,
+          end_time: item.end_time,
+        }))
+      )
+      .select('*');
+
+    if (insertedItemsRes.error) {
+      throw insertedItemsRes.error;
+    }
+  }
+
+  // 6. Lock form (`is_locked = true`, `status = 'Đã chốt'`) for KPI Bộ phận sync
+  const lockedForm = await lockOvertimeForm(targetForm.id);
+  return {
+    form: lockedForm,
+    replacedExisting,
+  };
+}
+
+export const OVERTIME_EXCEL_BATCH_SIZE = 5;
+export const OVERTIME_EXCEL_BATCH_MAX_RETRIES = 2;
+
+export interface OvertimeExcelBatchProgress {
+  completedForms: number;
+  totalForms: number;
+  batchIndex: number; // 1-indexed
+  totalBatches: number;
+  currentBatchCodes: string[];
+  retryAttempt?: number;
+  maxRetries?: number;
+}
+
+export interface BatchOvertimeFormEntryInput {
+  overtimeDate: string;
+  formCode?: string;
+  department?: string;
+  blocks: OvertimeBlockInput[];
+}
+
+export interface BatchReplaceOvertimeFormsInput {
+  forms: BatchOvertimeFormEntryInput[];
+  employees: Employee[];
+  knownSubGroups?: string[];
+  batchSize?: number;
+  maxRetries?: number;
+  onProgress?: (progress: OvertimeExcelBatchProgress) => void;
+  onBatchComplete?: (savedForms: OvertimeFormWithItems[]) => void;
+}
+
+export interface BatchReplaceOvertimeFormsResult {
+  savedForms: OvertimeFormWithItems[];
+  createdCount: number;
+  replacedCount: number;
+  totalParticipants: number;
+  totalHours: number;
+}
+
+export function chunkArray<T>(items: T[], chunkSize: number): T[][] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const safeSize = Math.max(1, Math.floor(chunkSize || 1));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += safeSize) {
+    chunks.push(items.slice(i, i + safeSize));
+  }
+  return chunks;
+}
+
+export function isRetryableBatchError(err: unknown): boolean {
+  if (!err) return true;
+  const record = err as {
+    code?: string;
+    status?: number;
+    message?: string;
+    isRlsError?: boolean;
+  };
+  if (record.isRlsError) return false;
+  const code = String(record.code || '').toUpperCase();
+  if (
+    code === '42501' ||
+    code === 'FORM_LOCKED' ||
+    code === '22P02' ||
+    code === '23502'
+  ) {
+    return false;
+  }
+  const msg = String(
+    record.message || (err instanceof Error ? err.message : String(err))
+  ).toLowerCase();
+  if (msg.includes('row-level security') || msg.includes('permission denied')) {
+    return false;
+  }
+  return true;
+}
+
+export async function executeBatchWithRetry<T>(
+  task: (attempt: number) => Promise<T>,
+  options?: {
+    maxRetries?: number;
+    baseDelayMs?: number;
+    onRetry?: (retryAttempt: number, maxRetries: number, err: unknown) => void;
+  }
+): Promise<T> {
+  const maxRetries = Math.max(
+    0,
+    options?.maxRetries ?? OVERTIME_EXCEL_BATCH_MAX_RETRIES
+  );
+  const baseDelayMs = Math.max(0, options?.baseDelayMs ?? 600);
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      return await task(attempt);
+    } catch (err) {
+      lastError = err;
+      const canRetry = attempt < maxRetries && isRetryableBatchError(err);
+      if (!canRetry) {
+        throw err;
+      }
+      const nextRetryNumber = attempt + 1;
+      options?.onRetry?.(nextRetryNumber, maxRetries, err);
+      if (baseDelayMs > 0) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, baseDelayMs * nextRetryNumber)
+        );
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+/**
+ * High-throughput, idempotent batch importer for large Overtime Excel files (>800 rows / 30-40+ forms):
+ * - Splits `TC-YYYYMMDD` forms into batches of max 5 forms (`batchSize = 5`).
+ * - Each batch automatically retries up to 2 times on transient network/timeout errors.
+ * - Within each batch:
+ *   1. Batch-looks up existing `overtime_forms` by `form_code` / active `overtime_date`.
+ *   2. Batch-deletes ALL old `overtime_form_items` for every existing `form_id` in the batch.
+ *   3. Batch-upserts `overtime_forms` with `is_locked = true` and `status = 'Đã chốt'`.
+ *   4. Bulk-inserts all fresh deduplicated `overtime_form_items` (chunked at 250 items/POST).
+ */
+export async function batchReplaceOvertimeFormsFromExcel(
+  input: BatchReplaceOvertimeFormsInput
+): Promise<BatchReplaceOvertimeFormsResult> {
+  const allFormsInput = input.forms || [];
+  if (allFormsInput.length === 0) {
+    return {
+      savedForms: [],
+      createdCount: 0,
+      replacedCount: 0,
+      totalParticipants: 0,
+      totalHours: 0,
+    };
+  }
+
+  const client = getOvertimeSupabaseClient();
+  const knownSubGroups = input.knownSubGroups || [];
+  const employeeMap = new Map(input.employees.map((e) => [e.id, e]));
+  const batchSize = Math.max(
+    1,
+    input.batchSize ?? OVERTIME_EXCEL_BATCH_SIZE
+  );
+  const maxRetries = Math.max(
+    0,
+    input.maxRetries ?? OVERTIME_EXCEL_BATCH_MAX_RETRIES
+  );
+
+  const batches = chunkArray(allFormsInput, batchSize);
+  const totalForms = allFormsInput.length;
+  const totalBatches = batches.length;
+
+  const allSavedForms: OvertimeFormWithItems[] = [];
+  let createdCount = 0;
+  let replacedCount = 0;
+  let completedForms = 0;
+
+  for (let bIdx = 0; bIdx < batches.length; bIdx += 1) {
+    const batch = batches[bIdx];
+    const batchNumber = bIdx + 1;
+    const batchCodes = batch.map((entry) =>
+      generateOvertimeFormCode((entry.overtimeDate || '').trim())
+    );
+
+    input.onProgress?.({
+      completedForms,
+      totalForms,
+      batchIndex: batchNumber,
+      totalBatches,
+      currentBatchCodes: batchCodes,
+    });
+
+    const batchOutcome = await executeBatchWithRetry(
+      async () => {
+        const nowIso = new Date().toISOString();
+        const normalizedEntries = batch.map((entry) => {
+          const cleanDate =
+            (entry.overtimeDate || '').trim() || getLocalTodayIsoDate();
+          const canonicalCode = generateOvertimeFormCode(cleanDate);
+          const departmentLabel = resolveOvertimeMainDepartment(
+            entry.department || DEFAULT_OVERTIME_DEPARTMENT,
+            knownSubGroups
+          );
+
+          // Defensively deduplicate blocks by (date, employeeId, startTime, endTime)
+          const seenSlotKeys = new Set<string>();
+          const dedupedBlocks: OvertimeBlockInput[] = [];
+          for (const blk of entry.blocks) {
+            const bDate = (blk.overtimeDate || cleanDate).trim();
+            const uniqueParticipants = blk.participants.filter((p) => {
+              const slotKey = `${bDate}|${p.employeeId}|${p.startTime}|${p.endTime}`;
+              if (seenSlotKeys.has(slotKey)) return false;
+              seenSlotKeys.add(slotKey);
+              return true;
+            });
+            if (uniqueParticipants.length > 0) {
+              dedupedBlocks.push({
+                ...blk,
+                overtimeDate: bDate,
+                selectedEmployeeIds: uniqueParticipants.map(
+                  (p) => p.employeeId
+                ),
+                participants: uniqueParticipants,
+              });
+            }
+          }
+
+          const sortedBlocks = sortOvertimeBlocksByStandardOrder(
+            dedupedBlocks,
+            cleanDate,
+            employeeMap
+          );
+
+          return {
+            cleanDate,
+            canonicalCode,
+            departmentLabel,
+            sortedBlocks,
+          };
+        });
+
+        const codesToQuery = Array.from(
+          new Set(normalizedEntries.map((e) => e.canonicalCode))
+        );
+        const datesToQuery = Array.from(
+          new Set(normalizedEntries.map((e) => e.cleanDate))
+        );
+
+        // 1. Batch lookup existing forms on Supabase (by canonical TC-YYYYMMDD and active date)
+        const [byCodeRes, byDateRes] = await Promise.all([
+          client
+            .from('overtime_forms')
+            .select('*')
+            .in('form_code', codesToQuery),
+          client
+            .from('overtime_forms')
+            .select('*')
+            .is('deleted_at', null)
+            .in('overtime_date', datesToQuery),
+        ]);
+
+        if (byCodeRes.error) throw byCodeRes.error;
+        if (byDateRes.error) throw byDateRes.error;
+
+        const rowsByCode = new Map<string, SupabaseOvertimeFormRow>();
+        for (const r of (byCodeRes.data || []) as SupabaseOvertimeFormRow[]) {
+          const prev = rowsByCode.get(r.form_code);
+          // Prefer active row over soft-deleted row
+          if (!prev || (prev.deleted_at && !r.deleted_at)) {
+            rowsByCode.set(r.form_code, r);
+          }
+        }
+
+        const activeRowsByDate = new Map<string, SupabaseOvertimeFormRow[]>();
+        for (const r of (byDateRes.data || []) as SupabaseOvertimeFormRow[]) {
+          const dt = (r.overtime_date || '').trim();
+          const list = activeRowsByDate.get(dt) ?? [];
+          list.push(r);
+          activeRowsByDate.set(dt, list);
+        }
+
+        const existingIdsToClear = new Set<string>();
+        let batchReplaced = 0;
+        let batchCreated = 0;
+
+        const preparedForms = normalizedEntries.map((entry) => {
+          const byCodeRow = rowsByCode.get(entry.canonicalCode);
+          const activeDateRows = activeRowsByDate.get(entry.cleanDate) || [];
+          const matchedRow =
+            (byCodeRow && !byCodeRow.deleted_at ? byCodeRow : undefined) ||
+            activeDateRows[0] ||
+            byCodeRow;
+
+          const isActiveExisting = Boolean(matchedRow && !matchedRow.deleted_at);
+          if (isActiveExisting) {
+            batchReplaced += 1;
+          } else {
+            batchCreated += 1;
+          }
+
+          if (matchedRow?.id) {
+            existingIdsToClear.add(matchedRow.id);
+          }
+
+          const formId =
+            matchedRow?.id ||
+            (typeof crypto !== 'undefined' &&
+            typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `ot-form-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+
+          const seedForm: OvertimeFormWithItems = {
+            id: formId,
+            form_code: entry.canonicalCode,
+            department: entry.departmentLabel,
+            overtime_date: entry.cleanDate,
+            overtime_dates: [entry.cleanDate],
+            total_blocks: 0,
+            total_participants: 0,
+            total_hours: 0,
+            status: 'Đã chốt',
+            is_locked: true,
+            created_by: matchedRow?.created_by ?? null,
+            created_at: matchedRow?.created_at || nowIso,
+            updated_at: nowIso,
+            deleted_at: null,
+            items: [],
+          };
+
+          const built = buildUpdatedOvertimeForm(seedForm, {
+            department: entry.departmentLabel,
+            overtimeDate: entry.cleanDate,
+            blocks: entry.sortedBlocks,
+            employees: input.employees,
+            knownSubGroups,
+          });
+
+          return {
+            formId,
+            canonicalCode: entry.canonicalCode,
+            built,
+            createdBy: matchedRow?.created_by ?? null,
+          };
+        });
+
+        // 2. Batch wipe ALL old `overtime_form_items` for matched existing form IDs in this batch
+        const idsToClearArr = Array.from(existingIdsToClear);
+        if (idsToClearArr.length > 0) {
+          const hardDelRes = await client
+            .from('overtime_form_items')
+            .delete()
+            .in('form_id', idsToClearArr);
+
+          if (hardDelRes.error) {
+            const softDelRes = await client
+              .from('overtime_form_items')
+              .update({ deleted_at: nowIso })
+              .in('form_id', idsToClearArr)
+              .is('deleted_at', null);
+
+            if (softDelRes.error) {
+              throw softDelRes.error;
+            }
+          }
+        }
+
+        // 3. Batch upsert `overtime_forms` with `is_locked = true` & `status = 'Đã chốt'`
+        const baseHeaderPayloads = preparedForms.map((pf) => ({
+          id: pf.formId,
+          form_code: pf.canonicalCode,
+          department: pf.built.department,
+          overtime_date: pf.built.overtime_date,
+          total_blocks: pf.built.total_blocks,
+          total_employees: pf.built.total_participants,
+          total_hours: pf.built.total_hours,
+          status: 'Đã chốt',
+          created_by: pf.createdBy,
+          deleted_at: null,
+          updated_at: nowIso,
+        }));
+
+        let upsertRes = await client
+          .from('overtime_forms')
+          .upsert(
+            baseHeaderPayloads.map((p) => ({ ...p, is_locked: true })),
+            { onConflict: 'id' }
+          )
+          .select('*');
+
+        if (upsertRes.error && isUndefinedColumnError(upsertRes.error)) {
+          upsertRes = await client
+            .from('overtime_forms')
+            .upsert(baseHeaderPayloads, { onConflict: 'id' })
+            .select('*');
+        }
+
+        if (upsertRes.error) {
+          const code = upsertRes.error.code;
+          const isRls =
+            code === '42501' ||
+            upsertRes.error.message
+              .toLowerCase()
+              .includes('row-level security');
+          if (isRls) {
+            throw new OvertimeSupabaseActionError(
+              'Supabase RLS đang chặn lưu/chốt hàng loạt trên bảng overtime_forms (lỗi 42501). Vui lòng chạy mã SQL chuẩn hóa trên Supabase.',
+              code,
+              true
+            );
+          }
+          throw upsertRes.error;
+        }
+
+        // 4. Bulk insert all fresh `overtime_form_items` for the batch (sub-chunked at 250 items/POST)
+        const allItemPayloads = preparedForms.flatMap((pf) =>
+          pf.built.items.map((item) => ({
+            form_id: pf.formId,
+            overtime_date: item.overtime_date,
+            block_order: item.block_order,
+            item_order: item.item_order,
+            block_id: item.block_id || `block-${item.block_order}`,
+            employee_id: UUID_REGEX.test(item.employee_id)
+              ? item.employee_id
+              : null,
+            employee_code: item.employee_code,
+            full_name: item.employee_name,
+            reason_vi: item.reason_vi,
+            reason_kr: item.reason_kr,
+            start_time: item.start_time,
+            end_time: item.end_time,
+          }))
+        );
+
+        const insertedItemRows: SupabaseOvertimeFormItemRow[] = [];
+        for (const itemChunk of chunkArray(allItemPayloads, 250)) {
+          const insertItemsRes = await client
+            .from('overtime_form_items')
+            .insert(itemChunk)
+            .select('*');
+
+          if (insertItemsRes.error) {
+            throw insertItemsRes.error;
+          }
+          if (insertItemsRes.data && insertItemsRes.data.length > 0) {
+            insertedItemRows.push(
+              ...(insertItemsRes.data as SupabaseOvertimeFormItemRow[])
+            );
+          }
+        }
+
+        // 5. Hydrate all saved forms directly from batch response (zero extra SELECTs)
+        const itemsByFormId = new Map<string, OvertimeFormItemRecord[]>();
+        for (const rawItem of insertedItemRows) {
+          const mapped = mapSupabaseItemRow(rawItem);
+          const list = itemsByFormId.get(mapped.form_id) ?? [];
+          list.push(mapped);
+          itemsByFormId.set(mapped.form_id, list);
+        }
+
+        const upsertedRowById = new Map<string, SupabaseOvertimeFormRow>(
+          ((upsertRes.data || []) as SupabaseOvertimeFormRow[]).map((r) => [
+            r.id,
+            r,
+          ])
+        );
+
+        const hydratedBatchForms: OvertimeFormWithItems[] = preparedForms.map(
+          (pf) => {
+            const dbRow = upsertedRowById.get(pf.formId);
+            const dbItems = itemsByFormId.get(pf.formId) ?? pf.built.items;
+            const hydrated = dbRow
+              ? hydrateOvertimeFormRow(dbRow, dbItems)
+              : { ...pf.built, items: dbItems };
+            return {
+              ...hydrated,
+              is_locked: true,
+              status: 'Đã chốt',
+            };
+          }
+        );
+
+        // Sync local cache cleanly
+        for (const saved of hydratedBatchForms) {
+          clearLocalUpdatedForm(saved.id);
+        }
+        const savedIdSet = new Set(hydratedBatchForms.map((f) => f.id));
+        const existingLocal = readLocalForms(false).filter(
+          (f) => !savedIdSet.has(f.id)
+        );
+        writeLocalForms([...hydratedBatchForms, ...existingLocal]);
+
+        return {
+          forms: hydratedBatchForms,
+          created: batchCreated,
+          replaced: batchReplaced,
+        };
+      },
+      {
+        maxRetries,
+        baseDelayMs: 650,
+        onRetry: (retryAttempt, totalRetries) => {
+          input.onProgress?.({
+            completedForms,
+            totalForms,
+            batchIndex: batchNumber,
+            totalBatches,
+            currentBatchCodes: batchCodes,
+            retryAttempt,
+            maxRetries: totalRetries,
+          });
+        },
+      }
+    );
+
+    allSavedForms.push(...batchOutcome.forms);
+    createdCount += batchOutcome.created;
+    replacedCount += batchOutcome.replaced;
+    completedForms += batch.length;
+
+    input.onBatchComplete?.(batchOutcome.forms);
+    input.onProgress?.({
+      completedForms,
+      totalForms,
+      batchIndex: batchNumber,
+      totalBatches,
+      currentBatchCodes: batchCodes,
+    });
+  }
+
+  const totalParticipants = allSavedForms.reduce(
+    (sum, f) => sum + (f.total_participants || f.items.length || 0),
+    0
+  );
+  const totalHours = Number(
+    allSavedForms.reduce((sum, f) => sum + (f.total_hours || 0), 0).toFixed(2)
+  );
+
+  return {
+    savedForms: allSavedForms,
+    createdCount,
+    replacedCount,
+    totalParticipants,
+    totalHours,
+  };
+}
+
 /**
  * Locks an overtime form ("Chốt phiếu"): sets `is_locked = true` and `status = 'Đã chốt'`
  * in Supabase (`overtime_forms`), gracefully falling back to `status = 'Đã chốt'` if `is_locked`

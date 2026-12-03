@@ -16,6 +16,7 @@ import {
 import { formatDateToFormStyle } from '../../../utils/overtimeExportService';
 import {
   applyRealtimeGlossaryPayload,
+  batchReplaceOvertimeFormsFromExcel,
   createOrOpenOvertimeShell,
   DEFAULT_OVERTIME_DEPARTMENT,
   fetchActiveLeaveRecordsForOvertimeCheck,
@@ -28,7 +29,10 @@ import {
   isOvertimeFormLocked,
   lockOvertimeForm,
   normalizeTargetGroups,
+  OVERTIME_EXCEL_BATCH_MAX_RETRIES,
+  OVERTIME_EXCEL_BATCH_SIZE,
   OvertimeBlockInput,
+  OvertimeExcelBatchProgress,
   OvertimeFormWithItems,
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
@@ -633,89 +637,55 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
 
   const handleImportExcelForms = async (
     groupedForms: GroupedOvertimeImportForm[],
-    onProgress?: (current: number, total: number, formCode: string) => void
+    onProgress?: (progress: OvertimeExcelBatchProgress) => void
   ) => {
     if (!groupedForms || groupedForms.length === 0) return;
 
-    let importedFormsCount = 0;
-    let importedParticipants = 0;
-    let importedHours = 0;
-
-    for (let idx = 0; idx < groupedForms.length; idx += 1) {
-      const gf = groupedForms[idx];
-      onProgress?.(idx + 1, groupedForms.length, gf.formCode);
-
-      const shellRes = await createOrOpenOvertimeShell(gf.overtimeDate, {
-        department: DEFAULT_OVERTIME_DEPARTMENT,
-        knownSubGroups,
-      });
-      let targetForm = shellRes.form;
-
-      // If an active form on this date was previously locked, unlock briefly to merge imported items
-      if (isOvertimeFormLocked(targetForm)) {
-        targetForm = await unlockOvertimeForm(targetForm);
-      }
-
-      const existingBlocks = reconstructBlocksFromItems(
-        targetForm.items || [],
-        employees
-      );
-
-      // Avoid duplicating identical (employeeId + startTime + endTime + date) entries on re-import
-      const existingKeys = new Set<string>();
-      for (const blk of existingBlocks) {
-        const bDate = (blk.overtimeDate || gf.overtimeDate).trim();
-        for (const p of blk.participants) {
-          existingKeys.add(`${bDate}|${p.employeeId}|${p.startTime}|${p.endTime}`);
-        }
-      }
-
-      const filteredNewBlocks: OvertimeBlockInput[] = [];
-      for (const blk of gf.blocks) {
-        const bDate = (blk.overtimeDate || gf.overtimeDate).trim();
-        const uniqueParticipants = blk.participants.filter((p) => {
-          const k = `${bDate}|${p.employeeId}|${p.startTime}|${p.endTime}`;
-          if (existingKeys.has(k)) return false;
-          existingKeys.add(k);
-          return true;
-        });
-        if (uniqueParticipants.length > 0) {
-          filteredNewBlocks.push({
-            ...blk,
-            selectedEmployeeIds: uniqueParticipants.map((p) => p.employeeId),
-            participants: uniqueParticipants,
-          });
-        }
-      }
-
-      const combinedBlocks = sortOvertimeBlocksByStandardOrder(
-        [...existingBlocks, ...filteredNewBlocks],
-        gf.overtimeDate,
-        employeeMap
-      );
-
-      const updatedForm = await updateOvertimeFormInHistory(targetForm, {
-        department: DEFAULT_OVERTIME_DEPARTMENT,
+    const result = await batchReplaceOvertimeFormsFromExcel({
+      forms: groupedForms.map((gf) => ({
         overtimeDate: gf.overtimeDate,
-        blocks: combinedBlocks,
-        employees,
-        knownSubGroups,
-      });
+        formCode: gf.formCode,
+        department: gf.department || DEFAULT_OVERTIME_DEPARTMENT,
+        blocks: gf.blocks,
+      })),
+      employees,
+      knownSubGroups,
+      batchSize: OVERTIME_EXCEL_BATCH_SIZE,
+      maxRetries: OVERTIME_EXCEL_BATCH_MAX_RETRIES,
+      onProgress,
+      onBatchComplete: (savedBatchForms) => {
+        if (!savedBatchForms.length) return;
+        setForms((prev) => {
+          const byId = new Map(prev.map((f) => [f.id, f]));
+          const nextForms = [...prev];
+          for (const saved of savedBatchForms) {
+            if (byId.has(saved.id)) {
+              const idx = nextForms.findIndex((f) => f.id === saved.id);
+              if (idx >= 0) nextForms[idx] = saved;
+            } else {
+              nextForms.unshift(saved);
+            }
+            byId.set(saved.id, saved);
+          }
+          return nextForms;
+        });
+      },
+    });
 
-      const lockedForm = await lockOvertimeForm(updatedForm.id);
-      upsertFormInState(lockedForm);
-
-      importedFormsCount += 1;
-      importedParticipants += gf.totalParticipants;
-      importedHours += gf.totalHours;
-    }
+    const totalForms = result.createdCount + result.replacedCount;
+    const modeDetail =
+      result.replacedCount > 0 && result.createdCount > 0
+        ? ` (${result.createdCount} tạo mới, ${result.replacedCount} ghi đè phiếu cũ)`
+        : result.replacedCount > 0
+        ? ` (ghi đè ${result.replacedCount} phiếu cũ — không trùng lặp)`
+        : '';
 
     onShowToast?.(
-      `Đã nhập & chốt ${importedFormsCount} phiếu tăng ca (${formatNumberVN(
-        importedParticipants
+      `Đã nhập & chốt ${totalForms} phiếu tăng ca${modeDetail} • ${formatNumberVN(
+        result.totalParticipants
       )} lượt • ${formatNumberVN(
-        Number(importedHours.toFixed(2))
-      )} giờ) lên Supabase — đã đồng bộ vào KPI Bộ phận.`
+        Number(result.totalHours.toFixed(2))
+      )} giờ — đã đồng bộ vào KPI Bộ phận.`
     );
   };
 

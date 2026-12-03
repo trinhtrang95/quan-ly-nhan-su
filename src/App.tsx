@@ -53,6 +53,7 @@ import {
   updateEmployeeInSupabase,
   updateEmployeeShortNameInSupabase,
   updateLeaveLogInSupabase,
+  upsertLeaveLogsInSupabase,
 } from './services/hrService';
 import {
   clearAllDataInSupabase,
@@ -1499,6 +1500,43 @@ function AppContent() {
     }
   };
 
+  const handleImportExcelLeaveRecords = async (
+    recList: Omit<LeaveRecord, 'id'>[]
+  ) => {
+    if (recList.length === 0) return;
+    const empMap = new Map<string, Employee>(employees.map((e) => [e.id, e]));
+    const { inserted, updated } = await upsertLeaveLogsInSupabase(
+      recList,
+      empMap
+    );
+
+    setRecords((prev) => {
+      const updatedMap = new Map<string, LeaveRecord>(
+        updated.map((r) => [r.id, r])
+      );
+      const insertedIdSet = new Set(inserted.map((r) => r.id));
+      const mergedPrev = prev
+        .filter((r) => !insertedIdSet.has(r.id))
+        .map((r) => updatedMap.get(r.id) ?? r);
+      return [...inserted, ...mergedPrev];
+    });
+
+    const total = inserted.length + updated.length;
+    if (inserted.length > 0 && updated.length > 0) {
+      showToast(
+        `Đã đồng bộ ${total} đơn từ Excel lên Supabase (${inserted.length} thêm mới, ${updated.length} cập nhật ghi đè — không trùng lặp).`
+      );
+    } else if (updated.length > 0) {
+      showToast(
+        `Đã cập nhật ghi đè ${updated.length} đơn đã có trên Supabase (không tạo bản ghi trùng lặp).`
+      );
+    } else {
+      showToast(
+        `Đã nhập mới ${inserted.length} đơn từ Excel lên Supabase Cloud.`
+      );
+    }
+  };
+
   const handleDeleteLeaveRecord = async (rec: LeaveRecord) => {
     if (!isAdmin) return;
     localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
@@ -2036,7 +2074,7 @@ function AppContent() {
                 onOpenBulkRecord={() => {
                   setIsBulkLeaveModalOpen(true);
                 }}
-                onBulkImportRecords={handleBulkSaveLeaveRecords}
+                onBulkImportRecords={handleImportExcelLeaveRecords}
                 onOpenEditRecord={(rec) => {
                   if (!isAdmin) return;
                   setLeaveDefaultDate(undefined);

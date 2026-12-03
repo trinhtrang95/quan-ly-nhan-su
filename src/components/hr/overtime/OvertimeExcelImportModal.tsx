@@ -1,18 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   Loader2,
   Lock,
+  RefreshCw,
   Upload,
   X,
 } from 'lucide-react';
 import { Employee } from '../../../types/hr';
 import {
+  formatOvertimeFormCodeDisplay,
+  OvertimeFormWithItems,
+} from '../../../services/hrService';
+import {
   downloadOvertimeImportTemplate,
   GroupedOvertimeImportForm,
+  OVERTIME_EXCEL_BATCH_SIZE,
+  OvertimeExcelBatchProgress,
   OvertimeExcelParseResult,
   parseOvertimeExcelArrayBuffer,
 } from '../../../utils/overtimeExcelImport';
@@ -24,22 +32,26 @@ import {
 import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 import { formatIsoToDDMMYYYY } from '../../../utils/leaveExcelImport';
 
+const PREVIEW_ROW_PAGE_SIZE = 200;
+
 interface OvertimeExcelImportModalProps {
   isOpen: boolean;
   employees: Employee[];
+  existingForms?: OvertimeFormWithItems[];
   workShifts?: WorkShift[];
   companyHolidays?: CompanyHoliday[];
   overtimeSettings?: OvertimeSettings;
   onClose: () => void;
   onImportForms: (
     groupedForms: GroupedOvertimeImportForm[],
-    onProgress?: (current: number, total: number, formCode: string) => void
+    onProgress?: (progress: OvertimeExcelBatchProgress) => void
   ) => Promise<void>;
 }
 
 export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> = ({
   isOpen,
   employees,
+  existingForms = [],
   workShifts,
   companyHolidays,
   overtimeSettings,
@@ -53,7 +65,8 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
   const [showErrorsOnly, setShowErrorsOnly] = useState<boolean>(false);
   const [isDownloadingTemplate, setIsDownloadingTemplate] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
-  const [progressText, setProgressText] = useState<string>('');
+  const [batchProgress, setBatchProgress] = useState<OvertimeExcelBatchProgress | null>(null);
+  const [visibleRowLimit, setVisibleRowLimit] = useState<number>(PREVIEW_ROW_PAGE_SIZE);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,7 +75,8 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
     setParseResult(null);
     setPreviewTab('forms');
     setShowErrorsOnly(false);
-    setProgressText('');
+    setBatchProgress(null);
+    setVisibleRowLimit(PREVIEW_ROW_PAGE_SIZE);
     setSaveError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, [isOpen]);
@@ -75,6 +89,38 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, isSaving, onClose]);
+
+  const existingFormCodeSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const f of existingForms) {
+      if (f.deleted_at) continue;
+      const code = formatOvertimeFormCodeDisplay(f.form_code);
+      if (code) set.add(code);
+      if (f.overtime_date) {
+        set.add(`TC-${f.overtime_date.replace(/-/g, '')}`);
+      }
+    }
+    return set;
+  }, [existingForms]);
+
+  const overwriteFormCount = useMemo(() => {
+    if (!parseResult) return 0;
+    return parseResult.groupedForms.filter((gf) =>
+      existingFormCodeSet.has(gf.formCode)
+    ).length;
+  }, [parseResult, existingFormCodeSet]);
+
+  const displayedRows = useMemo(() => {
+    if (!parseResult) return [];
+    return showErrorsOnly
+      ? parseResult.rows.filter((r) => r.errors.length > 0 || r.isDuplicate)
+      : parseResult.rows;
+  }, [parseResult, showErrorsOnly]);
+
+  const visibleRows = useMemo(
+    () => displayedRows.slice(0, visibleRowLimit),
+    [displayedRows, visibleRowLimit]
+  );
 
   if (!isOpen) return null;
 
@@ -100,17 +146,28 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
     });
     setParseResult(parsed);
     setShowErrorsOnly(false);
+    setVisibleRowLimit(PREVIEW_ROW_PAGE_SIZE);
     setPreviewTab(parsed.errorCount > 0 ? 'rows' : 'forms');
   };
 
   const handleConfirmImport = async () => {
     if (!parseResult || parseResult.groupedForms.length === 0) return;
+    const totalForms = parseResult.groupedForms.length;
+    const totalBatches = Math.max(1, Math.ceil(totalForms / OVERTIME_EXCEL_BATCH_SIZE));
     setIsSaving(true);
     setSaveError(null);
-    setProgressText(`Đang lưu 0/${parseResult.groupedForms.length} phiếu...`);
+    setBatchProgress({
+      completedForms: 0,
+      totalForms,
+      batchIndex: 1,
+      totalBatches,
+      currentBatchCodes: parseResult.groupedForms
+        .slice(0, OVERTIME_EXCEL_BATCH_SIZE)
+        .map((gf) => gf.formCode),
+    });
     try {
-      await onImportForms(parseResult.groupedForms, (current, total, code) => {
-        setProgressText(`Đang lưu & chốt phiếu ${current}/${total} (${code})...`);
+      await onImportForms(parseResult.groupedForms, (progress) => {
+        setBatchProgress(progress);
       });
       onClose();
     } catch (err) {
@@ -121,15 +178,16 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
       );
     } finally {
       setIsSaving(false);
-      setProgressText('');
+      setBatchProgress(null);
     }
   };
 
-  const displayedRows = parseResult
-    ? showErrorsOnly
-      ? parseResult.rows.filter((r) => r.errors.length > 0)
-      : parseResult.rows
-    : [];
+  const progressPercent = batchProgress && batchProgress.totalForms > 0
+    ? Math.min(100, Math.round((batchProgress.completedForms / batchProgress.totalForms) * 100))
+    : 0;
+  const plannedBatchCount = parseResult
+    ? Math.ceil(parseResult.groupedForms.length / OVERTIME_EXCEL_BATCH_SIZE)
+    : 0;
 
   return (
     <div
@@ -268,6 +326,15 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Hợp lệ: {parseResult.validCount} dòng
                   </span>
+                  {parseResult.duplicateCount > 0 && (
+                    <span
+                      data-testid="overtime-excel-duplicate-badge"
+                      className="inline-flex items-center gap-1 font-bold text-amber-700"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Đã lọc trùng: {parseResult.duplicateCount} dòng
+                    </span>
+                  )}
                   {parseResult.errorCount > 0 && (
                     <span className="inline-flex items-center gap-1 font-bold text-rose-600">
                       <AlertCircle className="w-3.5 h-3.5" />
@@ -304,21 +371,55 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
                     </button>
                   </div>
 
-                  {previewTab === 'rows' && parseResult.errorCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowErrorsOnly((prev) => !prev)}
-                      className={`h-7 px-2 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                        showErrorsOnly
-                          ? 'bg-rose-600 text-white border-rose-600'
-                          : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
-                      }`}
-                    >
-                      Lỗi ({parseResult.errorCount})
-                    </button>
-                  )}
+                  {previewTab === 'rows' &&
+                    (parseResult.errorCount > 0 || parseResult.duplicateCount > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowErrorsOnly((prev) => !prev);
+                          setVisibleRowLimit(PREVIEW_ROW_PAGE_SIZE);
+                        }}
+                        className={`h-7 px-2 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          showErrorsOnly
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                        }`}
+                      >
+                        Lỗi/Trùng ({parseResult.errorCount + parseResult.duplicateCount})
+                      </button>
+                    )}
                 </div>
               </div>
+
+              {/* Duplicate / Overwrite Warning Banner */}
+              {(parseResult.duplicateCount > 0 || overwriteFormCount > 0) && (
+                <div
+                  data-testid="overtime-excel-duplicate-warning"
+                  className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 space-y-1"
+                >
+                  {parseResult.duplicateCount > 0 && (
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        Đã tự động loại bỏ{' '}
+                        <strong className="font-bold">
+                          {parseResult.duplicateCount} dòng trùng lặp
+                        </strong>{' '}
+                        trong file Excel (cùng <em>Ngày tăng ca + Mã NV + Khung giờ</em>) để tránh cộng dồn giờ tăng ca.
+                      </span>
+                    </div>
+                  )}
+                  {overwriteFormCount > 0 && (
+                    <div className="flex items-start gap-2">
+                      <RefreshCw className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        Có <strong className="font-bold">{overwriteFormCount} mã phiếu</strong> đã tồn tại trên hệ thống — khi xác nhận sẽ{' '}
+                        <strong>xóa sạch chi tiết cũ và ghi đè theo file Excel mới</strong> (không nhân đôi dữ liệu).
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Preview Table */}
               <div className="rounded-xl border border-slate-200 overflow-hidden">
@@ -344,38 +445,49 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
                             </td>
                           </tr>
                         ) : (
-                          parseResult.groupedForms.map((gf, idx) => (
-                            <tr
-                              key={gf.formCode}
-                              data-testid={`overtime-excel-group-${gf.formCode}`}
-                              className="hover:bg-slate-50"
-                            >
-                              <td className="py-2 px-3 text-center font-mono text-slate-500">
-                                {idx + 1}
-                              </td>
-                              <td className="py-2 px-3 font-mono font-bold text-[#14539E] whitespace-nowrap">
-                                {gf.formCode}
-                              </td>
-                              <td className="py-2 px-3 text-center font-mono text-slate-800 whitespace-nowrap">
-                                {formatIsoToDDMMYYYY(gf.overtimeDate)}
-                              </td>
-                              <td className="py-2 px-3 font-medium text-slate-700">
-                                {gf.department}
-                              </td>
-                              <td className="py-2 px-3 text-center font-mono font-semibold text-slate-800">
-                                {gf.totalParticipants}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono font-bold text-[#14539E]">
-                                {formatNumberVN(gf.totalHours)} h
-                              </td>
-                              <td className="py-2 px-3 text-center">
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#14539E]/10 text-[#14539E] border border-[#14539E]/25 text-[10.5px] font-bold whitespace-nowrap">
-                                  <Lock className="w-3 h-3" />
-                                  Đã chốt (KPI)
-                                </span>
-                              </td>
-                            </tr>
-                          ))
+                          parseResult.groupedForms.map((gf, idx) => {
+                            const willOverwrite = existingFormCodeSet.has(gf.formCode);
+                            return (
+                              <tr
+                                key={gf.formCode}
+                                data-testid={`overtime-excel-group-${gf.formCode}`}
+                                className="hover:bg-slate-50"
+                              >
+                                <td className="py-2 px-3 text-center font-mono text-slate-500">
+                                  {idx + 1}
+                                </td>
+                                <td className="py-2 px-3 font-mono font-bold text-[#14539E] whitespace-nowrap">
+                                  {gf.formCode}
+                                </td>
+                                <td className="py-2 px-3 text-center font-mono text-slate-800 whitespace-nowrap">
+                                  {formatIsoToDDMMYYYY(gf.overtimeDate)}
+                                </td>
+                                <td className="py-2 px-3 font-medium text-slate-700">
+                                  {gf.department}
+                                </td>
+                                <td className="py-2 px-3 text-center font-mono font-semibold text-slate-800">
+                                  {gf.totalParticipants}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono font-bold text-[#14539E]">
+                                  {formatNumberVN(gf.totalHours)} h
+                                </td>
+                                <td className="py-2 px-3 text-center">
+                                  <div className="inline-flex items-center gap-1.5 flex-wrap justify-center">
+                                    {willOverwrite && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-bold whitespace-nowrap">
+                                        <RefreshCw className="w-2.5 h-2.5" />
+                                        Ghi đè phiếu cũ
+                                      </span>
+                                    )}
+                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#14539E]/10 text-[#14539E] border border-[#14539E]/25 text-[10.5px] font-bold whitespace-nowrap">
+                                      <Lock className="w-3 h-3" />
+                                      Đã chốt (KPI)
+                                    </span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
                         )}
                       </tbody>
                     </table>
@@ -393,13 +505,20 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200 bg-white">
-                        {displayedRows.map((row) => {
+                        {visibleRows.map((row) => {
                           const hasErr = row.errors.length > 0;
+                          const isDup = Boolean(row.isDuplicate);
                           return (
                             <tr
                               key={row.rowNumber}
                               data-testid={`overtime-excel-row-${row.rowNumber}`}
-                              className={hasErr ? 'bg-rose-50/70' : 'hover:bg-slate-50'}
+                              className={
+                                hasErr
+                                  ? 'bg-rose-50/70'
+                                  : isDup
+                                  ? 'bg-amber-50/70'
+                                  : 'hover:bg-slate-50'
+                              }
                             >
                               <td className="py-2 px-2.5 text-center font-mono text-slate-500">
                                 {row.rowNumber}
@@ -438,6 +557,16 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
                                       </div>
                                     ))}
                                   </div>
+                                ) : isDup ? (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-slate-500 line-through truncate max-w-[180px]">
+                                      {row.reasonVi}
+                                    </span>
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10.5px] font-bold shrink-0">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Trùng dòng {row.duplicateOfRow} (đã bỏ)
+                                    </span>
+                                  </div>
                                 ) : (
                                   <div className="flex items-center justify-between gap-2">
                                     <span className="text-slate-600 truncate max-w-[200px]">
@@ -453,6 +582,27 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
                             </tr>
                           );
                         })}
+                        {displayedRows.length > visibleRowLimit && (
+                          <tr className="bg-slate-50/90">
+                            <td colSpan={7} className="py-2.5 px-3 text-center">
+                              <button
+                                type="button"
+                                data-testid="overtime-excel-load-more-rows-btn"
+                                onClick={() =>
+                                  setVisibleRowLimit((prev) => prev + PREVIEW_ROW_PAGE_SIZE)
+                                }
+                                className="h-7.5 px-3.5 rounded-lg border border-[#14539E]/30 bg-white hover:bg-blue-50 text-[#14539E] text-[11.5px] font-semibold cursor-pointer transition-colors"
+                              >
+                                Hiển thị thêm{' '}
+                                {Math.min(
+                                  PREVIEW_ROW_PAGE_SIZE,
+                                  displayedRows.length - visibleRowLimit
+                                )}{' '}
+                                dòng (đang xem {visibleRows.length} / {displayedRows.length})
+                              </button>
+                            </td>
+                          </tr>
+                        )}
                       </tbody>
                     </table>
                   )}
@@ -463,40 +613,78 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <span className="text-[11px] text-slate-500">
-            {progressText ||
-              'Mặc định chốt phiếu (is_locked = true) sau khi lưu để đồng bộ ngay vào KPI Bộ phận'}
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={onClose}
-              className="h-8.5 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/80 space-y-2.5 shrink-0">
+          {isSaving && batchProgress && (
+            <div
+              data-testid="overtime-excel-progress-bar"
+              className="rounded-xl border border-blue-200 bg-blue-50/70 px-3.5 py-2 space-y-1.5"
             >
-              Hủy
-            </button>
-            <button
-              type="button"
-              disabled={
-                isSaving || !parseResult || parseResult.groupedForms.length === 0
-              }
-              onClick={() => void handleConfirmImport()}
-              data-testid="overtime-excel-confirm-import-btn"
-              className="h-8.5 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {isSaving ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+                <span className="font-bold text-[#14539E]">
+                  Đang xử lý Lô {batchProgress.batchIndex} / {batchProgress.totalBatches}{' '}
+                  ({batchProgress.completedForms} / {batchProgress.totalForms} phiếu)
+                </span>
+                <span className="font-mono font-bold text-[#14539E]">{progressPercent}%</span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-blue-100 overflow-hidden">
+                <div
+                  className="h-full bg-[#14539E] transition-all duration-300 ease-out rounded-full"
+                  style={{ width: `${Math.max(4, progressPercent)}%` }}
+                />
+              </div>
+              {batchProgress.retryAttempt ? (
+                <div className="text-[11px] font-semibold text-amber-800 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span>
+                    Lô {batchProgress.batchIndex}/{batchProgress.totalBatches} gặp lỗi mạng tạm thời, đang tự động thử lại (lần {batchProgress.retryAttempt}/{batchProgress.maxRetries ?? 2})...
+                  </span>
+                </div>
               ) : (
-                <Lock className="w-3.5 h-3.5" />
+                <div className="text-[10.5px] text-slate-600 truncate">
+                  Đang ghi đè &amp; chốt: {batchProgress.currentBatchCodes.join(', ')}
+                </div>
               )}
-              <span>
-                {isSaving
-                  ? 'Đang lưu & chốt...'
-                  : `Nhập & Chốt ${parseResult?.groupedForms.length ?? 0} phiếu`}
-              </span>
-            </button>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] text-slate-500">
+              {plannedBatchCount > 1 && !isSaving
+                ? `Tự động chia thành ${plannedBatchCount} lô (tối đa ${OVERTIME_EXCEL_BATCH_SIZE} phiếu/lô, tự thử lại khi rớt mạng) • Tự ghi đè phiếu cũ & chốt phiếu`
+                : 'Phiếu TC-YYYYMMDD đã tồn tại sẽ tự xóa chi tiết cũ và ghi đè mới — mặc định chốt phiếu (is_locked = true)'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={onClose}
+                className="h-8.5 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={
+                  isSaving || !parseResult || parseResult.groupedForms.length === 0
+                }
+                onClick={() => void handleConfirmImport()}
+                data-testid="overtime-excel-confirm-import-btn"
+                className="h-8.5 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                {isSaving ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isSaving && batchProgress
+                    ? `Đang nhập & chốt: ${batchProgress.completedForms} / ${batchProgress.totalForms} phiếu...`
+                    : isSaving
+                    ? 'Đang nhập & chốt...'
+                    : `Nhập & Chốt ${parseResult?.groupedForms.length ?? 0} phiếu`}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

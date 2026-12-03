@@ -1,15 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Download,
   FileSpreadsheet,
   Loader2,
+  RefreshCw,
   Upload,
   X,
 } from 'lucide-react';
 import { Employee, LeaveRecord } from '../../../types/hr';
 import {
+  buildLeaveRecordDedupKey,
   downloadLeaveImportTemplate,
   LeaveExcelParseResult,
   parseLeaveExcelArrayBuffer,
@@ -19,6 +22,7 @@ import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 interface LeaveExcelImportModalProps {
   isOpen: boolean;
   employees: Employee[];
+  existingRecords?: LeaveRecord[];
   onClose: () => void;
   onImportRecords: (records: Omit<LeaveRecord, 'id'>[]) => Promise<void> | void;
 }
@@ -26,6 +30,7 @@ interface LeaveExcelImportModalProps {
 export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
   isOpen,
   employees,
+  existingRecords = [],
   onClose,
   onImportRecords,
 }) => {
@@ -54,6 +59,23 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [isOpen, isSaving, onClose]);
+
+  const existingKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const rec of existingRecords) {
+      if (rec.id && !rec.id.startsWith('rec-')) {
+        set.add(buildLeaveRecordDedupKey(rec));
+      }
+    }
+    return set;
+  }, [existingRecords]);
+
+  const overwriteCount = useMemo(() => {
+    if (!parseResult) return 0;
+    return parseResult.validRecords.filter((rec) =>
+      existingKeySet.has(buildLeaveRecordDedupKey(rec))
+    ).length;
+  }, [parseResult, existingKeySet]);
 
   if (!isOpen) return null;
 
@@ -97,7 +119,7 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
 
   const displayedRows = parseResult
     ? showErrorsOnly
-      ? parseResult.rows.filter((r) => r.errors.length > 0)
+      ? parseResult.rows.filter((r) => r.errors.length > 0 || r.isDuplicate)
       : parseResult.rows
     : [];
 
@@ -234,6 +256,24 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Hợp lệ: {parseResult.validCount} dòng
                   </span>
+                  {overwriteCount > 0 && (
+                    <span
+                      data-testid="leave-excel-overwrite-badge"
+                      className="inline-flex items-center gap-1 font-bold text-[#14539E]"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Ghi đè: {overwriteCount} đơn đã có
+                    </span>
+                  )}
+                  {parseResult.duplicateCount > 0 && (
+                    <span
+                      data-testid="leave-excel-duplicate-badge"
+                      className="inline-flex items-center gap-1 font-bold text-amber-700"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      Đã lọc trùng: {parseResult.duplicateCount} dòng
+                    </span>
+                  )}
                   {parseResult.errorCount > 0 && (
                     <span className="inline-flex items-center gap-1 font-bold text-rose-600">
                       <AlertCircle className="w-3.5 h-3.5" />
@@ -242,7 +282,7 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
                   )}
                 </div>
 
-                {parseResult.errorCount > 0 && (
+                {(parseResult.errorCount > 0 || parseResult.duplicateCount > 0) && (
                   <button
                     type="button"
                     onClick={() => setShowErrorsOnly((prev) => !prev)}
@@ -253,11 +293,40 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
                     }`}
                   >
                     {showErrorsOnly
-                      ? `Đang lọc ${parseResult.errorCount} dòng lỗi`
-                      : `Chỉ xem dòng lỗi (${parseResult.errorCount})`}
+                      ? `Đang lọc ${parseResult.errorCount + parseResult.duplicateCount} dòng lỗi/trùng`
+                      : `Chỉ xem lỗi/trùng (${parseResult.errorCount + parseResult.duplicateCount})`}
                   </button>
                 )}
               </div>
+
+              {(parseResult.duplicateCount > 0 || overwriteCount > 0) && (
+                <div
+                  data-testid="leave-excel-duplicate-warning"
+                  className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 space-y-1"
+                >
+                  {parseResult.duplicateCount > 0 && (
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        Đã tự động loại bỏ{' '}
+                        <strong className="font-bold">
+                          {parseResult.duplicateCount} dòng trùng lặp
+                        </strong>{' '}
+                        trong file Excel (cùng <em>Mã NV + Loại đơn + Từ ngày + Đến ngày</em>).
+                      </span>
+                    </div>
+                  )}
+                  {overwriteCount > 0 && (
+                    <div className="flex items-start gap-2">
+                      <RefreshCw className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        Có <strong className="font-bold">{overwriteCount} đơn</strong> trùng với dữ liệu hiện có trên hệ thống — sẽ tự động{' '}
+                        <strong>cập nhật ghi đè</strong> thay vì chèn thêm bản ghi trùng.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Preview Table */}
               <div className="rounded-xl border border-slate-200 overflow-hidden">
@@ -284,12 +353,22 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
                       ) : (
                         displayedRows.map((row) => {
                           const hasErr = row.errors.length > 0;
+                          const isDup = Boolean(row.isDuplicate);
+                          const willUpdate =
+                            Boolean(row.record) &&
+                            existingKeySet.has(buildLeaveRecordDedupKey(row.record!));
                           const unit = row.leaveType === 'late_early' ? 'giờ' : 'ngày';
                           return (
                             <tr
                               key={row.rowNumber}
                               data-testid={`leave-excel-row-${row.rowNumber}`}
-                              className={hasErr ? 'bg-rose-50/70' : 'hover:bg-slate-50'}
+                              className={
+                                hasErr
+                                  ? 'bg-rose-50/70'
+                                  : isDup
+                                  ? 'bg-amber-50/70'
+                                  : 'hover:bg-slate-50'
+                              }
                             >
                               <td className="py-2 px-2.5 text-center font-mono text-slate-500">
                                 {row.rowNumber}
@@ -338,15 +417,32 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
                                       </div>
                                     ))}
                                   </div>
-                                ) : (
+                                ) : isDup ? (
                                   <div className="flex items-center justify-between gap-2">
-                                    <span className="text-slate-600 truncate max-w-[210px]">
+                                    <span className="text-slate-500 line-through truncate max-w-[180px]">
                                       {row.reason || '—'}
                                     </span>
-                                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-700 shrink-0">
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      Hợp lệ
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10.5px] font-bold shrink-0">
+                                      <AlertTriangle className="w-3 h-3" />
+                                      Trùng dòng {row.duplicateOfRow} (đã bỏ)
                                     </span>
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-slate-600 truncate max-w-[195px]">
+                                      {row.reason || '—'}
+                                    </span>
+                                    {willUpdate ? (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-50 text-[#14539E] border border-blue-200 text-[10.5px] font-bold shrink-0">
+                                        <RefreshCw className="w-2.5 h-2.5" />
+                                        Cập nhật ghi đè
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-700 shrink-0">
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        Hợp lệ
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                               </td>
@@ -365,7 +461,7 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
         {/* Footer */}
         <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <span className="text-[11px] text-slate-500">
-            Lưu hàng loạt các dòng hợp lệ trực tiếp vào bảng <code className="font-mono font-semibold text-slate-700">leave_logs</code> (Supabase)
+            Trùng (Nhân sự, Loại đơn, Từ ngày, Đến ngày) trên <code className="font-mono font-semibold text-slate-700">leave_logs</code> sẽ tự cập nhật ghi đè, không tạo trùng lặp
           </span>
           <div className="flex items-center gap-2">
             <button

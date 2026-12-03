@@ -35,6 +35,7 @@ export {
   updateEmployeeShortNameInSupabase,
   updateLeaveLogInSupabase,
   uploadImageToHrBucket,
+  upsertLeaveLogsInSupabase,
 } from '../utils/supabaseService';
 export { subscribeToOrgChartRealtime } from '../utils/orgChartSupabase';
 export type { OrgChartRealtimeEvent } from '../utils/orgChartSupabase';
@@ -44,6 +45,7 @@ export type {
   OvertimeRecord,
   SupabaseEmployeeRow,
   SupabaseLeaveLogRow,
+  UpsertLeaveLogsResult,
 } from '../utils/supabaseService';
 
 // ==========================================
@@ -52,17 +54,20 @@ export type {
 export {
   analyzeOvertimeFormGroupStatus,
   applyEditedStandardGroupToBlocks,
+  batchReplaceOvertimeFormsFromExcel,
   buildMergedEmployeesForExport,
   buildOvertimeFormItemsFromBlocks,
   buildOnLeaveEmployeeMapForDate,
   buildPrintableDateGroupsFromItems,
   buildUpdatedOvertimeForm,
   calculateHoursBetween,
+  chunkArray,
   computeConsecutiveReasonRuns,
   computeOvertimeA4Density,
   createOrOpenOvertimeShell,
   DEFAULT_OVERTIME_DEPARTMENT,
   evaluateOvertimeDateConflict,
+  executeBatchWithRetry,
   extractActiveFormWorkDates,
   extractStandardGroupEditSeed,
   extractUniqueBlockDates,
@@ -84,16 +89,20 @@ export {
   isOvertimeFormLocked,
   isOvertimeTimeBold,
   isProductionDutyReason,
+  isRetryableBatchError,
   isSelectionMatchingReferenceOrder,
   lockOvertimeForm,
   moveSelectedEmployeeId,
   normalizeDepartmentKey,
   normalizeOvertimeGroupKey,
   orderEmployeesForModalDisplay,
+  OVERTIME_EXCEL_BATCH_MAX_RETRIES,
+  OVERTIME_EXCEL_BATCH_SIZE,
   OVERTIME_STANDARD_GROUPS,
   OvertimeSupabaseActionError,
   reconstructBlocksFromItems,
   reorderOvertimeBlocks,
+  replaceOvertimeFormItemsFromExcel,
   resolveDefaultPrimaryOvertimeDate,
   resolveDepartmentLabel,
   resolveOvertimeGroupBaseLabel,
@@ -112,6 +121,9 @@ export {
   updateOvertimeFormInHistory,
 } from '../utils/overtimeFormsService';
 export type {
+  BatchOvertimeFormEntryInput,
+  BatchReplaceOvertimeFormsInput,
+  BatchReplaceOvertimeFormsResult,
   BuildPrintableGroupsOptions,
   ConsecutiveReasonRowMeta,
   ConsecutiveReasonRun,
@@ -125,6 +137,7 @@ export type {
   OvertimeDateConflictEvaluation,
   OvertimeDateConflictMatch,
   OvertimeDateConflictMode,
+  OvertimeExcelBatchProgress,
   OvertimeFormItemRecord,
   OvertimeFormRecord,
   OvertimeFormWithItems,
@@ -137,6 +150,7 @@ export type {
   OvertimeStandardGroupStatus,
   PrintableOvertimeDateGroup,
   PrintableOvertimeRow,
+  ReplaceOvertimeFormFromExcelResult,
   SaveOvertimeFormInput,
   SoftDeleteOvertimeResult,
 } from '../utils/overtimeFormsService';

@@ -2,11 +2,25 @@ import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { Employee } from '../types/hr';
 import {
+  chunkArray,
   DEFAULT_OVERTIME_DEPARTMENT,
+  executeBatchWithRetry,
+  isRetryableBatchError,
+  OVERTIME_EXCEL_BATCH_MAX_RETRIES,
+  OVERTIME_EXCEL_BATCH_SIZE,
   OvertimeBlockInput,
+  OvertimeExcelBatchProgress,
   OvertimeParticipantInput,
   sortOvertimeBlocksByStandardOrder,
 } from './overtimeFormsService';
+export {
+  chunkArray,
+  executeBatchWithRetry,
+  isRetryableBatchError,
+  OVERTIME_EXCEL_BATCH_MAX_RETRIES,
+  OVERTIME_EXCEL_BATCH_SIZE,
+};
+export type { OvertimeExcelBatchProgress };
 import {
   calculateActualOvertimeHours,
   CompanyHoliday,
@@ -47,6 +61,8 @@ export interface ParsedOvertimeExcelRow {
   rawTotalHours: string;
   reasonVi: string;
   errors: string[];
+  isDuplicate?: boolean;
+  duplicateOfRow?: number;
 }
 
 export interface GroupedOvertimeImportForm {
@@ -64,6 +80,7 @@ export interface OvertimeExcelParseResult {
   groupedForms: GroupedOvertimeImportForm[];
   validCount: number;
   errorCount: number;
+  duplicateCount: number;
   headerError?: string;
 }
 
@@ -203,6 +220,7 @@ export function parseOvertimeExcelArrayBuffer(
       groupedForms: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError:
         'Không thể đọc tệp Excel. Vui lòng kiểm tra đúng định dạng .xlsx hoặc .xls.',
     };
@@ -215,6 +233,7 @@ export function parseOvertimeExcelArrayBuffer(
       groupedForms: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError: 'Tệp Excel không có trang tính (sheet) nào.',
     };
   }
@@ -232,6 +251,7 @@ export function parseOvertimeExcelArrayBuffer(
       groupedForms: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError: 'Tệp Excel đang trống, chưa có dữ liệu.',
     };
   }
@@ -292,6 +312,7 @@ export function parseOvertimeExcelArrayBuffer(
       groupedForms: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError:
         'Không tìm thấy dòng tiêu đề chuẩn (cần có ít nhất các cột: Ngày tăng ca, Mã NV). Vui lòng tải và dùng File Excel mẫu.',
     };
@@ -307,6 +328,9 @@ export function parseOvertimeExcelArrayBuffer(
 
   const parsedRows: ParsedOvertimeExcelRow[] = [];
   const validRows: ParsedOvertimeExcelRow[] = [];
+  const seenRowByKey = new Map<string, number>();
+  let duplicateCount = 0;
+  let errorCount = 0;
 
   for (let r = headerRowIdx + 1; r < matrix.length; r += 1) {
     const row = Array.isArray(matrix[r]) ? matrix[r] : [];
@@ -405,6 +429,29 @@ export function parseOvertimeExcelArrayBuffer(
       totalHours = Math.round(totalHours * 100) / 100;
     }
 
+    // 4. Intra-file deduplication: same Ngày tăng ca + Mã NV + Khung giờ
+    let isDuplicate = false;
+    let duplicateOfRow: number | undefined;
+    if (
+      errors.length === 0 &&
+      overtimeDateIso &&
+      matchedEmployee &&
+      startTime &&
+      endTime
+    ) {
+      const dedupKey = `${overtimeDateIso}|${matchedEmployee.id}|${startTime}|${endTime}`;
+      const firstRowNum = seenRowByKey.get(dedupKey);
+      if (firstRowNum !== undefined) {
+        isDuplicate = true;
+        duplicateOfRow = firstRowNum;
+        duplicateCount += 1;
+      } else {
+        seenRowByKey.set(dedupKey, excelRowNumber);
+      }
+    } else if (errors.length > 0) {
+      errorCount += 1;
+    }
+
     const parsedRow: ParsedOvertimeExcelRow = {
       rowNumber: excelRowNumber,
       rawDate: overtimeDateIso
@@ -422,10 +469,12 @@ export function parseOvertimeExcelArrayBuffer(
       rawTotalHours: String(rawHoursCell ?? '').trim(),
       reasonVi: rawReason || 'Tăng ca hỗ trợ sản xuất',
       errors,
+      isDuplicate: isDuplicate || undefined,
+      duplicateOfRow,
     };
 
     parsedRows.push(parsedRow);
-    if (errors.length === 0) {
+    if (errors.length === 0 && !isDuplicate) {
       validRows.push(parsedRow);
     }
   }
@@ -527,7 +576,8 @@ export function parseOvertimeExcelArrayBuffer(
     rows: parsedRows,
     groupedForms,
     validCount: validRows.length,
-    errorCount: parsedRows.length - validRows.length,
+    errorCount,
+    duplicateCount,
   };
 }
 

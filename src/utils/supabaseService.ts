@@ -21,6 +21,7 @@ import {
   INITIAL_USER_ACCOUNTS,
 } from '../data/mockData';
 import { formatDateVN, LEAVE_TYPE_META } from './hrCalculations';
+import { partitionLeaveRecordsForUpsert } from './leaveExcelImport';
 
 function resolveEnvVar(key: string, defaultVal: string): string {
   if (typeof process !== 'undefined' && process.env && process.env[key]) {
@@ -2354,6 +2355,88 @@ export async function bulkCreateLeaveLogsInSupabase(
   }
 
   return rows.map((r) => mapSupabaseRowToLeaveRecord(r, empMap));
+}
+
+export interface UpsertLeaveLogsResult {
+  inserted: LeaveRecord[];
+  updated: LeaveRecord[];
+  all: LeaveRecord[];
+}
+
+/**
+ * Idempotent Excel import upsert into Supabase `leave_logs`:
+ * - Fetches existing `leave_logs` for the affected employees on Supabase.
+ * - Matches each incoming record by `(employee_id, type, start_date, end_date)`.
+ * - Updates (`PATCH`) matched existing records in place instead of inserting duplicates.
+ * - Batch inserts (`POST`) only genuinely new records.
+ */
+export async function upsertLeaveLogsInSupabase(
+  recList: Omit<LeaveRecord, 'id'>[],
+  empMap?: Map<string, Employee>
+): Promise<UpsertLeaveLogsResult> {
+  if (recList.length === 0) {
+    return { inserted: [], updated: [], all: [] };
+  }
+
+  // 1. Query existing rows on Supabase for the affected employee IDs (fallback to full table read if needed)
+  const affectedEmpIds = Array.from(
+    new Set(recList.map((r) => (r.employeeId || '').trim()).filter(Boolean))
+  );
+
+  let existingRows: SupabaseLeaveLogRow[] = [];
+  if (affectedEmpIds.length > 0 && affectedEmpIds.length <= 120) {
+    const inClause = `(${affectedEmpIds.map((id) => `"${id}"`).join(',')})`;
+    try {
+      existingRows =
+        (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
+          `leave_logs?employee_id=in.${encodeURIComponent(inClause)}&select=*`
+        )) || [];
+    } catch {
+      existingRows =
+        (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
+          'leave_logs?select=*'
+        )) || [];
+    }
+  } else {
+    existingRows =
+      (await supabaseRestFetch<SupabaseLeaveLogRow[]>('leave_logs?select=*')) ||
+      [];
+  }
+
+  const activeExistingRecords = existingRows
+    .filter((row) => !(row as SupabaseLeaveLogRow & { deleted_at?: string | null }).deleted_at)
+    .map((row) => mapSupabaseRowToLeaveRecord(row, empMap));
+
+  // 2. Partition into `toUpdate` vs `toInsert` by `(employee_id, type, start_date, end_date)`
+  const { toInsert, toUpdate } = partitionLeaveRecordsForUpsert(
+    recList,
+    activeExistingRecords
+  );
+
+  // 3. Update matched records in small parallel chunks
+  const updated: LeaveRecord[] = [];
+  const CHUNK_SIZE = 5;
+  for (let i = 0; i < toUpdate.length; i += CHUNK_SIZE) {
+    const slice = toUpdate.slice(i, i + CHUNK_SIZE);
+    const chunkResults = await Promise.all(
+      slice.map((item) =>
+        updateLeaveLogInSupabase(item.existingId, item.record, empMap)
+      )
+    );
+    updated.push(...chunkResults);
+  }
+
+  // 4. Batch insert genuinely new records
+  const inserted =
+    toInsert.length > 0
+      ? await bulkCreateLeaveLogsInSupabase(toInsert, empMap)
+      : [];
+
+  return {
+    inserted,
+    updated,
+    all: [...inserted, ...updated],
+  };
 }
 
 /**

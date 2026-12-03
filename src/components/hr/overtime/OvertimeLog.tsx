@@ -102,7 +102,10 @@ import {
   OVERTIME_ZALO_COPY_SUCCESS_MESSAGE,
   renderOvertimeFormToPngBlob,
 } from '../../../utils/overtimeImageExportService';
-import { GroupedOvertimeImportForm } from '../../../utils/overtimeExcelImport';
+import {
+  GroupedOvertimeImportForm,
+  OvertimeExcelBatchProgress,
+} from '../../../utils/overtimeExcelImport';
 import { OvertimeExcelImportModal } from './OvertimeExcelImportModal';
 
 export interface OvertimeLogProps {
@@ -133,7 +136,7 @@ export interface OvertimeLogProps {
   onUnlockForm?: (form: OvertimeFormWithItems) => Promise<void>;
   onImportExcelForms?: (
     groupedForms: GroupedOvertimeImportForm[],
-    onProgress?: (current: number, total: number, formCode: string) => void
+    onProgress?: (progress: OvertimeExcelBatchProgress) => void
   ) => Promise<void>;
   onSoftDelete: (formIds: string[]) => Promise<void>;
   onSwitchToCreate?: () => void;
@@ -2543,6 +2546,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
         <OvertimeExcelImportModal
           isOpen={isExcelImportOpen}
           employees={employees}
+          existingForms={forms}
           workShifts={workShifts}
           companyHolidays={companyHolidays}
           overtimeSettings={overtimeSettings}

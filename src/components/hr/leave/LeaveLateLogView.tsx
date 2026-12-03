@@ -1265,6 +1265,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
         <LeaveExcelImportModal
           isOpen={isExcelImportOpen}
           employees={employees}
+          existingRecords={records}
           onClose={() => setIsExcelImportOpen(false)}
           onImportRecords={onBulkImportRecords}
         />

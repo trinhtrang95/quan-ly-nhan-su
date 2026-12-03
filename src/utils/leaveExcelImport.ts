@@ -35,6 +35,8 @@ export interface ParsedLeaveExcelRow {
   rawAmount: string;
   reason: string;
   errors: string[];
+  isDuplicate?: boolean;
+  duplicateOfRow?: number;
   record?: Omit<LeaveRecord, 'id'>;
 }
 
@@ -43,7 +45,97 @@ export interface LeaveExcelParseResult {
   validRecords: Omit<LeaveRecord, 'id'>[];
   validCount: number;
   errorCount: number;
+  duplicateCount: number;
   headerError?: string;
+}
+
+/**
+ * Canonical deduplication key for `leave_logs`:
+ * matches `(employee_id, type, start_date, end_date)`.
+ */
+export function buildLeaveRecordDedupKey(rec: {
+  employeeId: string;
+  type: LeaveRecordType;
+  startDate: string;
+  endDate?: string;
+}): string {
+  const empId = (rec.employeeId || '').trim();
+  const type = (rec.type || '').trim();
+  const start = (rec.startDate || '').trim();
+  const end = (rec.endDate || rec.startDate || '').trim();
+  return `${empId}|${type}|${start}|${end}`;
+}
+
+export interface LeaveUpsertPartitionResult {
+  toInsert: Omit<LeaveRecord, 'id'>[];
+  toUpdate: {
+    existingId: string;
+    existingRecord: LeaveRecord;
+    record: Omit<LeaveRecord, 'id'>;
+  }[];
+  dedupedInputCount: number;
+}
+
+/**
+ * Pure helper: deduplicates incoming leave records by `(employeeId, type, startDate, endDate)`
+ * and partitions them against existing records into `toUpdate` (overwrite existing row)
+ * vs `toInsert` (brand-new row). Preserves existing proof attachments / paperStatus when
+ * the incoming Excel row has no attachment.
+ */
+export function partitionLeaveRecordsForUpsert(
+  incomingRecords: Omit<LeaveRecord, 'id'>[],
+  existingRecords: LeaveRecord[]
+): LeaveUpsertPartitionResult {
+  const existingByKey = new Map<string, LeaveRecord>();
+  for (const ex of existingRecords) {
+    const key = buildLeaveRecordDedupKey(ex);
+    if (!existingByKey.has(key)) {
+      existingByKey.set(key, ex);
+    }
+  }
+
+  // Collapse duplicate keys inside the incoming batch itself (last entry wins)
+  const uniqueIncomingMap = new Map<string, Omit<LeaveRecord, 'id'>>();
+  for (const rec of incomingRecords) {
+    const key = buildLeaveRecordDedupKey(rec);
+    uniqueIncomingMap.set(key, rec);
+  }
+
+  const toInsert: Omit<LeaveRecord, 'id'>[] = [];
+  const toUpdate: {
+    existingId: string;
+    existingRecord: LeaveRecord;
+    record: Omit<LeaveRecord, 'id'>;
+  }[] = [];
+
+  for (const [key, rec] of uniqueIncomingMap.entries()) {
+    const existing = existingByKey.get(key);
+    if (existing && existing.id && !existing.id.startsWith('rec-')) {
+      const mergedRecord: Omit<LeaveRecord, 'id'> = {
+        ...rec,
+        regimeSubtype: rec.regimeSubtype ?? existing.regimeSubtype,
+        attachmentUrl: rec.attachmentUrl || existing.attachmentUrl,
+        attachmentTitle: rec.attachmentTitle || existing.attachmentTitle,
+        paperStatus:
+          existing.paperStatus === 'Đã có' || existing.attachmentUrl
+            ? 'Đã có'
+            : rec.paperStatus || 'Chưa có',
+      };
+      toUpdate.push({
+        existingId: existing.id,
+        existingRecord: existing,
+        record: mergedRecord,
+      });
+    } else {
+      toInsert.push(rec);
+    }
+  }
+
+  return {
+    toInsert,
+    toUpdate,
+    dedupedInputCount: uniqueIncomingMap.size,
+  };
 }
 
 function normalizeHeaderKey(raw: unknown): string {
@@ -243,6 +335,7 @@ export function parseLeaveExcelArrayBuffer(
       validRecords: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError:
         'Không thể đọc tệp Excel. Vui lòng kiểm tra đúng định dạng .xlsx hoặc .xls.',
     };
@@ -255,6 +348,7 @@ export function parseLeaveExcelArrayBuffer(
       validRecords: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError: 'Tệp Excel không có trang tính (sheet) nào.',
     };
   }
@@ -272,6 +366,7 @@ export function parseLeaveExcelArrayBuffer(
       validRecords: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError: 'Tệp Excel đang trống, chưa có dữ liệu.',
     };
   }
@@ -337,6 +432,7 @@ export function parseLeaveExcelArrayBuffer(
       validRecords: [],
       validCount: 0,
       errorCount: 0,
+      duplicateCount: 0,
       headerError:
         'Không tìm thấy dòng tiêu đề chuẩn (cần có ít nhất các cột: Mã NV, Loại đơn, Từ ngày). Vui lòng tải và dùng File Excel mẫu.',
     };
@@ -350,6 +446,9 @@ export function parseLeaveExcelArrayBuffer(
 
   const parsedRows: ParsedLeaveExcelRow[] = [];
   const validRecords: Omit<LeaveRecord, 'id'>[] = [];
+  const seenRowByKey = new Map<string, number>();
+  let duplicateCount = 0;
+  let errorCount = 0;
 
   for (let r = headerRowIdx + 1; r < matrix.length; r += 1) {
     const row = Array.isArray(matrix[r]) ? matrix[r] : [];
@@ -427,6 +526,9 @@ export function parseLeaveExcelArrayBuffer(
     }
 
     let record: Omit<LeaveRecord, 'id'> | undefined;
+    let isDuplicate = false;
+    let duplicateOfRow: number | undefined;
+
     if (
       errors.length === 0 &&
       matchedEmployee &&
@@ -448,8 +550,19 @@ export function parseLeaveExcelArrayBuffer(
         createdAt: new Date().toISOString(),
         approvedBy: 'Nhập từ Excel',
       };
-      record = builtRecord;
-      validRecords.push(builtRecord);
+      const dedupKey = buildLeaveRecordDedupKey(builtRecord);
+      const firstRowNum = seenRowByKey.get(dedupKey);
+      if (firstRowNum !== undefined) {
+        isDuplicate = true;
+        duplicateOfRow = firstRowNum;
+        duplicateCount += 1;
+      } else {
+        seenRowByKey.set(dedupKey, excelRowNumber);
+        record = builtRecord;
+        validRecords.push(builtRecord);
+      }
+    } else if (errors.length > 0) {
+      errorCount += 1;
     }
 
     parsedRows.push({
@@ -468,6 +581,8 @@ export function parseLeaveExcelArrayBuffer(
       rawAmount: String(rawAmountCell ?? '').trim(),
       reason: rawReason,
       errors,
+      isDuplicate: isDuplicate || undefined,
+      duplicateOfRow,
       record,
     });
   }
@@ -476,7 +591,8 @@ export function parseLeaveExcelArrayBuffer(
     rows: parsedRows,
     validRecords,
     validCount: validRecords.length,
-    errorCount: parsedRows.length - validRecords.length,
+    errorCount,
+    duplicateCount,
   };
 }
 
