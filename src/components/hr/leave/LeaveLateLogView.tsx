@@ -22,6 +22,7 @@ import {
   ArrowDown,
   ListPlus,
   Plus,
+  Upload,
 } from 'lucide-react';
 import {
   DepartmentGroup,
@@ -64,6 +65,7 @@ import {
 } from '../../../services/settingsService';
 import { WorkShift } from '../../../utils/workScheduleLogic';
 import { LeaveCalendarView } from './LeaveCalendarView';
+import { LeaveExcelImportModal } from './LeaveExcelImportModal';
 
 interface LeaveLateLogViewProps {
   records: LeaveRecord[];
@@ -76,6 +78,7 @@ interface LeaveLateLogViewProps {
   onOpenAddRecord: () => void;
   onOpenAddRecordForDate?: (dateStr: string) => void;
   onOpenBulkRecord: () => void;
+  onBulkImportRecords?: (records: Omit<LeaveRecord, 'id'>[]) => Promise<void> | void;
   onOpenEditRecord: (rec: LeaveRecord) => void;
   onQuickUpdateRecord?: (
     rec: LeaveRecord,
@@ -111,6 +114,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   onOpenAddRecord,
   onOpenAddRecordForDate,
   onOpenBulkRecord,
+  onBulkImportRecords,
   onOpenEditRecord,
   onQuickUpdateRecord,
   onDeleteRecord,
@@ -162,6 +166,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   const quickFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isPdfModalOpen, setIsPdfModalOpen] = useState<boolean>(false);
+  const [isExcelImportOpen, setIsExcelImportOpen] = useState<boolean>(false);
   const [isExportDropdownOpen, setIsExportDropdownOpen] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
@@ -739,6 +744,20 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
                 <ListPlus className="w-4 h-4 text-[#14539E]" />
               </button>
 
+              {onBulkImportRecords && (
+                <button
+                  type="button"
+                  onClick={() => setIsExcelImportOpen(true)}
+                  title="Nhập danh sách đơn nghỉ từ file Excel (.xlsx)"
+                  aria-label="Nhập đơn nghỉ từ Excel"
+                  data-testid="leave-import-excel-btn"
+                  className="h-8 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                  <span>Nhập Excel</span>
+                </button>
+              )}
+
               <div className="relative shrink-0" ref={exportDropdownRef}>
                 <button
                   type="button"
@@ -1241,6 +1260,14 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {onBulkImportRecords && (
+        <LeaveExcelImportModal
+          isOpen={isExcelImportOpen}
+          employees={employees}
+          onClose={() => setIsExcelImportOpen(false)}
+          onImportRecords={onBulkImportRecords}
+        />
       )}
     </div>
   );

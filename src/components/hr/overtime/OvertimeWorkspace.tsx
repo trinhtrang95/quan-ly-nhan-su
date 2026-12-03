@@ -73,6 +73,7 @@ import {
 import { GlossaryManagerModal } from './GlossaryManagerModal';
 import { OvertimeLog } from './OvertimeLog';
 import { ConfirmableOvertimeBlockPayload } from './ZaloScheduleScanModal';
+import { GroupedOvertimeImportForm } from '../../../utils/overtimeExcelImport';
 import {
   ViewModeSwitcherBar,
   ViewModeSwitcherItem,
@@ -630,6 +631,94 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
     );
   };
 
+  const handleImportExcelForms = async (
+    groupedForms: GroupedOvertimeImportForm[],
+    onProgress?: (current: number, total: number, formCode: string) => void
+  ) => {
+    if (!groupedForms || groupedForms.length === 0) return;
+
+    let importedFormsCount = 0;
+    let importedParticipants = 0;
+    let importedHours = 0;
+
+    for (let idx = 0; idx < groupedForms.length; idx += 1) {
+      const gf = groupedForms[idx];
+      onProgress?.(idx + 1, groupedForms.length, gf.formCode);
+
+      const shellRes = await createOrOpenOvertimeShell(gf.overtimeDate, {
+        department: DEFAULT_OVERTIME_DEPARTMENT,
+        knownSubGroups,
+      });
+      let targetForm = shellRes.form;
+
+      // If an active form on this date was previously locked, unlock briefly to merge imported items
+      if (isOvertimeFormLocked(targetForm)) {
+        targetForm = await unlockOvertimeForm(targetForm);
+      }
+
+      const existingBlocks = reconstructBlocksFromItems(
+        targetForm.items || [],
+        employees
+      );
+
+      // Avoid duplicating identical (employeeId + startTime + endTime + date) entries on re-import
+      const existingKeys = new Set<string>();
+      for (const blk of existingBlocks) {
+        const bDate = (blk.overtimeDate || gf.overtimeDate).trim();
+        for (const p of blk.participants) {
+          existingKeys.add(`${bDate}|${p.employeeId}|${p.startTime}|${p.endTime}`);
+        }
+      }
+
+      const filteredNewBlocks: OvertimeBlockInput[] = [];
+      for (const blk of gf.blocks) {
+        const bDate = (blk.overtimeDate || gf.overtimeDate).trim();
+        const uniqueParticipants = blk.participants.filter((p) => {
+          const k = `${bDate}|${p.employeeId}|${p.startTime}|${p.endTime}`;
+          if (existingKeys.has(k)) return false;
+          existingKeys.add(k);
+          return true;
+        });
+        if (uniqueParticipants.length > 0) {
+          filteredNewBlocks.push({
+            ...blk,
+            selectedEmployeeIds: uniqueParticipants.map((p) => p.employeeId),
+            participants: uniqueParticipants,
+          });
+        }
+      }
+
+      const combinedBlocks = sortOvertimeBlocksByStandardOrder(
+        [...existingBlocks, ...filteredNewBlocks],
+        gf.overtimeDate,
+        employeeMap
+      );
+
+      const updatedForm = await updateOvertimeFormInHistory(targetForm, {
+        department: DEFAULT_OVERTIME_DEPARTMENT,
+        overtimeDate: gf.overtimeDate,
+        blocks: combinedBlocks,
+        employees,
+        knownSubGroups,
+      });
+
+      const lockedForm = await lockOvertimeForm(updatedForm.id);
+      upsertFormInState(lockedForm);
+
+      importedFormsCount += 1;
+      importedParticipants += gf.totalParticipants;
+      importedHours += gf.totalHours;
+    }
+
+    onShowToast?.(
+      `Đã nhập & chốt ${importedFormsCount} phiếu tăng ca (${formatNumberVN(
+        importedParticipants
+      )} lượt • ${formatNumberVN(
+        Number(importedHours.toFixed(2))
+      )} giờ) lên Supabase — đã đồng bộ vào KPI Bộ phận.`
+    );
+  };
+
   const activeFormsCount = forms.filter((f) => !f.deleted_at).length;
 
   const overtimeTabs: ViewModeSwitcherItem<OvertimeTabId>[] = useMemo(
@@ -705,6 +794,7 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
             onEdit={(form) => void handleStartEditForm(form)}
             onLockForm={handleLockForm}
             onUnlockForm={handleUnlockForm}
+            onImportExcelForms={handleImportExcelForms}
             onSoftDelete={handleSoftDeleteForms}
             onShowToast={onShowToast}
           />

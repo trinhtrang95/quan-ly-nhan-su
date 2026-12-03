@@ -25,6 +25,7 @@ import {
   ShieldAlert,
   Trash2,
   Unlock,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -49,6 +50,7 @@ import {
   formatOvertimeFormCodeDisplay,
   getLocalTodayIsoDate,
   isOvertimeFormLocked,
+  normalizeOvertimeGroupKey,
   normalizeTargetGroups,
   OVERTIME_STANDARD_GROUPS,
   OvertimeBlockInput,
@@ -100,6 +102,8 @@ import {
   OVERTIME_ZALO_COPY_SUCCESS_MESSAGE,
   renderOvertimeFormToPngBlob,
 } from '../../../utils/overtimeImageExportService';
+import { GroupedOvertimeImportForm } from '../../../utils/overtimeExcelImport';
+import { OvertimeExcelImportModal } from './OvertimeExcelImportModal';
 
 export interface OvertimeLogProps {
   forms: OvertimeFormWithItems[];
@@ -127,6 +131,10 @@ export interface OvertimeLogProps {
   onEdit: (form: OvertimeFormWithItems) => void;
   onLockForm?: (form: OvertimeFormWithItems) => Promise<void>;
   onUnlockForm?: (form: OvertimeFormWithItems) => Promise<void>;
+  onImportExcelForms?: (
+    groupedForms: GroupedOvertimeImportForm[],
+    onProgress?: (current: number, total: number, formCode: string) => void
+  ) => Promise<void>;
   onSoftDelete: (formIds: string[]) => Promise<void>;
   onSwitchToCreate?: () => void;
   onShowToast?: (message: string) => void;
@@ -152,6 +160,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   onEdit,
   onLockForm,
   onUnlockForm,
+  onImportExcelForms,
   onSoftDelete,
   onSwitchToCreate,
   onShowToast,
@@ -234,6 +243,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   } | null>(null);
   const [isCopyingImage, setIsCopyingImage] = useState<boolean>(false);
   const [isSqlModalOpen, setIsSqlModalOpen] = useState<boolean>(false);
+  const [isExcelImportOpen, setIsExcelImportOpen] = useState<boolean>(false);
   const [sqlErrorContext, setSqlErrorContext] = useState<string | null>(null);
   const [sqlCopied, setSqlCopied] = useState<boolean>(false);
 
@@ -354,12 +364,42 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
     activePreviewForm && isOvertimeFormLocked(activePreviewForm)
   );
 
+  const activeOvertimeGroupKeys = useMemo(() => {
+    const keys = new Set<string>();
+    groups.forEach((g) => {
+      const k = normalizeOvertimeGroupKey(g.name);
+      if (k) keys.add(k);
+    });
+    return keys;
+  }, [groups]);
+
+  const visibleStandardGroups = useMemo(() => {
+    if (activeOvertimeGroupKeys.size === 0) {
+      return OVERTIME_STANDARD_GROUPS;
+    }
+    return OVERTIME_STANDARD_GROUPS.filter((def) => {
+      if (def.presetType !== 'group' || !def.targetGroupName) return true;
+      const targetKey = normalizeOvertimeGroupKey(def.targetGroupName);
+      if (activeOvertimeGroupKeys.has(targetKey)) return true;
+      return Boolean(groupStatusMap[def.id]?.isRegistered);
+    });
+  }, [activeOvertimeGroupKeys, groupStatusMap]);
+
   const selectedStandardGroupDef = useMemo(
     () =>
-      OVERTIME_STANDARD_GROUPS.find((g) => g.id === selectedStandardGroupId) ||
+      visibleStandardGroups.find((g) => g.id === selectedStandardGroupId) ||
       null,
-    [selectedStandardGroupId]
+    [visibleStandardGroups, selectedStandardGroupId]
   );
+
+  useEffect(() => {
+    if (
+      selectedStandardGroupId &&
+      !visibleStandardGroups.some((g) => g.id === selectedStandardGroupId)
+    ) {
+      setSelectedStandardGroupId(null);
+    }
+  }, [selectedStandardGroupId, visibleStandardGroups]);
 
   const selectedStandardGroupStatus = selectedStandardGroupId
     ? groupStatusMap[selectedStandardGroupId]
@@ -1345,7 +1385,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
               data-testid="overtime-standard-groups-list"
               className="flex-1 min-h-0 overflow-y-auto space-y-1 pr-0.5"
             >
-              {OVERTIME_STANDARD_GROUPS.map((def) => {
+              {visibleStandardGroups.map((def) => {
                 const status = groupStatusMap[def.id];
                 const isRegistered = Boolean(status?.isRegistered);
                 const isHighlighted = selectedStandardGroupId === def.id;
@@ -1463,6 +1503,29 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
         <div className="flex-1 min-w-0 w-full lg:h-full min-h-0 flex flex-col gap-2.5 print:h-auto print:overflow-visible">
           {/* Bảng tóm tắt phiếu tăng ca */}
           <div className="shrink-0 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs no-print">
+            <div className="px-3 py-1.5 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-bold text-slate-800 truncate">
+                  Danh sách phiếu tăng ca
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[#14539E] text-[10.5px] font-mono font-bold tabular-nums">
+                  {filteredForms.length}
+                </span>
+              </div>
+              {onImportExcelForms && (
+                <button
+                  type="button"
+                  onClick={() => setIsExcelImportOpen(true)}
+                  title="Nhập dữ liệu phiếu tăng ca lịch sử từ file Excel (.xlsx)"
+                  aria-label="Nhập phiếu tăng ca từ Excel"
+                  data-testid="overtime-import-excel-btn"
+                  className="h-7 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="w-3 h-3 text-emerald-700 shrink-0" />
+                  <span>Nhập Excel</span>
+                </button>
+              )}
+            </div>
             <div className="overflow-x-auto max-h-[190px] overflow-y-auto">
               <table className="w-full border-collapse text-left">
                 <thead className="sticky top-0 z-10 bg-slate-50">
@@ -2475,6 +2538,17 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {onImportExcelForms && (
+        <OvertimeExcelImportModal
+          isOpen={isExcelImportOpen}
+          employees={employees}
+          workShifts={workShifts}
+          companyHolidays={companyHolidays}
+          overtimeSettings={overtimeSettings}
+          onClose={() => setIsExcelImportOpen(false)}
+          onImportForms={onImportExcelForms}
+        />
       )}
     </div>
   );

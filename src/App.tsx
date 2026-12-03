@@ -71,6 +71,10 @@ import {
   updateDepartmentInSupabase,
   updatePositionInSupabase,
 } from './services/settingsService';
+import {
+  deleteDepartmentGroupThreshold,
+  renameDepartmentGroupThreshold,
+} from './utils/departmentKpiSupabase';
 import { LoginView } from './components/LoginView';
 import { Sidebar, LeaveSubTab, ReportSubTab } from './components/Sidebar';
 import { AppTopBar } from './components/common/AppTopBar';
@@ -1070,6 +1074,7 @@ function AppContent() {
             : emp
         )
       );
+      void renameDepartmentGroupThreshold(oldGroup.name, data.name);
     }
 
     try {
@@ -1134,6 +1139,7 @@ function AppContent() {
           emp.department === deletedGrp.name ? { ...emp, department: '' } : emp
         )
       );
+      void deleteDepartmentGroupThreshold(deletedGrp.name);
     }
     try {
       await deleteDepartmentFromSupabase(id);
@@ -2030,6 +2036,7 @@ function AppContent() {
                 onOpenBulkRecord={() => {
                   setIsBulkLeaveModalOpen(true);
                 }}
+                onBulkImportRecords={handleBulkSaveLeaveRecords}
                 onOpenEditRecord={(rec) => {
                   if (!isAdmin) return;
                   setLeaveDefaultDate(undefined);

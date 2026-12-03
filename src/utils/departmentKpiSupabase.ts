@@ -369,6 +369,93 @@ export async function saveDepartmentAndGroupThresholds(params: {
   }
 }
 
+export async function deleteDepartmentGroupThreshold(
+  groupName: string
+): Promise<void> {
+  const cleanName = (groupName || '').trim();
+  if (!cleanName || cleanName === DEPARTMENT_OVERALL_GROUP_KEY) return;
+
+  const localGroups = loadLocalGroupThresholds();
+  const nextLocal: GroupThresholdsMap = {};
+  const targetKey = cleanName.toLowerCase();
+  for (const [key, val] of Object.entries(localGroups)) {
+    if (key.trim().toLowerCase() !== targetKey) {
+      nextLocal[key] = val;
+    }
+  }
+  saveLocalGroupThresholds(nextLocal);
+
+  try {
+    await overtimeSupabase.request(
+      `department_group_kpi_thresholds?group_name=eq.${encodeURIComponent(cleanName)}`,
+      { method: 'DELETE' }
+    );
+  } catch {
+    // Ignore if table or row does not exist
+  }
+}
+
+export async function renameDepartmentGroupThreshold(
+  oldGroupName: string,
+  newGroupName: string
+): Promise<void> {
+  const oldClean = (oldGroupName || '').trim();
+  const newClean = (newGroupName || '').trim();
+  if (
+    !oldClean ||
+    !newClean ||
+    oldClean.toLowerCase() === newClean.toLowerCase()
+  ) {
+    return;
+  }
+
+  const localGroups = loadLocalGroupThresholds();
+  const existingLocal = Object.entries(localGroups).find(
+    ([key]) => key.trim().toLowerCase() === oldClean.toLowerCase()
+  )?.[1];
+  if (existingLocal) {
+    const nextLocal: GroupThresholdsMap = {};
+    for (const [key, val] of Object.entries(localGroups)) {
+      if (key.trim().toLowerCase() !== oldClean.toLowerCase()) {
+        nextLocal[key] = val;
+      }
+    }
+    nextLocal[newClean] = existingLocal;
+    saveLocalGroupThresholds(nextLocal);
+  }
+
+  try {
+    const existingRows = await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
+      `department_group_kpi_thresholds?group_name=eq.${encodeURIComponent(oldClean)}&select=*&limit=1`
+    );
+    const oldRow = Array.isArray(existingRows) ? existingRows[0] : null;
+    if (oldRow) {
+      await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
+        'department_group_kpi_thresholds?on_conflict=group_name&select=*',
+        {
+          method: 'POST',
+          headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+          body: JSON.stringify([
+            {
+              group_name: newClean,
+              admin_min_pct: oldRow.admin_min_pct ?? DEFAULT_WORK_HOURS_THRESHOLDS.adminMinPct,
+              ot150_max_pct: oldRow.ot150_max_pct ?? DEFAULT_WORK_HOURS_THRESHOLDS.ot150MaxPct,
+              ot200_max_pct: oldRow.ot200_max_pct ?? DEFAULT_WORK_HOURS_THRESHOLDS.ot200MaxPct,
+              updated_at: new Date().toISOString(),
+            },
+          ]),
+        }
+      );
+      await overtimeSupabase.request(
+        `department_group_kpi_thresholds?group_name=eq.${encodeURIComponent(oldClean)}`,
+        { method: 'DELETE' }
+      );
+    }
+  } catch {
+    // Ignore network or missing row errors
+  }
+}
+
 export async function fetchDepartmentKpiItems(): Promise<{
   items: DepartmentKpiItem[];
   source: 'supabase' | 'local';

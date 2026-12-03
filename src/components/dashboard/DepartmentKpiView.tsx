@@ -201,12 +201,29 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
       const key = clean.toLowerCase();
       if (!map.has(key)) map.set(key, clean);
     };
-    DEFAULT_TECHNICAL_GROUPS.forEach(register);
     groups.forEach((g) => register(g.name));
-    employees.forEach((e) => register(e.department));
-    Object.keys(groupThresholds).forEach(register);
+    employees.forEach((e) => {
+      const st = String(e.status || '').trim().toLowerCase();
+      if (st === 'resigned' || st === 'inactive' || st.includes('nghỉ việc')) return;
+      register(e.department);
+    });
+    if (map.size === 0) {
+      DEFAULT_TECHNICAL_GROUPS.forEach(register);
+    }
     return Array.from(map.values());
-  }, [groups, employees, groupThresholds]);
+  }, [groups, employees]);
+
+  useEffect(() => {
+    if (
+      departmentFilter !== 'ALL' &&
+      departmentOptions.length > 0 &&
+      !departmentOptions.some(
+        (dept) => dept.trim().toLowerCase() === departmentFilter.trim().toLowerCase()
+      )
+    ) {
+      setDepartmentFilter('ALL');
+    }
+  }, [departmentFilter, departmentOptions]);
 
   const modalGroupHeadcounts = useMemo(() => {
     const countByKey = new Map<string, number>();
