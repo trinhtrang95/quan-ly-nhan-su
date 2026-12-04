@@ -239,12 +239,15 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Nhập danh mục sản phẩm từ file"
-      onClick={handleClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          handleClose();
+        }
+      }}
       className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 sm:p-4"
     >
       <div
         data-testid="st-product-import-modal"
-        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-5xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
       >
         {/* Modal Header */}

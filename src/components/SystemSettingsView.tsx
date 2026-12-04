@@ -1886,11 +1886,14 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       {showInstallGuide && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-          onClick={() => setShowInstallGuide(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowInstallGuide(false);
+            }
+          }}
         >
           <div
             className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 text-slate-800"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-3">

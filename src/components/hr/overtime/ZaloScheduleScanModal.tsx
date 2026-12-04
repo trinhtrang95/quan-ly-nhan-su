@@ -924,7 +924,7 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
-      onClick={(e) => {
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isConfirming) onClose();
       }}
     >
@@ -1848,7 +1848,12 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
       {isImageZoomed && previewImageUrl && (
         <div
           className="fixed inset-0 z-[60] bg-slate-950/85 flex items-center justify-center p-4"
-          onClick={() => setIsImageZoomed(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              setIsImageZoomed(false);
+            }
+          }}
         >
           <button
             type="button"
@@ -1862,7 +1867,6 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
             src={previewImageUrl}
             alt="Ảnh lịch tăng ca phóng to"
             className="max-w-5xl max-h-[88vh] object-contain rounded-lg shadow-2xl bg-white"
-            onClick={(e) => e.stopPropagation()}
           />
         </div>
       )}

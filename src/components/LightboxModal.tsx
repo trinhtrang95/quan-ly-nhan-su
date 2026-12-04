@@ -85,11 +85,14 @@ export const LightboxModal: React.FC<LightboxModalProps> = ({
 
       {/* Image Canvas */}
       <div
-        onClick={onClose}
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) {
+            onClose();
+          }
+        }}
         className="flex-1 overflow-auto flex items-center justify-center p-6"
       >
         <div
-          onClick={(e) => e.stopPropagation()}
           className="transition-transform duration-150 origin-center"
           style={{ transform: `scale(${scale})` }}
         >

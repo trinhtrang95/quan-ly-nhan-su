@@ -221,8 +221,10 @@ export const KpiThresholdSettingsModal: React.FC<KpiThresholdSettingsModalProps>
       aria-modal="true"
       aria-labelledby="kpi-threshold-modal-title"
       data-testid="kpi-threshold-modal"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
       }}
     >
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">

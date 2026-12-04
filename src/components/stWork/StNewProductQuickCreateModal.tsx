@@ -223,15 +223,16 @@ export const StNewProductQuickCreateModal: React.FC<
         role="dialog"
         aria-modal="true"
         aria-label="Thêm mã hàng mới"
-        onClick={() => {
-          if (!isSaving) onClose();
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget && !isSaving) {
+            onClose();
+          }
         }}
         className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 sm:p-4"
       >
         <form
           data-testid="st-quick-create-modal"
           onSubmit={handleSubmit}
-          onClick={(e) => e.stopPropagation()}
           className="w-full max-w-2xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         >
           {/* Header */}
@@ -564,12 +565,16 @@ export const StNewProductQuickCreateModal: React.FC<
           role="dialog"
           aria-modal="true"
           aria-label="Thêm nhanh Line mới"
-          onClick={() => !isSavingLine && setQuickLineOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              if (!isSavingLine) setQuickLineOpen(false);
+            }
+          }}
           className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSaveQuickLine}
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
@@ -639,12 +644,16 @@ export const StNewProductQuickCreateModal: React.FC<
           role="dialog"
           aria-modal="true"
           aria-label="Thêm nhanh Khách hàng mới"
-          onClick={() => !isSavingCust && setQuickCustOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              if (!isSavingCust) setQuickCustOpen(false);
+            }
+          }}
           className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSaveQuickCustomer}
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">

@@ -915,11 +915,14 @@ export const AiSettingsTab: React.FC<AiSettingsTabProps> = ({ onShowToast }) => 
           role="dialog"
           aria-modal="true"
           aria-label="Hướng dẫn sử dụng Cài đặt AI"
-          onClick={() => setIsHelpModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setIsHelpModalOpen(false);
+            }
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
         >
           <div
-            onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-3xl overflow-hidden flex flex-col max-h-[90vh]"
           >
             <div className="px-5 py-4 bg-white border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">

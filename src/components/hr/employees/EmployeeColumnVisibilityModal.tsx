@@ -85,11 +85,14 @@ export const EmployeeColumnVisibilityModal: React.FC<
       aria-labelledby="column-visibility-modal-title"
       data-testid="employee-column-visibility-modal"
       className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-hidden"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-[92vw] max-w-5xl overflow-hidden flex flex-col"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* Compact Modal Header + Quick Actions */}
         <div className="px-5 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50/80 shrink-0">

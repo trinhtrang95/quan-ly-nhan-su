@@ -781,12 +781,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Thêm nhanh Line sản xuất"
-          onClick={() => setQuickLineModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setQuickLineModalOpen(false);
+            }
+          }}
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSaveQuickLine}
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
@@ -860,12 +863,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Thêm nhanh Khách hàng"
-          onClick={() => setQuickCustModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setQuickCustModalOpen(false);
+            }
+          }}
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSaveQuickCustomer}
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
@@ -951,13 +957,16 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Chỉnh sửa sản phẩm ${editingProduct.product_code}`}
-          onClick={handleCloseEditModal}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              handleCloseEditModal();
+            }
+          }}
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
         >
           <form
             data-testid="st-catalog-edit-modal"
             onSubmit={handleSaveEdit}
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-3xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
           >
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
@@ -1171,12 +1180,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`Xóa sản phẩm ${deleteTarget.product_code}`}
-          onClick={() => !isDeleting && setDeleteTarget(null)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !isDeleting) {
+              setDeleteTarget(null);
+            }
+          }}
           className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             data-testid="st-catalog-delete-modal"
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
           >
             <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
@@ -1234,11 +1246,14 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={previewImage.title}
-          onClick={() => setPreviewImage(null)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setPreviewImage(null);
+            }
+          }}
           className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-6"
         >
           <div
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-5xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
           >
             <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">

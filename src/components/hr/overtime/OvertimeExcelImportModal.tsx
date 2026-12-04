@@ -196,7 +196,7 @@ export const OvertimeExcelImportModal: React.FC<OvertimeExcelImportModalProps> =
       aria-modal="true"
       aria-labelledby="overtime-excel-import-title"
       data-testid="overtime-excel-import-modal"
-      onClick={(e) => {
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isSaving) onClose();
       }}
     >

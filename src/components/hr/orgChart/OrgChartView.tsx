@@ -624,11 +624,14 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
           aria-labelledby="org-add-group-title"
           data-testid="org-add-group-modal"
           className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setIsAddGroupModalOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setIsAddGroupModalOpen(false);
+            }
+          }}
         >
           <div
             className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>

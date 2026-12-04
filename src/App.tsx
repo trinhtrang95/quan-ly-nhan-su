@@ -2489,11 +2489,14 @@ function AppContent() {
           role="alertdialog"
           aria-modal="true"
           className="fixed inset-0 z-60 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setBlockedDeleteState(null)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setBlockedDeleteState(null);
+            }
+          }}
         >
           <div
             className="bg-white rounded-2xl border border-amber-200 shadow-2xl w-full max-w-md overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-4 bg-amber-50/80 border-b border-amber-100">
               <h4 className="text-sm sm:text-base font-bold text-slate-900">

@@ -130,7 +130,7 @@ export const LeaveExcelImportModal: React.FC<LeaveExcelImportModalProps> = ({
       aria-modal="true"
       aria-labelledby="leave-excel-import-title"
       data-testid="leave-excel-import-modal"
-      onClick={(e) => {
+      onMouseDown={(e) => {
         if (e.target === e.currentTarget && !isSaving) onClose();
       }}
     >

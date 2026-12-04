@@ -165,12 +165,15 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
       aria-labelledby="drawer-employee-name"
       data-testid="employee-profile-drawer"
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/50 backdrop-blur-xs transition-opacity"
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       {/* Slide-over panel (width 450px - 520px) */}
       <div
         className="relative w-full max-w-[500px] bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col justify-between overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
       >
         {/* 1. Header của Modal/Drawer Chi tiết nhân sự */}
         <div className="bg-[#0F232E] text-white px-6 py-5 border-b border-slate-800 shrink-0">
@@ -558,9 +561,11 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
           aria-labelledby="confirm-delete-emp-title"
           data-testid="confirm-delete-employee-modal"
           className="fixed inset-0 z-60 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={(e) => {
-            e.stopPropagation();
-            setIsConfirmDeleteOpen(false);
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              setIsConfirmDeleteOpen(false);
+            }
           }}
         >
           <div
@@ -569,7 +574,6 @@ export const EmployeeProfileDrawer: React.FC<EmployeeProfileDrawerProps> = ({
                 ? 'border-amber-200'
                 : 'border-red-200'
             }`}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               className={`px-5 py-4 border-b flex items-center gap-2.5 ${

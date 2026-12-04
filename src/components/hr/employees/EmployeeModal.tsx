@@ -995,7 +995,11 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
           aria-labelledby="modal-confirm-delete-emp-title"
           data-testid="modal-confirm-delete-employee"
           className="fixed inset-0 z-60 bg-slate-900/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setIsConfirmDeleteOpen(false)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setIsConfirmDeleteOpen(false);
+            }
+          }}
         >
           <div
             className={`bg-white rounded-2xl border shadow-2xl w-full max-w-md overflow-hidden ${
@@ -1003,7 +1007,6 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
                 ? 'border-amber-200'
                 : 'border-red-200'
             }`}
-            onClick={(e) => e.stopPropagation()}
           >
             <div
               className={`px-5 py-4 border-b flex items-center gap-2.5 ${

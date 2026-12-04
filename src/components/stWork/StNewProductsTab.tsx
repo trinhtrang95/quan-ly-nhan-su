@@ -1129,13 +1129,16 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={`Cập nhật tiến độ mã hàng ${mp.product_code}`}
-            onClick={handleCloseProgressModal}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                handleCloseProgressModal();
+              }
+            }}
             className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
           >
             <form
               data-testid="st-mini-progress-modal"
               onSubmit={handleSaveMiniProgress}
-              onClick={(e) => e.stopPropagation()}
               className="w-full max-w-2xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
             >
               {/* Header */}
@@ -1493,13 +1496,16 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={`Cập nhật công đoạn ${stage.fullLabel} cho ${sp.product_code}`}
-            onClick={handleCloseSingleStageModal}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                handleCloseSingleStageModal();
+              }
+            }}
             className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
           >
             <form
               data-testid="st-single-stage-modal"
               onSubmit={handleSaveSingleStage}
-              onClick={(e) => e.stopPropagation()}
               className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
             >
               {/* Header */}
@@ -1633,13 +1639,16 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={`Cập nhật bước Trình ký cho ${sp.product_code}`}
-            onClick={handleCloseSigningModal}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                handleCloseSigningModal();
+              }
+            }}
             className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
           >
             <form
               data-testid="st-signing-mini-modal"
               onSubmit={handleSaveSigning}
-              onClick={(e) => e.stopPropagation()}
               className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
             >
               {/* Header */}
@@ -1779,12 +1788,15 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             role="dialog"
             aria-modal="true"
             aria-label={`Chi tiết mã hàng ${dp.product_code}`}
-            onClick={() => setDetailModalItem(null)}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) {
+                setDetailModalItem(null);
+              }
+            }}
             className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
           >
             <div
               data-testid="st-full-detail-modal"
-              onClick={(e) => e.stopPropagation()}
               className="w-full max-w-3xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
             >
               <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
@@ -2064,11 +2076,14 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={previewImage.title}
-          onClick={() => setPreviewImage(null)}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setPreviewImage(null);
+            }
+          }}
           className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-6"
         >
           <div
-            onClick={(e) => e.stopPropagation()}
             className="w-full max-w-5xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
           >
             <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
