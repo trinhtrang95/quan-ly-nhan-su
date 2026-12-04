@@ -25,18 +25,13 @@ const TEXT_MUTED_ARGB = 'FF475569';
 const ZEBRA_FILL_ARGB = 'FFF8FAFC';
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
-  top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-  left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-  bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-  right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  top: { style: 'thin', color: { argb: 'FF000000' } },
+  left: { style: 'thin', color: { argb: 'FF000000' } },
+  bottom: { style: 'thin', color: { argb: 'FF000000' } },
+  right: { style: 'thin', color: { argb: 'FF000000' } },
 };
 
-const TOTAL_BORDER: Partial<ExcelJS.Borders> = {
-  top: { style: 'medium', color: { argb: BRAND_NAVY_ARGB } },
-  left: { style: 'thin', color: { argb: 'FFBFDBFE' } },
-  bottom: { style: 'medium', color: { argb: BRAND_NAVY_ARGB } },
-  right: { style: 'thin', color: { argb: 'FFBFDBFE' } },
-};
+const TOTAL_BORDER: Partial<ExcelJS.Borders> = THIN_BORDER;
 
 const HEADER_FILL: ExcelJS.Fill = {
   type: 'pattern',

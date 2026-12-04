@@ -401,6 +401,31 @@ test('buildDepartmentKpiWorkbook matches exact 9-column layout, Vietnamese forma
   assert.equal(s2.getRow(9).getCell(7).value, '300');
   assert.equal(s2.getRow(9).getCell(8).value, '1.956,5');
 
+  // Verify solid black 4-side borders on every cell of Part A (A5:D9) and Part B (A12:I15)
+  const assertSolidBlackBorders = (
+    ws: ExcelJS.Worksheet,
+    startRow: number,
+    endRow: number,
+    endCol: number
+  ) => {
+    for (let r = startRow; r <= endRow; r += 1) {
+      for (let c = 1; c <= endCol; c += 1) {
+        const border = ws.getRow(r).getCell(c).border;
+        assert.equal(border?.top?.style, 'thin', `Row ${r} Col ${c} top style`);
+        assert.equal(border?.top?.color?.argb, 'FF000000', `Row ${r} Col ${c} top color`);
+        assert.equal(border?.bottom?.style, 'thin', `Row ${r} Col ${c} bottom style`);
+        assert.equal(border?.bottom?.color?.argb, 'FF000000', `Row ${r} Col ${c} bottom color`);
+        assert.equal(border?.left?.style, 'thin', `Row ${r} Col ${c} left style`);
+        assert.equal(border?.left?.color?.argb, 'FF000000', `Row ${r} Col ${c} left color`);
+        assert.equal(border?.right?.style, 'thin', `Row ${r} Col ${c} right style`);
+        assert.equal(border?.right?.color?.argb, 'FF000000', `Row ${r} Col ${c} right color`);
+      }
+    }
+  };
+  assertSolidBlackBorders(s1, 5, 9, 4);
+  assertSolidBlackBorders(s1, 12, 15, 9);
+  assertSolidBlackBorders(s2, 4, 9, 9);
+
   // Round-trip XLSX buffer
   const buffer = await workbook.xlsx.writeBuffer();
   const parsed = new ExcelJS.Workbook();
