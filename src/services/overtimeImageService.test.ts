@@ -20,17 +20,37 @@ const MOCK_EMPLOYEES: Employee[] = [
     status: 'Đang làm việc',
     avatarUrl: '',
   },
+  {
+    id: 'emp-2',
+    employeeCode: 'TS002',
+    fullName: 'Nguyễn Bảo Nghi',
+    dob: '1996-05-05',
+    gender: 'Nữ',
+    cccd: '001096000002',
+    phone: '0901000002',
+    address: 'Hà Nội',
+    department: 'PE',
+    position: 'Nhân viên',
+    joinDate: '2022-02-01',
+    standardAnnualLeave: 12,
+    status: 'Đang làm việc',
+    avatarUrl: '',
+  },
 ];
 
-test('parseOvertimeScheduleImage throws clear error when no vision provider key is configured', async () => {
+test('parseOvertimeScheduleImage throws clear error when no vision provider key is configured and never calls /api/ai/vision-parse', async () => {
   const originalFetch = globalThis.fetch;
-  let visionApiCalled = false;
+  const calledUrls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes('/api/ai/vision-parse')) {
-      visionApiCalled = true;
+    calledUrls.push(url);
+    if (url.includes('/rest/v1/ai_settings')) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
-    throw new Error('Should not call vision API without any provider key');
+    throw new Error(`Unexpected network call: ${url}`);
   }) as typeof fetch;
 
   const prevViteKey = process.env.VITE_GEMINI_API_KEY;
@@ -49,7 +69,10 @@ test('parseOvertimeScheduleImage throws clear error when no vision provider key 
         }),
       /Chưa có nhà cung cấp AI đọc ảnh nào khả dụng/
     );
-    assert.equal(visionApiCalled, false);
+    assert.equal(
+      calledUrls.some((u) => u.includes('/api/ai/vision-parse')),
+      false
+    );
   } finally {
     globalThis.fetch = originalFetch;
     if (prevViteKey !== undefined) process.env.VITE_GEMINI_API_KEY = prevViteKey;
@@ -57,85 +80,18 @@ test('parseOvertimeScheduleImage throws clear error when no vision provider key 
   }
 });
 
-test('parseOvertimeScheduleImage routes via /api/ai/vision-parse and returns provider fallback metadata', async () => {
+test('parseOvertimeScheduleImage calls Google Gemini Vision REST directly with inlineData and responseMimeType json without /api/ai/vision-parse', async () => {
   const originalFetch = globalThis.fetch;
   const calledUrls: string[] = [];
-  let capturedPayload: {
-    attempts?: Array<{ provider: string; apiKeys: string[] }>;
+  let capturedBody: {
+    contents?: Array<{
+      parts?: Array<{
+        inlineData?: { mimeType?: string; data?: string };
+        text?: string;
+      }>;
+    }>;
+    generationConfig?: { responseMimeType?: string };
   } = {};
-
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    calledUrls.push(url);
-
-    if (url.includes('/api/ai/vision-parse')) {
-      capturedPayload = JSON.parse(String(init?.body || '{}')) as {
-        attempts?: Array<{ provider: string; apiKeys: string[] }>;
-      };
-      return new Response(
-        JSON.stringify({
-          providerUsed: 'mistral',
-          modelUsed: 'pixtral-12b-2409',
-          attemptLogs: [
-            {
-              provider: 'gemini',
-              status: 429,
-              rateLimited: true,
-              message: 'Resource exhausted',
-            },
-          ],
-          blocks: [
-            {
-              overtimeDate: '2026-11-28',
-              reasonVi: '- Kiểm tra line 1\n- Vệ sinh máy',
-              reasonKr: '- 1라인 점검\n- 설비 청소',
-              startTime: '16:10',
-              endTime: '18:10',
-              matchedParticipants: [
-                {
-                  employeeId: 'emp-1',
-                  rawName: 'Nguyễn Văn An',
-                  startTime: '16:10',
-                  endTime: '18:10',
-                },
-              ],
-              unmatchedNames: [],
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } }
-      );
-    }
-
-    return new Response(JSON.stringify({ error: 'unexpected url' }), { status: 404 });
-  }) as typeof fetch;
-
-  try {
-    const result = await parseOvertimeScheduleImage({
-      imageBase64: 'data:image/png;base64,ZmFrZQ==',
-      mimeType: 'image/png',
-      employees: MOCK_EMPLOYEES,
-      defaultDate: '2026-11-28',
-      apiKeyOverride: 'test-key-123',
-    });
-
-    assert.ok(calledUrls.some((u) => u.includes('/api/ai/vision-parse')));
-    const attempts = capturedPayload.attempts || [];
-    assert.ok(attempts.length > 0);
-    assert.equal(attempts[0].provider, 'gemini');
-    assert.equal(attempts[0].apiKeys[0], 'test-key-123');
-    assert.equal(result.providerUsed, 'mistral');
-    assert.equal(result.modelUsed, 'Mistral (pixtral-12b-2409)');
-    assert.equal(result.blocks.length, 1);
-    assert.equal(result.blocks[0].reasonVi, '- Kiểm tra line 1\n- Vệ sinh máy');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('parseOvertimeScheduleImage falls back directly to Mistral browser CORS when /api/ai/vision-parse returns 404', async () => {
-  const originalFetch = globalThis.fetch;
-  const calledUrls: string[] = [];
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -148,7 +104,11 @@ test('parseOvertimeScheduleImage falls back directly to Mistral browser CORS whe
             {
               id: 'default',
               providers: {
-                mistral: { enabled: true, apiKey: 'mis-test-key' },
+                gemini: {
+                  enabled: true,
+                  apiKey: 'AIzaDirectKey1',
+                  visionModel: 'gemini-2.5-flash',
+                },
               },
               usage_stats: {},
             },
@@ -162,8 +122,157 @@ test('parseOvertimeScheduleImage falls back directly to Mistral browser CORS whe
       });
     }
 
-    if (url.includes('/api/ai/vision-parse')) {
-      return new Response('Not Found', { status: 404 });
+    if (
+      url ===
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaDirectKey1'
+    ) {
+      capturedBody = JSON.parse(String(init?.body || '{}')) as typeof capturedBody;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      overtimeDate: '2026-12-03',
+                      startTime: '16:10',
+                      endTime: '18:10',
+                      reasonVi: '- Kiểm tra line 1\n- Vệ sinh máy',
+                      reasonKr: '- 1라인 점검\n- 설비 청소',
+                      employees: [
+                        {
+                          employeeId: 'emp-1',
+                          fullName: 'Nguyễn Văn An',
+                          startTime: '16:10',
+                          endTime: '18:10',
+                          note: 'Tăng ca',
+                        },
+                        {
+                          employeeId: 'emp-2',
+                          fullName: 'Nguyễn Bảo Nghi',
+                          startTime: '16:10',
+                          endTime: '18:10',
+                          note: '',
+                        },
+                        {
+                          fullName: 'Trần Văn Nghỉ',
+                          note: 'Nghỉ PN',
+                        },
+                        {
+                          fullName: 'Lê Thị Full',
+                          note: 'Full Time',
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const result = await parseOvertimeScheduleImage({
+      imageBase64: 'data:image/png;base64,ZmFrZQ==',
+      mimeType: 'image/png',
+      employees: MOCK_EMPLOYEES,
+      defaultDate: '2026-12-03',
+    });
+
+    assert.equal(
+      calledUrls.some((u) => u.includes('/api/ai/vision-parse')),
+      false
+    );
+    assert.equal(
+      calledUrls.some((u) => u.includes('/api/overtime/parse-schedule-image')),
+      false
+    );
+    assert.ok(
+      calledUrls.includes(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaDirectKey1'
+      )
+    );
+    assert.equal(
+      capturedBody.generationConfig?.responseMimeType,
+      'application/json'
+    );
+    assert.deepEqual(capturedBody.contents?.[0]?.parts?.[0]?.inlineData, {
+      mimeType: 'image/png',
+      data: 'ZmFrZQ==',
+    });
+
+    assert.equal(result.providerUsed, 'gemini');
+    assert.equal(result.modelUsed, 'Gemini (gemini-2.5-flash)');
+    assert.equal(result.blocks.length, 1);
+    assert.equal(result.blocks[0].overtimeDate, '2026-12-03');
+    assert.equal(result.blocks[0].reasonVi, '- Kiểm tra line 1\n- Vệ sinh máy');
+    assert.deepEqual(
+      result.blocks[0].matchedParticipants.map((p) => p.rawName),
+      ['Nguyễn Văn An', 'Nguyễn Bảo Nghi']
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('parseOvertimeScheduleImage uses VITE_GEMINI_API_KEY and rotates Gemini keys on 429/503 before falling back to Mistral', async () => {
+  const originalFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+  const prevViteKey = process.env.VITE_GEMINI_API_KEY;
+  process.env.VITE_GEMINI_API_KEY = 'AIzaViteFallbackKey';
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calledUrls.push(url);
+
+    if (url.includes('/rest/v1/ai_settings')) {
+      if ((init?.method || 'GET').toUpperCase() === 'GET') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'default',
+              providers: {
+                gemini: {
+                  enabled: true,
+                  apiKey: 'AIzaKey1',
+                  visionModel: 'gemini-2.5-flash',
+                },
+                mistral: {
+                  enabled: true,
+                  apiKey: 'mis-test-key',
+                },
+              },
+              usage_stats: {},
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.includes('key=AIzaKey1')) {
+      return new Response(
+        JSON.stringify({ error: { message: 'Resource exhausted' } }),
+        { status: 429, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('key=AIzaViteFallbackKey')) {
+      return new Response(
+        JSON.stringify({ error: { message: 'Service unavailable' } }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } }
+      );
     }
 
     if (url === 'https://api.mistral.ai/v1/chat/completions') {
@@ -212,7 +321,12 @@ test('parseOvertimeScheduleImage falls back directly to Mistral browser CORS whe
       defaultDate: '2026-11-28',
     });
 
-    assert.ok(calledUrls.some((u) => u.includes('/api/ai/vision-parse')));
+    assert.equal(
+      calledUrls.some((u) => u.includes('/api/ai/vision-parse')),
+      false
+    );
+    assert.ok(calledUrls.some((u) => u.includes('key=AIzaKey1')));
+    assert.ok(calledUrls.some((u) => u.includes('key=AIzaViteFallbackKey')));
     assert.ok(calledUrls.includes('https://api.mistral.ai/v1/chat/completions'));
     assert.equal(result.providerUsed, 'mistral');
     assert.equal(result.modelUsed, 'Mistral (pixtral-12b-2409)');
@@ -220,10 +334,115 @@ test('parseOvertimeScheduleImage falls back directly to Mistral browser CORS whe
     assert.equal(result.blocks[0].reasonVi, 'Kiểm tra hàng gấp');
   } finally {
     globalThis.fetch = originalFetch;
+    if (prevViteKey !== undefined) {
+      process.env.VITE_GEMINI_API_KEY = prevViteKey;
+    } else {
+      delete process.env.VITE_GEMINI_API_KEY;
+    }
   }
 });
 
-test('parseOvertimeScheduleImage shows clear actionable message instead of raw (404) when backend API is missing and no CORS key exists', async () => {
+test('parseOvertimeScheduleImage rotates from failing Gemini key 1 to working Gemini key 2 directly in browser', async () => {
+  const originalFetch = globalThis.fetch;
+  const calledUrls: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    calledUrls.push(url);
+
+    if (url.includes('/rest/v1/ai_settings')) {
+      if ((init?.method || 'GET').toUpperCase() === 'GET') {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'default',
+              providers: {
+                gemini: {
+                  enabled: true,
+                  apiKey: 'AIzaFirstKey\nAIzaSecondKey',
+                  visionModel: 'gemini-2.5-flash',
+                },
+              },
+              usage_stats: {},
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.includes('key=AIzaFirstKey')) {
+      return new Response(JSON.stringify({ error: { message: 'Quota 429' } }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.includes('key=AIzaSecondKey')) {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      blocks: [
+                        {
+                          overtimeDate: '2026-12-03',
+                          reasonVi: 'Sửa jig line 2',
+                          reasonKr: '2라인 지그 수리',
+                          startTime: '16:10',
+                          endTime: '20:10',
+                          matchedParticipants: [
+                            {
+                              employeeId: 'emp-1',
+                              rawName: 'Nguyễn Văn An',
+                              startTime: '16:10',
+                              endTime: '20:10',
+                            },
+                          ],
+                          unmatchedNames: [],
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const result = await parseOvertimeScheduleImage({
+      imageBase64: 'ZmFrZQ==',
+      mimeType: 'image/png',
+      employees: MOCK_EMPLOYEES,
+      defaultDate: '2026-12-03',
+    });
+
+    assert.equal(
+      calledUrls.some((u) => u.includes('/api/ai/vision-parse')),
+      false
+    );
+    assert.equal(result.providerUsed, 'gemini');
+    assert.equal(result.blocks[0].reasonVi, 'Sửa jig line 2');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('parseOvertimeScheduleImage reports direct Gemini API error cleanly without referencing /api/ai/vision-parse', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -232,6 +451,12 @@ test('parseOvertimeScheduleImage shows clear actionable message instead of raw (
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+    if (url.includes('generativelanguage.googleapis.com')) {
+      return new Response(
+        JSON.stringify({ error: { message: 'API key not valid' } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      );
     }
     return new Response('Not Found', { status: 404 });
   }) as typeof fetch;
@@ -246,7 +471,12 @@ test('parseOvertimeScheduleImage shows clear actionable message instead of raw (
           defaultDate: '2026-11-28',
           apiKeyOverride: 'AIzaTestOnlyGeminiKey',
         }),
-      /Máy chủ AI \(\/api\/ai\/vision-parse\) không phản hồi \(404\)/
+      (err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        assert.match(msg, /Không thể phân tích ảnh qua Gemini \(403\)/);
+        assert.equal(msg.includes('/api/ai/vision-parse'), false);
+        return true;
+      }
     );
   } finally {
     globalThis.fetch = originalFetch;
@@ -312,4 +542,3 @@ test('translateLinesWithAiRouting falls back to Groq browser CORS when /api/ai/t
     globalThis.fetch = originalFetch;
   }
 });
-

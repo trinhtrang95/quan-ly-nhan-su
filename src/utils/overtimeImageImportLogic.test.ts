@@ -7,8 +7,10 @@ import {
 } from '../services/hrService';
 import {
   isIgnoredNonOvertimeStatus,
+  isLeaveOrFullTimeNote,
   normalizeScannedIsoDate,
   normalizeScannedTimeTo24h,
+  normalizeVisionApiJsonPayload,
   prepareAllScannedOvertimeBlocks,
   prepareScannedOvertimeBlock,
 } from './overtimeImageImportLogic';
@@ -244,4 +246,35 @@ test('prepareScannedOvertimeBlock splits collapsed inline Korean bullets to matc
   assert.ok(prepared);
   assert.equal(prepared.reasonKr, '- 3라인 정기 보전\n- 용접기 센서 조정');
 });
+
+test('normalizeVisionApiJsonPayload handles flat employees JSON and excludes Ghi chú Nghỉ or Full Time while preserving real names like Bảo Nghi', () => {
+  assert.equal(isLeaveOrFullTimeNote('Nghỉ PN'), true);
+  assert.equal(isLeaveOrFullTimeNote('Nghỉ'), true);
+  assert.equal(isLeaveOrFullTimeNote('Full Time'), true);
+  assert.equal(isLeaveOrFullTimeNote('Tăng ca đến 18:10'), false);
+
+  const blocks = normalizeVisionApiJsonPayload(
+    {
+      overtimeDate: '2026-12-03',
+      startTime: '16:10',
+      endTime: '18:10',
+      reasonVi: 'Lắp đặt jig mới',
+      reasonKr: '신규 지그 설치',
+      employees: [
+        { fullName: 'Nguyễn Văn An', note: '16:10-18:10' },
+        { fullName: 'Nguyễn Bảo Nghi', note: '' },
+        { fullName: 'Trần Thị Bình', note: 'Nghỉ phép' },
+        { fullName: 'Lê Minh Cường', ghiChu: 'Full Time' },
+      ],
+    },
+    '2026-12-03'
+  );
+
+  assert.equal(blocks.length, 1);
+  assert.deepEqual(
+    blocks[0].matchedParticipants.map((p) => p.rawName),
+    ['Nguyễn Văn An', 'Nguyễn Bảo Nghi']
+  );
+});
+
 

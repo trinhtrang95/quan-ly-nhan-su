@@ -4,7 +4,10 @@ import {
 } from '../utils/overtimeFormsService';
 import { formatNumberVN } from '../utils/errorAndSecurityService';
 import { Employee } from '../types/hr';
-import { ScannedScheduleBlock } from '../utils/overtimeImageImportLogic';
+import {
+  normalizeVisionApiJsonPayload,
+  ScannedScheduleBlock,
+} from '../utils/overtimeImageImportLogic';
 
 export type AiProviderId = 'gemini' | 'groq' | 'mistral' | 'openrouter' | 'deepl';
 
@@ -1207,6 +1210,18 @@ function cleanKoreanTranslationLineClient(raw: string): string {
     .trim();
 }
 
+const GEMINI_FALLBACK_VISION_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-lite',
+] as const;
+
+const GEMINI_FALLBACK_TEXT_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-3.1-flash-lite',
+  'gemini-2.5-flash-lite',
+] as const;
+
 function buildVisionSchedulePromptClient(
   employeeList: Array<{
     id: string;
@@ -1229,7 +1244,7 @@ function buildVisionSchedulePromptClient(
     'Hãy đọc thật kỹ bảng trong ảnh (lưu ý các ô gộp merged cells theo cột Ngày, Lý do, hoặc Thời gian cho nhiều nhân sự) và trả về JSON theo đúng schema.',
     '',
     'QUY TẮC BẮT BUỘC:',
-    '1. BỎ QUA hoàn toàn các dòng/người không tăng ca: ghi "Full time", "Fulltime", "Nghỉ PN", "Nghỉ phép", "Nghỉ", "OFF", hoặc khung giờ hành chính "07:30 - 16:10" / "07:30-16:10" / "7h30 - 16h10".',
+    '1. BỎ QUA hoàn toàn các dòng/người không tăng ca: cột Ghi chú hoặc Trạng thái hoặc Giờ có chữ "Nghỉ" (VD: "Nghỉ", "Nghỉ PN", "Nghỉ phép", "Nghỉ ốm"), "Full Time", "Fulltime", "OFF", hoặc khung giờ hành chính "07:30 - 16:10" / "07:30-16:10" / "7h30 - 16h10". KHÔNG đưa những người này vào matchedParticipants.',
     '2. Chuẩn hóa mọi giờ sang định dạng 24 giờ HH:MM (ví dụ: "16h10" -> "16:10", "18h10" -> "18:10", "20h40" -> "20:40", "8h" -> "08:00").',
     '3. Giữ nguyên TOÀN BỘ nội dung đa dòng và các gạch đầu dòng ("- ...", "* ...", "• ...") của Lý do tăng ca trong reasonVi (dùng ký tự xuống dòng \\n giữa các dòng, không gộp hay cắt bớt ý).',
     '4. Nếu các nhân sự có cùng ngày, cùng lý do tăng ca (kể cả từ ô merged cell), gom vào cùng 1 block trong mảng blocks. Nếu trong cùng block có 1-2 người giờ khác (ví dụ 16:10-20:10 thay vì 16:10-18:10), giữ giờ phổ biến nhất làm startTime/endTime chung của block và ghi đúng giờ riêng vào participant.startTime / participant.endTime.',
@@ -1240,8 +1255,161 @@ function buildVisionSchedulePromptClient(
     '8. Dịch toàn bộ các dòng trong reasonVi sang reasonKr tương ứng từng dòng (giữ xuống dòng \\n), ngắn gọn, đúng thuật ngữ sản xuất nhà máy Hàn Quốc.',
     '',
     'Chỉ trả về JSON thuần hợp lệ (không giải thích thêm) theo mẫu:',
-    '{"blocks":[{"overtimeDate":"","reasonVi":"","reasonKr":"","startTime":"16:10","endTime":"18:10","matchedParticipants":[{"employeeId":"","rawName":"","startTime":"16:10","endTime":"18:10"}],"unmatchedNames":[]}]}',
+    '{"blocks":[{"overtimeDate":"","reasonVi":"","reasonKr":"","startTime":"16:10","endTime":"18:10","matchedParticipants":[{"employeeId":"","rawName":"","startTime":"16:10","endTime":"18:10","note":""}],"unmatchedNames":[]}]}',
   ].join('\n');
+}
+
+async function callGeminiVisionDirectBrowser(params: {
+  attempt: AiRoutingAttempt;
+  imageBase64: string;
+  mimeType: string;
+  prompt: string;
+  defaultDate: string;
+}): Promise<{
+  blocks?: ScannedScheduleBlock[];
+  modelUsed?: string;
+  failureLog?: AiAttemptLog;
+}> {
+  const keys = params.attempt.apiKeys
+    .map((k) => k.trim())
+    .filter(Boolean);
+  if (keys.length === 0) {
+    return {
+      failureLog: {
+        provider: 'gemini',
+        message: 'Chưa có API Key Google Gemini hợp lệ.',
+      },
+    };
+  }
+
+  const primaryModel =
+    params.attempt.model?.trim() ||
+    AI_PROVIDERS_META.gemini.defaultVisionModel ||
+    'gemini-2.5-flash';
+  const candidateModels = Array.from(
+    new Set([primaryModel, ...GEMINI_FALLBACK_VISION_MODELS].filter(Boolean))
+  );
+
+  let lastStatus: number | undefined;
+  let lastMessage = '';
+  let allKeysRateLimited = true;
+
+  for (const apiKey of keys) {
+    let shouldTryNextKey = false;
+
+    for (const model of candidateModels) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: params.mimeType,
+                      data: params.imageBase64,
+                    },
+                  },
+                  { text: params.prompt },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          let parsedErrMsg = '';
+          try {
+            const errJson = JSON.parse(errText) as {
+              error?: { message?: string };
+            };
+            parsedErrMsg = errJson?.error?.message || '';
+          } catch {
+            // Keep raw error text fallback
+          }
+
+          lastStatus = res.status;
+          lastMessage = sanitizeClientAiErrorMessage(
+            parsedErrMsg || errText || res.statusText
+          );
+
+          if (res.status === 404) {
+            allKeysRateLimited = false;
+            // Model unavailable on v1beta; try next Gemini fallback model with same key
+            continue;
+          }
+
+          if (res.status !== 429) {
+            allKeysRateLimited = false;
+          }
+          // For 429, 503, 500, 401, 403 -> rotate to next Gemini key immediately
+          shouldTryNextKey = true;
+          break;
+        }
+
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{ text?: string }>;
+            };
+          }>;
+        };
+
+        const parts = json.candidates?.[0]?.content?.parts;
+        const rawText = Array.isArray(parts)
+          ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+          : '';
+        const cleaned = stripJsonCodeFencesClient(rawText);
+        if (!cleaned) {
+          allKeysRateLimited = false;
+          lastStatus = undefined;
+          lastMessage = 'Gemini không trả về dữ liệu JSON hợp lệ.';
+          shouldTryNextKey = true;
+          break;
+        }
+
+        const parsed = JSON.parse(cleaned) as unknown;
+        const blocks = normalizeVisionApiJsonPayload(parsed, params.defaultDate);
+        return {
+          blocks,
+          modelUsed: model,
+        };
+      } catch (err) {
+        allKeysRateLimited = false;
+        lastStatus = undefined;
+        lastMessage = sanitizeClientAiErrorMessage(
+          err instanceof Error ? err.message : String(err || '')
+        );
+        shouldTryNextKey = true;
+        break;
+      }
+    }
+
+    if (!shouldTryNextKey && lastStatus === 404) {
+      // All candidate models returned 404 for this key; no need to retry same models on other keys
+      break;
+    }
+  }
+
+  return {
+    failureLog: {
+      provider: 'gemini',
+      status: lastStatus,
+      rateLimited: Boolean(allKeysRateLimited && lastStatus === 429),
+      message: lastMessage || 'Google Gemini không phản hồi.',
+    },
+  };
 }
 
 async function fallbackVisionViaOpenAiCompatBrowser(params: {
@@ -1271,8 +1439,8 @@ async function fallbackVisionViaOpenAiCompatBrowser(params: {
     if (!isBrowserCompatProvider(attempt.provider)) {
       continue;
     }
-    const apiKey = attempt.apiKeys.find((k) => Boolean(k && k.trim()))?.trim();
-    if (!apiKey) continue;
+    const keys = attempt.apiKeys.map((k) => k.trim()).filter(Boolean);
+    if (keys.length === 0) continue;
 
     const endpoint = BROWSER_OPENAI_COMPAT_ENDPOINTS[attempt.provider];
     const model =
@@ -1280,92 +1448,220 @@ async function fallbackVisionViaOpenAiCompatBrowser(params: {
       AI_PROVIDERS_META[attempt.provider].defaultVisionModel ||
       AI_PROVIDERS_META[attempt.provider].defaultTextModel;
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    };
-    if (attempt.provider === 'openrouter') {
-      headers['X-Title'] = 'HR Pro Overtime OCR';
-    }
+    let providerLastStatus: number | undefined;
+    let providerLastMessage = '';
+    let allKeysRateLimited = true;
 
-    const body: Record<string, unknown> = {
-      model,
-      temperature: 0.1,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            {
-              type: 'image_url',
-              image_url: {
-                url: `data:${params.mimeType};base64,${params.imageBase64}`,
+    for (const apiKey of keys) {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      };
+      if (attempt.provider === 'openrouter') {
+        headers['X-Title'] = 'HR Pro Overtime OCR';
+      }
+
+      const body: Record<string, unknown> = {
+        model,
+        temperature: 0.1,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              {
+                type: 'image_url',
+                image_url: {
+                  url: `data:${params.mimeType};base64,${params.imageBase64}`,
+                },
               },
-            },
-          ],
-        },
-      ],
-    };
-    if (attempt.provider === 'mistral' || attempt.provider === 'groq') {
-      body.response_format = { type: 'json_object' };
-    }
-
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-      });
-
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        attemptLogs.push({
-          provider: attempt.provider,
-          status: res.status,
-          rateLimited: res.status === 429,
-          message: sanitizeClientAiErrorMessage(errText || res.statusText),
-        });
-        continue;
+            ],
+          },
+        ],
+      };
+      if (attempt.provider === 'mistral' || attempt.provider === 'groq') {
+        body.response_format = { type: 'json_object' };
       }
 
-      const json = (await res.json()) as {
-        model?: string;
-        choices?: Array<{
-          message?: { content?: string | Array<{ text?: string }> };
-        }>;
-      };
-      const content = json.choices?.[0]?.message?.content;
-      const rawContent = Array.isArray(content)
-        ? content.map((p) => p?.text || '').join('')
-        : typeof content === 'string'
-          ? content
-          : '';
-      const cleaned = stripJsonCodeFencesClient(rawContent);
-      if (!cleaned) {
-        attemptLogs.push({
-          provider: attempt.provider,
-          message: `${AI_PROVIDERS_META[attempt.provider].shortName} không trả về dữ liệu JSON.`,
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
         });
-        continue;
-      }
-      const parsed = JSON.parse(cleaned) as { blocks?: ScannedScheduleBlock[] };
-      return {
-        blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
-        providerUsed: attempt.provider,
-        modelUsed: json.model || model,
-        attemptLogs,
-      };
-    } catch (err) {
-      attemptLogs.push({
-        provider: attempt.provider,
-        message: sanitizeClientAiErrorMessage(
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          providerLastStatus = res.status;
+          providerLastMessage = sanitizeClientAiErrorMessage(
+            errText || res.statusText
+          );
+          if (res.status !== 429) {
+            allKeysRateLimited = false;
+          }
+          continue;
+        }
+
+        const json = (await res.json()) as {
+          model?: string;
+          choices?: Array<{
+            message?: { content?: string | Array<{ text?: string }> };
+          }>;
+        };
+        const content = json.choices?.[0]?.message?.content;
+        const rawContent = Array.isArray(content)
+          ? content.map((p) => p?.text || '').join('')
+          : typeof content === 'string'
+            ? content
+            : '';
+        const cleaned = stripJsonCodeFencesClient(rawContent);
+        if (!cleaned) {
+          allKeysRateLimited = false;
+          providerLastStatus = undefined;
+          providerLastMessage = `${AI_PROVIDERS_META[attempt.provider].shortName} không trả về dữ liệu JSON.`;
+          continue;
+        }
+        const parsed = JSON.parse(cleaned) as unknown;
+        const blocks = normalizeVisionApiJsonPayload(parsed, params.defaultDate);
+        return {
+          blocks,
+          providerUsed: attempt.provider,
+          modelUsed: json.model || model,
+          attemptLogs,
+        };
+      } catch (err) {
+        allKeysRateLimited = false;
+        providerLastStatus = undefined;
+        providerLastMessage = sanitizeClientAiErrorMessage(
           err instanceof Error ? err.message : String(err || '')
-        ),
-      });
+        );
+      }
     }
+
+    attemptLogs.push({
+      provider: attempt.provider,
+      status: providerLastStatus,
+      rateLimited: Boolean(allKeysRateLimited && providerLastStatus === 429),
+      message: providerLastMessage,
+    });
   }
 
   return { attemptLogs };
+}
+
+async function callGeminiTranslateDirectBrowser(params: {
+  attempt: AiRoutingAttempt;
+  prompt: string;
+  expectedCount: number;
+}): Promise<{
+  translations?: string[];
+  modelUsed?: string;
+  failureLog?: AiAttemptLog;
+}> {
+  const keys = params.attempt.apiKeys.map((k) => k.trim()).filter(Boolean);
+  if (keys.length === 0) {
+    return {
+      failureLog: {
+        provider: 'gemini',
+        message: 'Chưa có API Key Google Gemini hợp lệ.',
+      },
+    };
+  }
+
+  const primaryModel =
+    params.attempt.model?.trim() ||
+    AI_PROVIDERS_META.gemini.defaultTextModel ||
+    'gemini-2.5-flash';
+  const candidateModels = Array.from(
+    new Set([primaryModel, ...GEMINI_FALLBACK_TEXT_MODELS].filter(Boolean))
+  );
+
+  let lastStatus: number | undefined;
+  let lastMessage = '';
+  let allKeysRateLimited = true;
+
+  for (const apiKey of keys) {
+    let shouldTryNextKey = false;
+    for (const model of candidateModels) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: params.prompt }] }],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          lastStatus = res.status;
+          lastMessage = sanitizeClientAiErrorMessage(errText || res.statusText);
+          if (res.status === 404) {
+            allKeysRateLimited = false;
+            continue;
+          }
+          if (res.status !== 429) {
+            allKeysRateLimited = false;
+          }
+          shouldTryNextKey = true;
+          break;
+        }
+
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+          }>;
+        };
+        const parts = json.candidates?.[0]?.content?.parts;
+        const rawText = Array.isArray(parts)
+          ? parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join('')
+          : '';
+        const cleaned = stripJsonCodeFencesClient(rawText);
+        const parsed = JSON.parse(cleaned) as { translations?: string[] };
+        const out = Array.isArray(parsed.translations)
+          ? parsed.translations.map((s) =>
+              cleanKoreanTranslationLineClient(String(s || ''))
+            )
+          : [];
+        if (out.length !== params.expectedCount || out.some((s) => !s)) {
+          allKeysRateLimited = false;
+          lastMessage = 'Gemini trả về thiếu số dòng dịch.';
+          shouldTryNextKey = true;
+          break;
+        }
+        return {
+          translations: out,
+          modelUsed: model,
+        };
+      } catch (err) {
+        allKeysRateLimited = false;
+        lastMessage = sanitizeClientAiErrorMessage(
+          err instanceof Error ? err.message : String(err || '')
+        );
+        shouldTryNextKey = true;
+        break;
+      }
+    }
+    if (!shouldTryNextKey && lastStatus === 404) {
+      break;
+    }
+  }
+
+  return {
+    failureLog: {
+      provider: 'gemini',
+      status: lastStatus,
+      rateLimited: Boolean(allKeysRateLimited && lastStatus === 429),
+      message: lastMessage || 'Google Gemini không phản hồi.',
+    },
+  };
 }
 
 async function fallbackTranslateViaOpenAiCompatBrowser(params: {
@@ -1386,6 +1682,26 @@ async function fallbackTranslateViaOpenAiCompatBrowser(params: {
   ].join('\n');
 
   for (const attempt of params.attempts) {
+    if (attempt.provider === 'gemini') {
+      const gemRes = await callGeminiTranslateDirectBrowser({
+        attempt,
+        prompt,
+        expectedCount: params.lines.length,
+      });
+      if (gemRes.translations) {
+        return {
+          translations: gemRes.translations,
+          providerUsed: 'gemini',
+          modelUsed: gemRes.modelUsed,
+          attemptLogs,
+        };
+      }
+      if (gemRes.failureLog) {
+        attemptLogs.push(gemRes.failureLog);
+      }
+      continue;
+    }
+
     if (!isBrowserCompatProvider(attempt.provider)) {
       continue;
     }
@@ -1481,12 +1797,11 @@ export async function parseOvertimeScheduleImageWithRouting(params: {
   modelUsed: string;
   providerUsed: AiProviderId;
 }> {
-  const [{ settings }, hasServerGeminiKey] = await Promise.all([
-    fetchAiSettings(),
-    fetchServerAiStatus(),
-  ]);
+  const { settings } = await fetchAiSettings();
 
-  let attempts = buildVisionRoutingAttempts(settings, { hasServerGeminiKey });
+  let attempts = buildVisionRoutingAttempts(settings, {
+    hasServerGeminiKey: false,
+  });
   if (params.apiKeyOverride && params.apiKeyOverride.trim()) {
     const overrideKey = params.apiKeyOverride.trim();
     const existingGemini = attempts.find((a) => a.provider === 'gemini');
@@ -1523,157 +1838,108 @@ export async function parseOvertimeScheduleImageWithRouting(params: {
     employeeCode: emp.employeeCode,
     department: emp.department,
   }));
-
-  const response = await fetch('/api/ai/vision-parse', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      imageBase64: params.imageBase64,
-      mimeType: params.mimeType,
-      employeeList,
-      defaultDate: params.defaultDate,
-      attempts,
-    }),
-  });
-
-  // When hosted on static hosting or an un-updated server where /api/ai/vision-parse returns 404:
-  // 1) Try legacy /api/overtime/parse-schedule-image if Gemini server routing is enabled
-  // 2) Fallback directly in browser to CORS-compatible providers (Mistral / OpenRouter / Groq)
-  if (response.status === 404) {
-    if (attempts.some((a) => a.provider === 'gemini')) {
-      try {
-        const legacyRes = await fetch('/api/overtime/parse-schedule-image', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageBase64: params.imageBase64,
-            mimeType: params.mimeType,
-            employeeList,
-            defaultDate: params.defaultDate,
-          }),
-        });
-        if (legacyRes.ok) {
-          const legacyJson = (await legacyRes.json().catch(() => ({}))) as {
-            blocks?: ScannedScheduleBlock[];
-            modelUsed?: string;
-          };
-          const updatedSettings = applyAiCallOutcomeToSettings(settings, {
-            providerUsed: 'gemini',
-          });
-          await saveAiSettings(updatedSettings);
-          notifyFallbackAndQuotaThresholds(
-            updatedSettings,
-            primaryProvider,
-            'gemini',
-            [],
-            hasServerGeminiKey
-          );
-          const modelLabel =
-            legacyJson.modelUsed ||
-            attempts.find((a) => a.provider === 'gemini')?.model ||
-            'gemini-4-hydrogen';
-          return {
-            blocks: Array.isArray(legacyJson.blocks) ? legacyJson.blocks : [],
-            modelUsed: `Gemini (${modelLabel})`,
-            providerUsed: 'gemini',
-          };
-        }
-      } catch {
-        // Ignore legacy endpoint errors and continue to browser-CORS fallback
-      }
-    }
-
-    const browserFallback = await fallbackVisionViaOpenAiCompatBrowser({
-      attempts,
-      imageBase64: params.imageBase64,
-      mimeType: params.mimeType,
-      employeeList,
-      defaultDate: params.defaultDate,
-    });
-
-    if (browserFallback.providerUsed && browserFallback.blocks) {
-      const updatedSettings = applyAiCallOutcomeToSettings(settings, {
-        providerUsed: browserFallback.providerUsed,
-        attemptLogs: browserFallback.attemptLogs,
-      });
-      await saveAiSettings(updatedSettings);
-      notifyFallbackAndQuotaThresholds(
-        updatedSettings,
-        primaryProvider,
-        browserFallback.providerUsed,
-        browserFallback.attemptLogs,
-        hasServerGeminiKey
-      );
-      const used = browserFallback.providerUsed;
-      const modelLabel = browserFallback.modelUsed || attempts[0].model;
-      return {
-        blocks: browserFallback.blocks,
-        modelUsed: `${AI_PROVIDERS_META[used]?.shortName || used} (${modelLabel})`,
-        providerUsed: used,
-      };
-    }
-
-    if (browserFallback.attemptLogs.length > 0) {
-      const updatedSettings = applyAiCallOutcomeToSettings(settings, {
-        attemptLogs: browserFallback.attemptLogs,
-      });
-      await saveAiSettings(updatedSettings);
-      notifyFallbackAndQuotaThresholds(
-        updatedSettings,
-        primaryProvider,
-        undefined,
-        browserFallback.attemptLogs,
-        hasServerGeminiKey
-      );
-      const last =
-        browserFallback.attemptLogs[browserFallback.attemptLogs.length - 1];
-      const pName = AI_PROVIDERS_META[last.provider]?.shortName || last.provider;
-      throw new Error(
-        `Không thể phân tích ảnh qua ${pName}${last.status ? ` (${last.status})` : ''}: ${last.message || 'Vui lòng kiểm tra lại API Key trong Cài đặt AI.'}`
-      );
-    }
-
-    throw new Error(
-      'Máy chủ AI (/api/ai/vision-parse) không phản hồi (404). Hãy khởi động lại server Node hoặc thêm API Key miễn phí của Mistral, OpenRouter hoặc Groq trong Hệ thống → Cài đặt AI.'
-    );
-  }
-
-  const json = (await response.json().catch(() => ({}))) as {
-    blocks?: ScannedScheduleBlock[];
-    providerUsed?: AiProviderId;
-    modelUsed?: string;
-    attemptLogs?: AiAttemptLog[];
-    error?: string;
-  };
-
-  const attemptLogs = Array.isArray(json.attemptLogs) ? json.attemptLogs : [];
-  const updatedSettings = applyAiCallOutcomeToSettings(settings, {
-    providerUsed: response.ok ? json.providerUsed : undefined,
-    attemptLogs,
-  });
-  await saveAiSettings(updatedSettings);
-  notifyFallbackAndQuotaThresholds(
-    updatedSettings,
-    primaryProvider,
-    response.ok ? json.providerUsed : undefined,
-    attemptLogs,
-    hasServerGeminiKey
+  const prompt = buildVisionSchedulePromptClient(
+    employeeList,
+    params.defaultDate
   );
 
-  if (!response.ok) {
+  const attemptLogs: AiAttemptLog[] = [];
+
+  for (const attempt of attempts) {
+    if (attempt.provider === 'gemini') {
+      const gemResult = await callGeminiVisionDirectBrowser({
+        attempt,
+        imageBase64: params.imageBase64,
+        mimeType: params.mimeType,
+        prompt,
+        defaultDate: params.defaultDate,
+      });
+
+      if (gemResult.blocks) {
+        const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+          providerUsed: 'gemini',
+          attemptLogs,
+        });
+        await saveAiSettings(updatedSettings);
+        notifyFallbackAndQuotaThresholds(
+          updatedSettings,
+          primaryProvider,
+          'gemini',
+          attemptLogs,
+          false
+        );
+        const modelLabel = gemResult.modelUsed || attempt.model;
+        return {
+          blocks: gemResult.blocks,
+          modelUsed: `Gemini (${modelLabel})`,
+          providerUsed: 'gemini',
+        };
+      }
+
+      if (gemResult.failureLog) {
+        attemptLogs.push(gemResult.failureLog);
+      }
+      continue;
+    }
+
+    if (isBrowserCompatProvider(attempt.provider)) {
+      const compatResult = await fallbackVisionViaOpenAiCompatBrowser({
+        attempts: [attempt],
+        imageBase64: params.imageBase64,
+        mimeType: params.mimeType,
+        employeeList,
+        defaultDate: params.defaultDate,
+      });
+
+      if (compatResult.providerUsed && compatResult.blocks) {
+        const combinedLogs = [...attemptLogs, ...compatResult.attemptLogs];
+        const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+          providerUsed: compatResult.providerUsed,
+          attemptLogs: combinedLogs,
+        });
+        await saveAiSettings(updatedSettings);
+        notifyFallbackAndQuotaThresholds(
+          updatedSettings,
+          primaryProvider,
+          compatResult.providerUsed,
+          combinedLogs,
+          false
+        );
+        const used = compatResult.providerUsed;
+        const modelLabel = compatResult.modelUsed || attempt.model;
+        return {
+          blocks: compatResult.blocks,
+          modelUsed: `${AI_PROVIDERS_META[used]?.shortName || used} (${modelLabel})`,
+          providerUsed: used,
+        };
+      }
+
+      attemptLogs.push(...compatResult.attemptLogs);
+    }
+  }
+
+  if (attemptLogs.length > 0) {
+    const updatedSettings = applyAiCallOutcomeToSettings(settings, {
+      attemptLogs,
+    });
+    await saveAiSettings(updatedSettings);
+    notifyFallbackAndQuotaThresholds(
+      updatedSettings,
+      primaryProvider,
+      undefined,
+      attemptLogs,
+      false
+    );
+    const last = attemptLogs[attemptLogs.length - 1];
+    const pName = AI_PROVIDERS_META[last.provider]?.shortName || last.provider;
     throw new Error(
-      json.error ||
-        `Không thể phân tích ảnh lịch tăng ca (${response.status}).`
+      `Không thể phân tích ảnh qua ${pName}${last.status ? ` (${last.status})` : ''}: ${last.message || 'Vui lòng kiểm tra lại API Key trong Cài đặt AI.'}`
     );
   }
 
-  const providerUsed = json.providerUsed || primaryProvider;
-  const modelLabel = json.modelUsed || attempts[0].model;
-  return {
-    blocks: Array.isArray(json.blocks) ? json.blocks : [],
-    modelUsed: `${AI_PROVIDERS_META[providerUsed]?.shortName || providerUsed} (${modelLabel})`,
-    providerUsed,
-  };
+  throw new Error(
+    'Chưa có nhà cung cấp AI đọc ảnh nào khả dụng (hãy nhập API Key Gemini, Mistral, OpenRouter hoặc Groq trong Cài đặt AI).'
+  );
 }
 
 export async function translateLinesWithAiRouting(

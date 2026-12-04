@@ -12,6 +12,8 @@ export interface ScannedScheduleParticipant {
   rawName: string;
   startTime?: string;
   endTime?: string;
+  note?: string;
+  status?: string;
 }
 
 export interface ScannedScheduleBlock {
@@ -131,12 +133,18 @@ export function isIgnoredNonOvertimeStatus(text?: string | null): boolean {
   if (
     normalized === 'full time' ||
     normalized === 'fulltime' ||
+    normalized.includes('full time') ||
+    normalized.includes('fulltime') ||
     normalized === 'nghi pn' ||
     normalized === 'nghi phep' ||
     normalized === 'nghi' ||
     normalized === 'off' ||
     normalized.includes('nghi phep') ||
-    normalized.includes('nghi pn')
+    normalized.includes('nghi pn') ||
+    normalized.includes('nghi om') ||
+    normalized.includes('nghi bu') ||
+    normalized.includes('nghi viec') ||
+    normalized.includes('khong tang ca')
   ) {
     return true;
   }
@@ -150,6 +158,23 @@ export function isIgnoredNonOvertimeStatus(text?: string | null): boolean {
     return true;
   }
 
+  return false;
+}
+
+/**
+ * Dedicated check for Ghi chú / Status columns where any standalone word "Nghỉ" or "Full Time"
+ * indicates the employee should be excluded from overtime selection.
+ */
+export function isLeaveOrFullTimeNote(noteText?: string | null): boolean {
+  const normalized = normalizePersonLookupKey(noteText || '');
+  if (!normalized) return false;
+  if (isIgnoredNonOvertimeStatus(normalized)) return true;
+  if (/(^|[^a-z0-9])nghi([^a-z0-9]|$)/.test(normalized)) {
+    return true;
+  }
+  if (/(^|[^a-z0-9])off([^a-z0-9]|$)/.test(normalized)) {
+    return true;
+  }
   return false;
 }
 
@@ -272,7 +297,11 @@ export function prepareScannedOvertimeBlock(params: {
 
   for (const p of block.matchedParticipants || []) {
     const rawName = (p.rawName || '').trim();
-    if (isIgnoredNonOvertimeStatus(rawName)) {
+    if (
+      isIgnoredNonOvertimeStatus(rawName) ||
+      isLeaveOrFullTimeNote(p.note) ||
+      isLeaveOrFullTimeNote(p.status)
+    ) {
       skippedRegularShiftCount += 1;
       continue;
     }
@@ -440,3 +469,169 @@ export function prepareAllScannedOvertimeBlocks(params: {
   }
   return results;
 }
+
+function normalizeVisionParticipantEntry(
+  raw: unknown,
+  blockStart: string,
+  blockEnd: string
+): { participant?: ScannedScheduleParticipant; excluded: boolean } {
+  if (typeof raw === 'string') {
+    const name = raw.trim();
+    if (!name || isIgnoredNonOvertimeStatus(name)) {
+      return { excluded: true };
+    }
+    return {
+      excluded: false,
+      participant: {
+        employeeId: '',
+        rawName: name,
+        startTime: blockStart,
+        endTime: blockEnd,
+      },
+    };
+  }
+
+  if (!raw || typeof raw !== 'object') {
+    return { excluded: true };
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const noteVal = String(
+    obj.note ?? obj.ghiChu ?? obj.ghi_chu ?? obj.status ?? obj.remark ?? ''
+  ).trim();
+  const rawName = String(
+    obj.rawName ?? obj.fullName ?? obj.name ?? obj.employeeName ?? obj.employeeCode ?? ''
+  ).trim();
+  const employeeId = String(obj.employeeId ?? obj.id ?? '').trim();
+  const pStartRaw = String(obj.startTime ?? obj.start ?? blockStart ?? '').trim();
+  const pEndRaw = String(obj.endTime ?? obj.end ?? blockEnd ?? '').trim();
+  const timeRangeVal = String(obj.time ?? obj.shift ?? obj.overtimeTime ?? '').trim();
+
+  if (
+    !rawName ||
+    isIgnoredNonOvertimeStatus(rawName) ||
+    isLeaveOrFullTimeNote(noteVal) ||
+    isLeaveOrFullTimeNote(timeRangeVal) ||
+    isLeaveOrFullTimeNote(pStartRaw) ||
+    isLeaveOrFullTimeNote(pEndRaw)
+  ) {
+    return { excluded: true };
+  }
+
+  const normStart = normalizeScannedTimeTo24h(pStartRaw, '');
+  const normEnd = normalizeScannedTimeTo24h(pEndRaw, '');
+  if (normStart && normEnd && isRegularShiftPair(normStart, normEnd)) {
+    return { excluded: true };
+  }
+
+  return {
+    excluded: false,
+    participant: {
+      employeeId,
+      rawName,
+      startTime: normStart || blockStart,
+      endTime: normEnd || blockEnd,
+      ...(noteVal ? { note: noteVal } : {}),
+    },
+  };
+}
+
+function normalizeSingleVisionBlock(
+  rawBlock: unknown,
+  fallbackDate = ''
+): ScannedScheduleBlock | null {
+  if (!rawBlock || typeof rawBlock !== 'object') return null;
+  const obj = rawBlock as Record<string, unknown>;
+
+  const startTime = normalizeScannedTimeTo24h(
+    typeof obj.startTime === 'string' ? obj.startTime : '',
+    '16:10'
+  );
+  const endTime = normalizeScannedTimeTo24h(
+    typeof obj.endTime === 'string' ? obj.endTime : '',
+    '18:10'
+  );
+  const overtimeDate =
+    typeof obj.overtimeDate === 'string'
+      ? obj.overtimeDate.trim()
+      : typeof obj.date === 'string'
+        ? obj.date.trim()
+        : fallbackDate;
+  const reasonVi = String(obj.reasonVi ?? obj.reason ?? '').trim();
+  const reasonKr = String(obj.reasonKr ?? '').trim();
+
+  if (isIgnoredNonOvertimeStatus(reasonVi)) {
+    return null;
+  }
+
+  const rawList = Array.isArray(obj.matchedParticipants)
+    ? obj.matchedParticipants
+    : Array.isArray(obj.employees)
+      ? obj.employees
+      : Array.isArray(obj.participants)
+        ? obj.participants
+        : [];
+
+  const matchedParticipants: ScannedScheduleParticipant[] = [];
+  for (const item of rawList) {
+    const normalized = normalizeVisionParticipantEntry(item, startTime, endTime);
+    if (!normalized.excluded && normalized.participant) {
+      matchedParticipants.push(normalized.participant);
+    }
+  }
+
+  const unmatchedNames = Array.isArray(obj.unmatchedNames)
+    ? obj.unmatchedNames
+        .map((n) => String(n || '').trim())
+        .filter((n) => Boolean(n) && !isIgnoredNonOvertimeStatus(n))
+    : [];
+
+  return {
+    overtimeDate,
+    reasonVi,
+    reasonKr,
+    startTime,
+    endTime,
+    matchedParticipants,
+    unmatchedNames,
+  };
+}
+
+/**
+ * Normalizes AI Vision JSON output whether the provider returns
+ * `{ blocks: [...] }`, a bare array `[...]`, or a flat `{ overtimeDate, startTime, endTime, reasonVi, reasonKr, employees: [...] }` object.
+ */
+export function normalizeVisionApiJsonPayload(
+  parsed: unknown,
+  fallbackDate = ''
+): ScannedScheduleBlock[] {
+  if (!parsed) return [];
+
+  if (Array.isArray(parsed)) {
+    return parsed
+      .map((item) => normalizeSingleVisionBlock(item, fallbackDate))
+      .filter((b): b is ScannedScheduleBlock => b !== null);
+  }
+
+  if (typeof parsed !== 'object') return [];
+  const obj = parsed as Record<string, unknown>;
+
+  if (Array.isArray(obj.blocks)) {
+    return obj.blocks
+      .map((item) => normalizeSingleVisionBlock(item, fallbackDate))
+      .filter((b): b is ScannedScheduleBlock => b !== null);
+  }
+
+  // Flat single-block format with `employees` or `matchedParticipants`
+  if (
+    Array.isArray(obj.employees) ||
+    Array.isArray(obj.matchedParticipants) ||
+    Array.isArray(obj.participants)
+  ) {
+    const single = normalizeSingleVisionBlock(obj, fallbackDate);
+    return single ? [single] : [];
+  }
+
+  return [];
+}
+
