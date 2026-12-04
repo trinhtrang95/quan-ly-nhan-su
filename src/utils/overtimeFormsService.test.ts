@@ -7,6 +7,7 @@ import {
   buildOnLeaveEmployeeMapForDate,
   buildOvertimeFormItemsFromBlocks,
   buildPrevDayMultiGroupPayload,
+  buildPrevDaySplitPayloads,
   buildPrintableDateGroupsFromBlocks,
   buildPrintableDateGroupsFromItems,
   buildUpdatedOvertimeForm,
@@ -2350,7 +2351,188 @@ describe('overtimeFormsService pure logic', () => {
       ]
     );
   });
+
+  it('splits >= 2 prev_day groups with distinct configs into independent OvertimeTaskBlocks via buildPrevDaySplitPayloads and supports Edit Mode round-trip', async () => {
+    const jigEmps: Employee[] = Array.from({ length: 3 }, (_, i) => ({
+      ...sampleEmployees[0],
+      id: `split-jig-${i + 1}`,
+      employeeCode: `J0${i + 1}`,
+      fullName: `Kỹ Thuật JIG ${i + 1}`,
+      department: 'JIG/AUTO 2',
+    }));
+    const btEmps: Employee[] = Array.from({ length: 2 }, (_, i) => ({
+      ...sampleEmployees[0],
+      id: `split-bt-${i + 1}`,
+      employeeCode: `B0${i + 1}`,
+      fullName: `Kỹ Thuật Bảo trì ${i + 1}`,
+      department: 'Bảo trì',
+    }));
+    const allEmps = [...jigEmps, ...btEmps];
+    const empMap = new Map(allEmps.map((e) => [e.id, e]));
+    const interleavedIds = [
+      'split-jig-1',
+      'split-bt-1',
+      'split-jig-2',
+      'split-bt-2',
+      'split-jig-3',
+    ];
+
+    const jigKey = 'jig/auto 2';
+    const btKey = 'bao tri';
+
+    // 1. When all selected groups share the exact same "Áp dụng chung" config (no explicit groupConfigs),
+    // buildPrevDaySplitPayloads keeps 1 unified payload (`isSplitByGroup: false`).
+    const unifiedRes = buildPrevDaySplitPayloads({
+      overtimeDate: '2026-12-02',
+      selectedEmployeeIds: interleavedIds,
+      employeeMap: empMap,
+      sharedStartTime: '16:10',
+      sharedEndTime: '18:10',
+      sharedReasonVi: 'Hỗ trợ kiểm tra line chung',
+      sharedReasonKr: '라인 공동 점검 지원',
+      groupConfigs: {},
+      customTimes: {},
+      customReasons: {},
+    });
+    assert.equal(unifiedRes.isSplitByGroup, false);
+    assert.equal(unifiedRes.payloads.length, 1);
+    assert.deepEqual(unifiedRes.missingReasonGroupKeys, []);
+
+    // 2. When groups have explicit groupConfigs with distinct hours & reasons,
+    // buildPrevDaySplitPayloads splits into 2 independent payloads sharing the same overtimeDate.
+    const splitRes = buildPrevDaySplitPayloads({
+      overtimeDate: '2026-12-02',
+      selectedEmployeeIds: interleavedIds,
+      employeeMap: empMap,
+      sharedStartTime: '16:10',
+      sharedEndTime: '18:10',
+      sharedReasonVi: '',
+      sharedReasonKr: '',
+      groupConfigs: {
+        [jigKey]: {
+          groupKey: jigKey,
+          department: 'JIG/AUTO 2',
+          startTime: '16:10',
+          endTime: '20:10',
+          reasonVi: 'Gia công đồ gá JIG',
+          reasonKr: '지그 가공',
+        },
+        [btKey]: {
+          groupKey: btKey,
+          department: 'Bảo trì',
+          startTime: '17:10',
+          endTime: '21:10',
+          reasonVi: 'Bảo dưỡng máy nén khí',
+          reasonKr: '공기 압축기 보전',
+        },
+      },
+      customTimes: {},
+      customReasons: {},
+    });
+
+    assert.equal(splitRes.isSplitByGroup, true);
+    assert.deepEqual(splitRes.missingReasonGroupKeys, []);
+    assert.equal(splitRes.payloads.length, 2);
+    assert.equal(splitRes.payloads[0].overtimeDate, '2026-12-02');
+    assert.equal(splitRes.payloads[0].reasonVi, 'Gia công đồ gá JIG');
+    assert.equal(splitRes.payloads[0].endTime, '20:10');
+    assert.deepEqual(splitRes.payloads[0].selectedEmployeeIds, [
+      'split-jig-1',
+      'split-jig-2',
+      'split-jig-3',
+    ]);
+    assert.equal(splitRes.payloads[1].overtimeDate, '2026-12-02');
+    assert.equal(splitRes.payloads[1].reasonVi, 'Bảo dưỡng máy nén khí');
+    assert.equal(splitRes.payloads[1].startTime, '17:10');
+    assert.equal(splitRes.payloads[1].endTime, '21:10');
+    assert.deepEqual(splitRes.payloads[1].selectedEmployeeIds, [
+      'split-bt-1',
+      'split-bt-2',
+    ]);
+
+    // 3. applyEditedStandardGroupToBlocks with `editedPayloads` emits 2 independent blocks
+    // and replaces existing editingBlockIndices cleanly without duplicates.
+    const prevDef = OVERTIME_STANDARD_GROUPS.find((g) => g.id === 'prev_day')!;
+    const savedBlocks = applyEditedStandardGroupToBlocks({
+      existingBlocks: [],
+      editingBlockIndices: [],
+      groupDef: prevDef,
+      editedPayload: splitRes.payloads[0],
+      editedPayloads: splitRes.payloads,
+      shellOvertimeDate: '2026-12-03',
+      employeeMap: empMap,
+    });
+    assert.equal(savedBlocks.length, 2);
+    assert.equal(savedBlocks[0].overtimeDate, '2026-12-02');
+    assert.equal(savedBlocks[1].overtimeDate, '2026-12-02');
+
+    // 4. Re-opening Edit Mode hydrates both split blocks back into per-group tabs cleanly
+    const seed = extractStandardGroupEditSeed({
+      blocks: savedBlocks,
+      groupDef: prevDef,
+      shellOvertimeDate: '2026-12-03',
+      employeeMap: empMap,
+      preferredPriorDate: '2026-12-02',
+    });
+    assert.ok(seed);
+    assert.equal(seed.editingBlockIndices.length, 2);
+    assert.equal(seed.hasDistinctGroupConfigs, true);
+    assert.ok(seed.groupConfigs?.[jigKey]);
+    assert.ok(seed.groupConfigs?.[btKey]);
+    assert.equal(seed.groupConfigs?.[jigKey]?.reasonVi, 'Gia công đồ gá JIG');
+    assert.equal(seed.groupConfigs?.[btKey]?.reasonVi, 'Bảo dưỡng máy nén khí');
+
+    // Editing both blocks with updated payloads replaces them 1-for-1 without duplicating blocks
+    const updatedBlocks = applyEditedStandardGroupToBlocks({
+      existingBlocks: savedBlocks,
+      editingBlockIndices: seed.editingBlockIndices,
+      groupDef: prevDef,
+      editedPayload: splitRes.payloads[0],
+      editedPayloads: [
+        { ...splitRes.payloads[0], endTime: '20:40' },
+        { ...splitRes.payloads[1], reasonVi: 'Thay dầu máy nén khí' },
+      ],
+      shellOvertimeDate: '2026-12-03',
+      employeeMap: empMap,
+    });
+    assert.equal(updatedBlocks.length, 2);
+
+    // 5. TV-PSGC2022 printable groups & Excel export keep clean separate merged reason cells
+    const printable = buildPrintableDateGroupsFromBlocks(updatedBlocks, {
+      employees: allEmps,
+      shellOvertimeDate: '2026-12-03',
+      autoSortStandardOrder: true,
+    });
+    assert.equal(printable.length, 1);
+    const rows = printable[0].blocks[0].rows;
+    assert.equal(rows.length, 5);
+    assert.equal(rows[0].isFirstInBlock, true);
+    assert.equal(rows[0].rowSpan, 3);
+    assert.match(rows[0].combinedReason, /Gia công đồ gá JIG/);
+    assert.equal(rows[3].isFirstInBlock, true);
+    assert.equal(rows[3].rowSpan, 2);
+    assert.match(rows[3].combinedReason, /Thay dầu máy nén khí/);
+
+    const { workbook } = await overtimeExportService.buildWorkbook({
+      department: 'Bộ phận Kỹ thuật',
+      overtimeDate: '2026-12-03',
+      employees: allEmps,
+      blocks: updatedBlocks,
+    });
+    const sheet = workbook.getWorksheet('TV-PSGC2022')!;
+    assert.equal(
+      sheet.getRow(10).getCell('C').value,
+      'Gia công đồ gá JIG\n지그 가공'
+    );
+    assert.equal(sheet.getRow(12).getCell('C').master, sheet.getRow(10).getCell('C'));
+    assert.equal(
+      sheet.getRow(13).getCell('C').value,
+      'Thay dầu máy nén khí\n공기 압축기 보전'
+    );
+    assert.equal(sheet.getRow(14).getCell('C').master, sheet.getRow(13).getCell('C'));
+  });
 });
+
 
 
 

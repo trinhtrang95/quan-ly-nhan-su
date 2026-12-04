@@ -53,7 +53,7 @@ import {
   sortEmployees,
 } from '../../../utils/hrCalculations';
 import {
-  buildPrevDayMultiGroupPayload,
+  buildPrevDaySplitPayloads,
   filterEmployeesByQuery,
   groupSelectedEmployeesByDepartment,
   insertSelectedEmployeeIdByReferenceOrder,
@@ -83,12 +83,18 @@ export interface ManualOvertimeGroupModalProps {
   ) => Promise<string>;
   onGlossaryEntriesUpdated?: (entries: OvertimeGlossaryEntry[]) => void;
   onLeaveRecordsRefreshed?: (records: OvertimeLeaveCheckEntry[]) => void;
-  onConfirm: (payload: ConfirmableOvertimeBlockPayload) => Promise<void>;
-  onConfirmEdit?: (
+  onConfirm: (
     payload: ConfirmableOvertimeBlockPayload,
+    options?: { keepModalOpen?: boolean }
+  ) => Promise<void>;
+  onConfirmEdit?: (
+    payload: ConfirmableOvertimeBlockPayload | ConfirmableOvertimeBlockPayload[],
     editingBlockIndices: number[]
   ) => Promise<void>;
-  onConfirmMultiple?: (payloads: ConfirmableOvertimeBlockPayload[]) => Promise<void>;
+  onConfirmMultiple?: (
+    payloads: ConfirmableOvertimeBlockPayload[],
+    options?: { keepModalOpen?: boolean }
+  ) => Promise<void>;
 }
 
 const QUICK_END_PRESETS = ['18:10', '19:10', '20:10', '20:40'] as const;
@@ -216,24 +222,19 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const [activePrevDayScope, setActivePrevDayScope] = useState<string>('ALL');
   const [isReasonDropdownOpen, setIsReasonDropdownOpen] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
-  const [isConfirming, setIsConfirming] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState<
+    'close' | 'continue' | null
+  >(null);
+  const isConfirming = submittingAction !== null;
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [continueSuccessMessage, setContinueSuccessMessage] = useState<
+    string | null
+  >(null);
 
   const employeeMap = useMemo(
     () => new Map(employees.map((e) => [e.id, e])),
     [employees]
   );
-
-  const departmentOptions = useMemo(() => {
-    const names = new Set<string>();
-    groups.forEach((g) => {
-      if (g.name?.trim()) names.add(g.name.trim());
-    });
-    employees.forEach((emp) => {
-      if (emp.department?.trim()) names.add(emp.department.trim());
-    });
-    return Array.from(names);
-  }, [groups, employees]);
 
   const baseShellDate = defaultDate || getLocalTodayIsoDate();
   const prevDayD1 = useMemo(
@@ -245,6 +246,65 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     [baseShellDate]
   );
   const isPrevDayMode = presetContext?.presetType === 'prev_day';
+
+  const allDateEligibleEmployees = useMemo(() => {
+    const activeSeedSet = new Set(activeEditSeed?.selectedEmployeeIds || []);
+    const selectedSet = new Set(selectedEmployeeIds);
+    const subset = employees.filter((e) => {
+      const isEligibleOnTargetDates =
+        isPrevDayMode && includeTwoConsecutivePrevDays
+          ? isEmployeeActiveOnDate(e, prevDayD1) ||
+            isEmployeeActiveOnDate(e, prevDayD2)
+          : isEmployeeActiveOnDate(e, overtimeDate || baseShellDate);
+      return (
+        isEligibleOnTargetDates ||
+        activeSeedSet.has(e.id) ||
+        selectedSet.has(e.id)
+      );
+    });
+    return sortEmployees(subset, null, null);
+  }, [
+    employees,
+    activeEditSeed?.selectedEmployeeIds,
+    selectedEmployeeIds,
+    isPrevDayMode,
+    includeTwoConsecutivePrevDays,
+    prevDayD1,
+    prevDayD2,
+    overtimeDate,
+    baseShellDate,
+  ]);
+
+  const departmentOptions = useMemo(() => {
+    const byKey = new Map<string, string>();
+    groups.forEach((g) => {
+      const clean = g.name?.trim();
+      const key = normalizeOvertimeGroupKey(clean);
+      if (clean && key && !byKey.has(key)) {
+        byKey.set(key, clean);
+      }
+    });
+    allDateEligibleEmployees.forEach((emp) => {
+      const clean = emp.department?.trim();
+      const key = normalizeOvertimeGroupKey(clean);
+      if (clean && key && !byKey.has(key)) {
+        byKey.set(key, clean);
+      }
+    });
+    return Array.from(byKey.values());
+  }, [groups, allDateEligibleEmployees]);
+
+  const selectedCountByGroupKey = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const empId of selectedEmployeeIds) {
+      const deptKey = normalizeOvertimeGroupKey(
+        employeeMap.get(empId)?.department
+      );
+      if (!deptKey) continue;
+      counts.set(deptKey, (counts.get(deptKey) || 0) + 1);
+    }
+    return counts;
+  }, [selectedEmployeeIds, employeeMap]);
 
   const selectedDepartmentGroups = useMemo(
     () => groupSelectedEmployeesByDepartment(selectedEmployeeIds, employeeMap),
@@ -394,8 +454,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       }
       setIsReasonDropdownOpen(false);
       setIsTranslating(false);
-      setIsConfirming(false);
+      setSubmittingAction(null);
       setErrorMessage(null);
+      setContinueSuccessMessage(null);
       return;
     }
 
@@ -442,8 +503,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setActivePrevDayScope('ALL');
     setIsReasonDropdownOpen(false);
     setIsTranslating(false);
-    setIsConfirming(false);
+    setSubmittingAction(null);
     setErrorMessage(null);
+    setContinueSuccessMessage(null);
   }, [
     isOpen,
     editSeed,
@@ -664,38 +726,14 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   ]);
 
   const filteredEmployees = useMemo(() => {
-    const activeSeedSet = new Set(activeEditSeed?.selectedEmployeeIds || []);
-    const selectedSet = new Set(selectedEmployeeIds);
     const normGroupKey = normalizeOvertimeGroupKey(selectedGroupFilter);
-    const subset = employees.filter((e) => {
-      const isEligibleOnTargetDates =
-        isPrevDayMode && includeTwoConsecutivePrevDays
-          ? isEmployeeActiveOnDate(e, prevDayD1) ||
-            isEmployeeActiveOnDate(e, prevDayD2)
-          : isEmployeeActiveOnDate(e, overtimeDate || baseShellDate);
-      if (
-        !isEligibleOnTargetDates &&
-        !activeSeedSet.has(e.id) &&
-        !selectedSet.has(e.id)
-      ) {
-        return false;
-      }
-      if (!normGroupKey || selectedGroupFilter === 'ALL') return true;
-      return normalizeOvertimeGroupKey(e.department) === normGroupKey;
-    });
-    return sortEmployees(subset, null, null);
-  }, [
-    employees,
-    selectedGroupFilter,
-    activeEditSeed?.selectedEmployeeIds,
-    selectedEmployeeIds,
-    isPrevDayMode,
-    includeTwoConsecutivePrevDays,
-    prevDayD1,
-    prevDayD2,
-    overtimeDate,
-    baseShellDate,
-  ]);
+    if (!normGroupKey || selectedGroupFilter === 'ALL') {
+      return allDateEligibleEmployees;
+    }
+    return allDateEligibleEmployees.filter(
+      (e) => normalizeOvertimeGroupKey(e.department) === normGroupKey
+    );
+  }, [allDateEligibleEmployees, selectedGroupFilter]);
 
   const selectableFilteredEmployees = useMemo(
     () =>
@@ -848,7 +886,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
   const handleToggleEmployee = (empId: string) => {
     if (onLeaveMap.has(empId) || alreadyRecordedIds.has(empId)) return;
-    const referenceIds = filteredEmployees.map((e) => e.id);
+    setContinueSuccessMessage(null);
+    const referenceIds = allDateEligibleEmployees.map((e) => e.id);
     setSelectedEmployeeIds((prev) => {
       const exists = prev.includes(empId);
       if (exists) {
@@ -939,13 +978,14 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     selectableDisplayedEmployees.every((e) => selectedEmployeeIds.includes(e.id));
 
   const handleSelectAllFiltered = () => {
+    setContinueSuccessMessage(null);
     const visibleIds = selectableDisplayedEmployees.map((e) => e.id);
     if (areAllSelectableSelected) {
       setSelectedEmployeeIds((prev) =>
         prev.filter((id) => !visibleIds.includes(id))
       );
     } else {
-      const referenceIds = filteredEmployees.map((e) => e.id);
+      const referenceIds = allDateEligibleEmployees.map((e) => e.id);
       setSelectedEmployeeIds((prev) => {
         let next = [...prev];
         for (const id of visibleIds) {
@@ -1127,6 +1167,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const handleSwitchPrevDayDate = (targetDate: string) => {
     setIncludeTwoConsecutivePrevDays(false);
     setErrorMessage(null);
+    setContinueSuccessMessage(null);
     setEmployeeSearchQuery('');
     setEditingTimeEmpId(null);
     setEditingReasonEmpId(null);
@@ -1221,9 +1262,54 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setOvertimeDate(targetDate);
   };
 
-  const handleSubmit = async () => {
+  const resetSelectionAfterContinueSave = (
+    savedPayloads: ConfirmableOvertimeBlockPayload[]
+  ) => {
+    const totalSavedPeople = savedPayloads.reduce(
+      (sum, p) => sum + p.selectedEmployeeIds.length,
+      0
+    );
+    const keepDate = overtimeDate || defaultDate || getLocalTodayIsoDate();
+    const keepEval = evaluateOvertimeDaySchedule({
+      isoDate: keepDate,
+      holidays: companyHolidays,
+      shifts: workShifts,
+      departmentName: 'ALL',
+      employeeDepartments: [],
+    });
+
+    setSelectedGroupFilter('ALL');
+    setEmployeeSearchQuery('');
+    setSelectedEmployeeIds([]);
+    setCustomTimes({});
+    setEditingTimeEmpId(null);
+    setCustomReasons({});
+    setEditingReasonEmpId(null);
+    setTranslatingCustomEmpId(null);
+    setHasManuallyReordered(false);
+    setStartTime(keepEval.suggestedStartTime || '16:10');
+    setEndTime(keepEval.suggestedDefaultEndTime || '18:10');
+    setIsStartManuallyEdited(false);
+    setIsEndManuallyEdited(false);
+    setReasonVi('');
+    setReasonKr('');
+    setIsKrManuallyEdited(false);
+    setPrevDayGroupConfigs({});
+    setPrevDayGroupKrManual({});
+    setActivePrevDayScope('ALL');
+    setIsReasonDropdownOpen(false);
+    setErrorMessage(null);
+    setContinueSuccessMessage(
+      `Đã lưu ${totalSavedPeople} nhân sự (${savedPayloads.length} nhóm/khối) cho ngày ${formatIsoToDDMMYYYY(
+        keepDate
+      )} — mời chọn tiếp nhóm phát sinh khác.`
+    );
+  };
+
+  const handleSubmit = async (actionMode: 'close' | 'continue' = 'close') => {
     if (isConfirming) return;
     setErrorMessage(null);
+    setContinueSuccessMessage(null);
 
     if (!isEditMode && selectedEmployeeIds.length === 0) {
       setErrorMessage('Vui lòng chọn ít nhất 1 nhân sự tham gia nhóm.');
@@ -1231,7 +1317,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     }
 
     if (isClearingGroupInEditMode && activeEditSeed && onConfirmEdit) {
-      setIsConfirming(true);
+      setSubmittingAction('close');
       try {
         const resolvedDate =
           overtimeDate || defaultDate || getLocalTodayIsoDate();
@@ -1263,7 +1349,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             : 'Không thể đặt lại trạng thái không tăng ca cho nhóm.'
         );
       } finally {
-        setIsConfirming(false);
+        setSubmittingAction(null);
       }
       return;
     }
@@ -1293,7 +1379,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       return;
     }
 
-    setIsConfirming(true);
+    setSubmittingAction(actionMode);
     try {
       const latestCheck = await fetchActiveLeaveRecordsForOvertimeCheck(
         employees
@@ -1371,7 +1457,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           }
         }
 
-        const previewMulti = buildPrevDayMultiGroupPayload({
+        const previewSplit = buildPrevDaySplitPayloads({
           overtimeDate: overtimeDate || defaultDate || getLocalTodayIsoDate(),
           selectedEmployeeIds,
           employeeMap,
@@ -1385,35 +1471,52 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           preserveManualOrder: hasManuallyReordered,
         });
 
-        const primaryPayload = previewMulti.payload;
-        if (primaryPayload.reasonVi && primaryPayload.reasonKr) {
-          const primaryDeptSet = new Set<string>();
-          for (const empId of primaryPayload.selectedEmployeeIds) {
-            if (!primaryPayload.customReasons?.[empId]) {
-              const dept = employeeMap.get(empId)?.department || '';
-              if (dept) primaryDeptSet.add(dept);
+        let latestGlossary = glossaryEntries;
+        for (const p of previewSplit.payloads) {
+          if (p.reasonVi && p.reasonKr) {
+            const deptSet = new Set<string>();
+            for (const empId of p.selectedEmployeeIds) {
+              if (!p.customReasons?.[empId]) {
+                const dept = employeeMap.get(empId)?.department || '';
+                if (dept) deptSet.add(dept);
+              }
             }
-          }
-          const customGlossaryItems = Object.entries(
-            primaryPayload.customReasons || {}
-          )
-            .filter(([, r]) => r.reasonVi?.trim() && r.reasonKr?.trim())
-            .map(([empId, r]) => ({
-              reasonVi: r.reasonVi,
-              reasonKr: r.reasonKr,
-              targetGroups: normalizeTargetGroups([
-                employeeMap.get(empId)?.department || '',
-              ]),
-            }));
+            const customGlossaryItems = Object.entries(p.customReasons || {})
+              .filter(([, r]) => r.reasonVi?.trim() && r.reasonKr?.trim())
+              .map(([empId, r]) => ({
+                reasonVi: r.reasonVi,
+                reasonKr: r.reasonKr,
+                targetGroups: normalizeTargetGroups([
+                  employeeMap.get(empId)?.department || '',
+                ]),
+              }));
 
-          void saveBlockAndCustomReasonsToGlossary({
-            groupReasonVi: primaryPayload.reasonVi,
-            groupReasonKr: primaryPayload.reasonKr,
-            groupTargetGroups: normalizeTargetGroups(Array.from(primaryDeptSet)),
-            customReasons: customGlossaryItems,
-            existingEntries: glossaryEntries,
-          }).then((entries) => onGlossaryEntriesUpdated?.(entries));
+            latestGlossary = await saveBlockAndCustomReasonsToGlossary({
+              groupReasonVi: p.reasonVi,
+              groupReasonKr: p.reasonKr,
+              groupTargetGroups: normalizeTargetGroups(Array.from(deptSet)),
+              customReasons: customGlossaryItems,
+              existingEntries: latestGlossary,
+            }).catch(() => latestGlossary);
+          }
         }
+        if (latestGlossary !== glossaryEntries) {
+          onGlossaryEntriesUpdated?.(latestGlossary);
+        }
+
+        const toConfirmablePayloads = (
+          list: ReturnType<typeof buildPrevDaySplitPayloads>['payloads']
+        ): ConfirmableOvertimeBlockPayload[] =>
+          list.map((p) => ({
+            overtimeDate: p.overtimeDate,
+            startTime: p.startTime,
+            endTime: p.endTime,
+            reasonVi: p.reasonVi,
+            reasonKr: p.reasonKr,
+            selectedEmployeeIds: p.selectedEmployeeIds,
+            customTimes: p.customTimes,
+            customReasons: p.customReasons || {},
+          }));
 
         if (includeTwoConsecutivePrevDays) {
           const targetDates = [prevDayD2, prevDayD1];
@@ -1429,7 +1532,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
               (id) => !leaveForDay.has(id) && !dupForDay.has(id)
             );
             if (validForDay.length > 0) {
-              const dayBuilt = buildPrevDayMultiGroupPayload({
+              const daySplit = buildPrevDaySplitPayloads({
                 overtimeDate: d,
                 selectedEmployeeIds: validForDay,
                 employeeMap,
@@ -1442,16 +1545,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                 customReasons: resolvedCustomReasons,
                 preserveManualOrder: hasManuallyReordered,
               });
-              payloadsToSave.push({
-                overtimeDate: dayBuilt.payload.overtimeDate,
-                startTime: dayBuilt.payload.startTime,
-                endTime: dayBuilt.payload.endTime,
-                reasonVi: dayBuilt.payload.reasonVi,
-                reasonKr: dayBuilt.payload.reasonKr,
-                selectedEmployeeIds: dayBuilt.payload.selectedEmployeeIds,
-                customTimes: dayBuilt.payload.customTimes,
-                customReasons: dayBuilt.payload.customReasons || {},
-              });
+              payloadsToSave.push(...toConfirmablePayloads(daySplit.payloads));
             }
           }
           if (payloadsToSave.length === 0) {
@@ -1462,12 +1556,16 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             );
             return;
           }
+          const keepOpen = actionMode === 'continue';
           if (onConfirmMultiple) {
-            await onConfirmMultiple(payloadsToSave);
+            await onConfirmMultiple(payloadsToSave, { keepModalOpen: keepOpen });
           } else {
             for (const p of payloadsToSave) {
-              await onConfirm(p);
+              await onConfirm(p, { keepModalOpen: keepOpen });
             }
+          }
+          if (keepOpen) {
+            resetSelectionAfterContinueSave(payloadsToSave);
           }
           return;
         }
@@ -1501,7 +1599,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           return;
         }
 
-        const singleBuilt = buildPrevDayMultiGroupPayload({
+        const singleSplit = buildPrevDaySplitPayloads({
           overtimeDate: resolvedDate,
           selectedEmployeeIds,
           employeeMap,
@@ -1514,20 +1612,22 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           customReasons: resolvedCustomReasons,
           preserveManualOrder: hasManuallyReordered,
         });
-        const singlePayload: ConfirmableOvertimeBlockPayload = {
-          overtimeDate: singleBuilt.payload.overtimeDate,
-          startTime: singleBuilt.payload.startTime,
-          endTime: singleBuilt.payload.endTime,
-          reasonVi: singleBuilt.payload.reasonVi,
-          reasonKr: singleBuilt.payload.reasonKr,
-          selectedEmployeeIds: singleBuilt.payload.selectedEmployeeIds,
-          customTimes: singleBuilt.payload.customTimes,
-          customReasons: singleBuilt.payload.customReasons || {},
-        };
-        if (activeEditSeed && onConfirmEdit) {
-          await onConfirmEdit(singlePayload, activeEditSeed.editingBlockIndices);
+        const splitPayloads = toConfirmablePayloads(singleSplit.payloads);
+
+        if (activeEditSeed && onConfirmEdit && actionMode === 'close') {
+          await onConfirmEdit(splitPayloads, activeEditSeed.editingBlockIndices);
         } else {
-          await onConfirm(singlePayload);
+          const keepOpen = actionMode === 'continue';
+          if (onConfirmMultiple) {
+            await onConfirmMultiple(splitPayloads, { keepModalOpen: keepOpen });
+          } else {
+            for (const p of splitPayloads) {
+              await onConfirm(p, { keepModalOpen: keepOpen });
+            }
+          }
+          if (keepOpen) {
+            resetSelectionAfterContinueSave(splitPayloads);
+          }
         }
         return;
       }
@@ -1617,12 +1717,16 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           );
           return;
         }
+        const keepOpen = actionMode === 'continue';
         if (onConfirmMultiple) {
-          await onConfirmMultiple(payloadsToSave);
+          await onConfirmMultiple(payloadsToSave, { keepModalOpen: keepOpen });
         } else {
           for (const p of payloadsToSave) {
-            await onConfirm(p);
+            await onConfirm(p, { keepModalOpen: keepOpen });
           }
+        }
+        if (keepOpen) {
+          resetSelectionAfterContinueSave(payloadsToSave);
         }
         return;
       }
@@ -1662,10 +1766,14 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         finalKr,
         normalizedCustomReasons
       );
-      if (activeEditSeed && onConfirmEdit) {
+      if (activeEditSeed && onConfirmEdit && actionMode === 'close') {
         await onConfirmEdit(singlePayload, activeEditSeed.editingBlockIndices);
       } else {
-        await onConfirm(singlePayload);
+        const keepOpen = actionMode === 'continue';
+        await onConfirm(singlePayload, { keepModalOpen: keepOpen });
+        if (keepOpen) {
+          resetSelectionAfterContinueSave([singlePayload]);
+        }
       }
     } catch (err) {
       setErrorMessage(
@@ -1674,7 +1782,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           : 'Không thể ghi nhận nhóm tăng ca.'
       );
     } finally {
-      setIsConfirming(false);
+      setSubmittingAction(null);
     }
   };
 
@@ -1810,6 +1918,29 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             </div>
           )}
 
+          {continueSuccessMessage && (
+            <div
+              role="status"
+              data-testid="manual-group-modal-continue-success"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-semibold truncate">
+                  {continueSuccessMessage}
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Đóng thông báo đã lưu"
+                onClick={() => setContinueSuccessMessage(null)}
+                className="p-0.5 rounded text-emerald-600 hover:bg-emerald-100 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* KHỐI TRÁI (5/12): NGÀY PHÁT SINH (NẾU CÓ) + GIỜ CHUNG + LÝ DO VIỆT / HÀN */}
             <div className="lg:col-span-5 space-y-3.5">
@@ -1891,7 +2022,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                           }}
                           className="text-[10px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
                         >
-                          Dùng theo Tất cả
+                          Dùng theo Áp dụng chung
                         </button>
                       )}
                   </div>
@@ -1909,7 +2040,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                           : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E] hover:text-[#14539E]'
                       }`}
                     >
-                      Tất cả ({selectedEmployeeIds.length})
+                      Áp dụng chung (Tổng {selectedEmployeeIds.length} người)
                     </button>
                     {selectedDepartmentGroups.map((bucket) => {
                       const isActive = activePrevDayScope === bucket.groupKey;
@@ -2190,26 +2321,91 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
             {/* KHỐI PHẢI (7/12): DANH SÁCH NHÂN SỰ DẠNG LIST DỌC 1 CỘT (MỞ TOÀN BỘ KHÔNG CUỘN) */}
             <div className="lg:col-span-7 space-y-2.5 overflow-visible">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-200">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-bold text-slate-800">
-                    Nhân sự trong nhóm ({selectedEmployeeIds.length}/
-                    {selectableFilteredEmployees.length} đã chọn)
-                  </span>
-                  {leaveCount > 0 && (
-                    <span className="text-[11px] text-rose-600 font-medium">
-                      • {leaveCount} đang nghỉ
+              <div className="space-y-2 pb-2 border-b border-slate-200">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-800">
+                      Nhân sự trong nhóm ({selectedEmployeeIds.length}/
+                      {selectableFilteredEmployees.length} đã chọn)
                     </span>
-                  )}
-                  {dupCount > 0 && (
-                    <span className="text-[11px] text-amber-700 font-medium">
-                      • {dupCount} đã có lịch
-                    </span>
-                  )}
+                    {leaveCount > 0 && (
+                      <span className="text-[11px] text-rose-600 font-medium">
+                        • {leaveCount} đang nghỉ
+                      </span>
+                    )}
+                    {dupCount > 0 && (
+                      <span className="text-[11px] text-amber-700 font-medium">
+                        • {dupCount} đã có lịch
+                      </span>
+                    )}
+                  </div>
                 </div>
 
+                {presetContext?.presetType !== 'group' &&
+                  departmentOptions.length > 0 && (
+                    <div
+                      data-testid="manual-emp-group-pills"
+                      role="group"
+                      aria-label="Lọc nhanh nhân sự theo Nhóm"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      <button
+                        type="button"
+                        data-testid="manual-emp-group-pill-ALL"
+                        onClick={() => setSelectedGroupFilter('ALL')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors inline-flex items-center gap-1 whitespace-nowrap ${
+                          selectedGroupFilter === 'ALL'
+                            ? 'bg-[#14539E] text-white border-[#14539E] shadow-2xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E] hover:text-[#14539E]'
+                        }`}
+                      >
+                        <span>Tất cả</span>
+                        {selectedEmployeeIds.length > 0 && (
+                          <span className="font-mono text-[10px] opacity-90">
+                            ({selectedEmployeeIds.length})
+                          </span>
+                        )}
+                      </button>
+
+                      {departmentOptions.map((deptName) => {
+                        const deptKey = normalizeOvertimeGroupKey(deptName);
+                        const isActive =
+                          normalizeOvertimeGroupKey(selectedGroupFilter) ===
+                          deptKey;
+                        const selectedInGroup =
+                          selectedCountByGroupKey.get(deptKey) || 0;
+                        return (
+                          <button
+                            key={deptKey}
+                            type="button"
+                            data-testid={`manual-emp-group-pill-${deptKey}`}
+                            onClick={() => setSelectedGroupFilter(deptName)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors inline-flex items-center gap-1 whitespace-nowrap ${
+                              isActive
+                                ? 'bg-[#14539E] text-white border-[#14539E] shadow-2xs'
+                                : selectedInGroup > 0
+                                  ? 'bg-blue-50/80 text-[#14539E] border-[#14539E]/45 hover:border-[#14539E]'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E] hover:text-[#14539E]'
+                            }`}
+                          >
+                            <span>{deptName}</span>
+                            {selectedInGroup > 0 && (
+                              <span
+                                className={`font-mono text-[10px] font-bold ${
+                                  isActive ? 'text-blue-100' : 'text-[#14539E]'
+                                }`}
+                              >
+                                ({selectedInGroup})
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="relative">
+                  <div className="relative flex-1 min-w-[180px]">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
@@ -2218,7 +2414,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                       data-testid="manual-emp-search-input"
                       aria-label="Tìm kiếm nhân sự theo tên hoặc mã nhân viên"
                       placeholder="Tìm tên hoặc mã NV..."
-                      className="w-44 sm:w-52 h-8 pl-7 pr-6 text-xs text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                      className="w-full h-8 pl-7 pr-6 text-xs text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
                     />
                     {employeeSearchQuery && (
                       <button
@@ -2251,7 +2447,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                         data-testid="manual-clear-all-btn"
                         className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-600 text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap"
                       >
-                        Bỏ chọn hết
+                        {selectedGroupFilter !== 'ALL'
+                          ? `Xóa tất cả (${selectedEmployeeIds.length})`
+                          : 'Bỏ chọn hết'}
                       </button>
                     )}
                 </div>
@@ -2653,7 +2851,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             </strong>{' '}
             nhân sự
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={isConfirming}
@@ -2662,16 +2860,32 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             >
               Đóng
             </button>
+            {!isEditMode && (isPrevDayMode || !presetContext) && (
+              <button
+                type="button"
+                disabled={isConfirming || selectedEmployeeIds.length === 0}
+                data-testid="confirm-and-continue-manual-overtime-btn"
+                onClick={() => void handleSubmit('continue')}
+                className="h-9 px-4 rounded-xl border border-[#14539E] bg-blue-50 hover:bg-blue-100 text-[#14539E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
+              >
+                {submittingAction === 'continue' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                )}
+                <span>Ghi nhận &amp; Nhập tiếp</span>
+              </button>
+            )}
             <button
               type="button"
               disabled={
                 isConfirming || (!isEditMode && selectedEmployeeIds.length === 0)
               }
               data-testid="confirm-manual-overtime-group-btn"
-              onClick={() => void handleSubmit()}
+              onClick={() => void handleSubmit('close')}
               className="h-9 px-5 rounded-xl bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap transition-colors"
             >
-              {isConfirming ? (
+              {submittingAction === 'close' ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
                 <Check className="w-3.5 h-3.5 stroke-[2.5]" />

@@ -573,7 +573,8 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   };
 
   const handleConfirmManualPayloads = async (
-    payloads: ConfirmableOvertimeBlockPayload[]
+    payloads: ConfirmableOvertimeBlockPayload[],
+    options?: { keepModalOpen?: boolean }
   ) => {
     if (!onAppendBlocksToDate || payloads.length === 0) return;
     try {
@@ -592,8 +593,10 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
         setSelectedDateFilter(targetDate);
       }
       setSelectedPreviewFormId(updated.id);
-      setActiveRegModalMode(null);
-      setEditingModalSeed(null);
+      if (!options?.keepModalOpen) {
+        setActiveRegModalMode(null);
+        setEditingModalSeed(null);
+      }
     } catch (error) {
       handleSupabaseError(error);
       throw error;
@@ -601,14 +604,22 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   };
 
   const handleConfirmEditGroup = async (
-    payload: ConfirmableOvertimeBlockPayload,
+    payloadOrPayloads:
+      | ConfirmableOvertimeBlockPayload
+      | ConfirmableOvertimeBlockPayload[],
     editingBlockIndices: number[]
   ) => {
     if (!activePreviewForm || !onUpdateFormBlocks) return;
-    if (
-      payload.selectedEmployeeIds.length === 0 &&
-      editingBlockIndices.length === 0
-    ) {
+    const payloads = Array.isArray(payloadOrPayloads)
+      ? payloadOrPayloads
+      : [payloadOrPayloads];
+    const primaryPayload = payloads[0];
+    const totalSelectedCount = payloads.reduce(
+      (sum, p) => sum + p.selectedEmployeeIds.length,
+      0
+    );
+
+    if (totalSelectedCount === 0 && editingBlockIndices.length === 0) {
       setActiveRegModalMode(null);
       setEditingModalSeed(null);
       return;
@@ -625,7 +636,17 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
       existingBlocks: activeBlocks,
       editingBlockIndices,
       groupDef,
-      editedPayload: payload,
+      editedPayload: primaryPayload || {
+        overtimeDate: shellDate,
+        startTime: '16:10',
+        endTime: '18:10',
+        reasonVi: '',
+        reasonKr: '',
+        selectedEmployeeIds: [],
+        customTimes: {},
+        customReasons: {},
+      },
+      editedPayloads: payloads,
       shellOvertimeDate: shellDate,
       employeeMap,
       computeHours: (isoDate, empId, startTime, endTime) => {
@@ -660,7 +681,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
       setActiveRegModalMode(null);
       setEditingModalSeed(null);
       onShowToast?.(
-        payload.selectedEmployeeIds.length === 0
+        totalSelectedCount === 0
           ? `Đã đặt lại nhóm ${groupDef.label} về "Không tăng ca" trên phiếu ${formatOvertimeFormCodeDisplay(
               updated.form_code
             )}.`
@@ -1881,7 +1902,9 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
         translateMultilineKorean={translateMultilineKorean}
         onGlossaryEntriesUpdated={onGlossaryEntriesUpdated}
         onLeaveRecordsRefreshed={onLeaveRecordsRefreshed}
-        onConfirm={(payload) => handleConfirmManualPayloads([payload])}
+        onConfirm={(payload, options) =>
+          handleConfirmManualPayloads([payload], options)
+        }
         onConfirmEdit={handleConfirmEditGroup}
         onConfirmMultiple={handleConfirmManualPayloads}
       />

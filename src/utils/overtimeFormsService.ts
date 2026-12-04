@@ -1111,6 +1111,174 @@ export function buildPrevDayMultiGroupPayload(
   };
 }
 
+export interface BuildPrevDaySplitPayloadsResult {
+  payloads: EditedGroupBlockInput[];
+  isSplitByGroup: boolean;
+  missingReasonGroupKeys: string[];
+  missingReasonGroupLabels: string[];
+}
+
+/**
+ * Pure helper: when `Phát sinh hôm trước` has >= 2 department groups configured separately
+ * (or having distinct hours / reasons), splits them into independent `EditedGroupBlockInput`
+ * payloads — one per department group — sharing the same `overtimeDate` so each group renders
+ * as its own `OvertimeTaskBlock` with clean TV-PSGC2022 reason cell merging.
+ * Otherwise falls back to a single unified payload via `buildPrevDayMultiGroupPayload`.
+ */
+export function buildPrevDaySplitPayloads(
+  params: BuildPrevDayMultiGroupPayloadParams
+): BuildPrevDaySplitPayloadsResult {
+  const {
+    overtimeDate,
+    selectedEmployeeIds,
+    employeeMap,
+    sharedStartTime,
+    sharedEndTime,
+    sharedReasonVi,
+    sharedReasonKr,
+    groupConfigs,
+    customTimes,
+    customReasons,
+    preserveManualOrder = false,
+  } = params;
+
+  const unified = buildPrevDayMultiGroupPayload(params);
+  const orderedIds = unified.payload.selectedEmployeeIds;
+  const buckets = groupSelectedEmployeesByDepartment(orderedIds, employeeMap);
+
+  if (buckets.length < 2) {
+    return {
+      payloads: [unified.payload],
+      isSplitByGroup: false,
+      missingReasonGroupKeys: unified.missingReasonGroupKeys,
+      missingReasonGroupLabels: unified.missingReasonGroupLabels,
+    };
+  }
+
+  const normSharedStart = normalize24hTime(sharedStartTime, '16:10');
+  const normSharedEnd = normalize24hTime(sharedEndTime, '18:10');
+  const cleanSharedVi = (sharedReasonVi || '').trim();
+  const cleanSharedKr = (sharedReasonKr || '').trim();
+
+  const hasAnyExplicitGroupConfig = buckets.some((b) =>
+    Boolean(groupConfigs[b.groupKey])
+  );
+  const signatures = new Set<string>();
+
+  const perBucketPayloads: EditedGroupBlockInput[] = buckets.map((bucket) => {
+    const grpCfg = groupConfigs[bucket.groupKey];
+    const grpStart = grpCfg?.startTime
+      ? normalize24hTime(grpCfg.startTime, normSharedStart)
+      : normSharedStart;
+    const grpEnd = grpCfg?.endTime
+      ? normalize24hTime(grpCfg.endTime, normSharedEnd)
+      : normSharedEnd;
+    const grpVi = (grpCfg?.reasonVi || '').trim();
+    const grpKr = (grpCfg?.reasonKr || '').trim();
+
+    const baseVi = grpVi || cleanSharedVi;
+    const baseKr = grpVi ? grpKr : cleanSharedKr;
+
+    const resolvedInBucket = bucket.employeeIds.map((empId) => {
+      const indTime = customTimes[empId];
+      const finalStart = indTime?.startTime
+        ? normalize24hTime(indTime.startTime, grpStart)
+        : grpStart;
+      const finalEnd = indTime?.endTime
+        ? normalize24hTime(indTime.endTime, grpEnd)
+        : grpEnd;
+
+      const indReason = customReasons[empId];
+      const indVi = (indReason?.reasonVi || '').trim();
+      const indKr = (indReason?.reasonKr || '').trim();
+
+      const finalVi = indVi || baseVi;
+      const finalKr = indVi || indKr ? indKr : baseKr;
+
+      return {
+        empId,
+        startTime: finalStart,
+        endTime: finalEnd,
+        reasonVi: finalVi,
+        reasonKr: finalKr,
+      };
+    });
+
+    const firstValid = resolvedInBucket[0];
+    const blockStart = baseVi ? grpStart : firstValid?.startTime || grpStart;
+    const blockEnd = baseVi ? grpEnd : firstValid?.endTime || grpEnd;
+    const blockReasonVi = baseVi || firstValid?.reasonVi || '';
+    const blockReasonKr = baseVi ? baseKr : firstValid?.reasonKr || '';
+
+    const outCustomTimes: Record<string, { startTime: string; endTime: string }> =
+      {};
+    const outCustomReasons: Record<
+      string,
+      { reasonVi: string; reasonKr: string }
+    > = {};
+
+    for (const item of resolvedInBucket) {
+      if (item.startTime !== blockStart || item.endTime !== blockEnd) {
+        outCustomTimes[item.empId] = {
+          startTime: item.startTime,
+          endTime: item.endTime,
+        };
+      }
+      if (
+        item.reasonVi !== blockReasonVi ||
+        (item.reasonKr && item.reasonKr !== blockReasonKr)
+      ) {
+        outCustomReasons[item.empId] = {
+          reasonVi: item.reasonVi || blockReasonVi,
+          reasonKr: item.reasonKr,
+        };
+      }
+    }
+
+    signatures.add(
+      `${blockStart}|${blockEnd}|${blockReasonVi}|${blockReasonKr}`
+    );
+
+    return {
+      overtimeDate,
+      startTime: blockStart,
+      endTime: blockEnd,
+      reasonVi: blockReasonVi,
+      reasonKr: blockReasonKr,
+      selectedEmployeeIds: preserveManualOrder
+        ? orderedIds.filter((id) => bucket.employeeIds.includes(id))
+        : [...bucket.employeeIds],
+      customTimes: outCustomTimes,
+      customReasons: outCustomReasons,
+    };
+  });
+
+  const hasCrossBucketCustomVariance =
+    Object.keys(unified.payload.customReasons || {}).length > 0 ||
+    Object.keys(unified.payload.customTimes || {}).length > 0;
+
+  const shouldSplit =
+    hasAnyExplicitGroupConfig ||
+    signatures.size >= 2 ||
+    hasCrossBucketCustomVariance;
+
+  if (!shouldSplit) {
+    return {
+      payloads: [unified.payload],
+      isSplitByGroup: false,
+      missingReasonGroupKeys: unified.missingReasonGroupKeys,
+      missingReasonGroupLabels: unified.missingReasonGroupLabels,
+    };
+  }
+
+  return {
+    payloads: perBucketPayloads,
+    isSplitByGroup: true,
+    missingReasonGroupKeys: unified.missingReasonGroupKeys,
+    missingReasonGroupLabels: unified.missingReasonGroupLabels,
+  };
+}
+
 export interface OvertimeGroupEditSeed {
   groupId: OvertimeStandardGroupId;
   editingBlockIndices: number[];
@@ -1482,6 +1650,7 @@ export function applyEditedStandardGroupToBlocks(params: {
   editingBlockIndices: number[];
   groupDef: OvertimeStandardGroupDef;
   editedPayload: EditedGroupBlockInput;
+  editedPayloads?: EditedGroupBlockInput[];
   shellOvertimeDate: string;
   employeeMap: Map<string, Employee>;
   computeHours?: (
@@ -1497,6 +1666,7 @@ export function applyEditedStandardGroupToBlocks(params: {
     editingBlockIndices,
     groupDef,
     editedPayload,
+    editedPayloads,
     shellOvertimeDate,
     employeeMap,
     computeHours,
@@ -1513,31 +1683,37 @@ export function applyEditedStandardGroupToBlocks(params: {
 
   const firstEditIndex =
     sortedIndices.length > 0 ? sortedIndices[0] : existingBlocks.length;
-  const primaryOrigBlock =
-    sortedIndices.length > 0 ? existingBlocks[sortedIndices[0]] : undefined;
 
-  const resolvedDate =
-    (editedPayload.overtimeDate || shellOvertimeDate).trim().slice(0, 10) ||
-    shellOvertimeDate;
-  const normStart = normalize24hTime(editedPayload.startTime, '16:10');
-  const normEnd = normalize24hTime(editedPayload.endTime, '18:10');
-  const cleanReasonVi = (editedPayload.reasonVi || '').trim();
-  const cleanReasonKr = (editedPayload.reasonKr || '').trim();
+  const sourcePayloads =
+    Array.isArray(editedPayloads) && editedPayloads.length > 0
+      ? editedPayloads
+      : [editedPayload];
 
-  const isClearingGroup = editedPayload.selectedEmployeeIds.length === 0;
-  let updatedBlock: OvertimeBlockInput | null = null;
+  const updatedBlocks: OvertimeBlockInput[] = [];
+  sourcePayloads.forEach((payloadItem, pIdx) => {
+    if (payloadItem.selectedEmployeeIds.length === 0) return;
+    const origBlock =
+      pIdx < sortedIndices.length
+        ? existingBlocks[sortedIndices[pIdx]]
+        : undefined;
+    const resolvedDate =
+      (payloadItem.overtimeDate || shellOvertimeDate).trim().slice(0, 10) ||
+      shellOvertimeDate;
+    const normStart = normalize24hTime(payloadItem.startTime, '16:10');
+    const normEnd = normalize24hTime(payloadItem.endTime, '18:10');
+    const cleanReasonVi = (payloadItem.reasonVi || '').trim();
+    const cleanReasonKr = (payloadItem.reasonKr || '').trim();
 
-  if (!isClearingGroup) {
     const rawParticipants: OvertimeParticipantInput[] =
-      editedPayload.selectedEmployeeIds.map((empId) => {
-        const custom = editedPayload.customTimes[empId];
+      payloadItem.selectedEmployeeIds.map((empId) => {
+        const custom = payloadItem.customTimes[empId];
         const pStart = custom?.startTime
           ? normalize24hTime(custom.startTime, normStart)
           : normStart;
         const pEnd = custom?.endTime
           ? normalize24hTime(custom.endTime, normEnd)
           : normEnd;
-        const customReason = editedPayload.customReasons?.[empId];
+        const customReason = payloadItem.customReasons?.[empId];
         const customVi = (customReason?.reasonVi || '').trim();
         const customKr = (customReason?.reasonKr || '').trim();
         const hasCustom = Boolean(
@@ -1567,10 +1743,10 @@ export function applyEditedStandardGroupToBlocks(params: {
       cleanReasonKr
     );
 
-    updatedBlock = {
+    updatedBlocks.push({
       id:
-        primaryOrigBlock?.id ||
-        `ot-block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        origBlock?.id ||
+        `ot-block-${Date.now()}-${pIdx}-${Math.random().toString(36).slice(2, 6)}`,
       overtimeDate: resolvedDate,
       reasonVi: cleanReasonVi,
       reasonKr: cleanReasonKr,
@@ -1578,8 +1754,8 @@ export function applyEditedStandardGroupToBlocks(params: {
       endTime: normEnd,
       selectedEmployeeIds: sortedParticipants.map((p) => p.employeeId),
       participants: sortedParticipants,
-    };
-  }
+    });
+  });
 
   // Preserve participants from other departments if an edited block happened to be mixed
   const residualBlocks: OvertimeBlockInput[] = [];
@@ -1611,9 +1787,7 @@ export function applyEditedStandardGroupToBlocks(params: {
 
   existingBlocks.forEach((block, idx) => {
     if (idx === firstEditIndex) {
-      if (updatedBlock) {
-        nextBlocks.push(updatedBlock);
-      }
+      nextBlocks.push(...updatedBlocks);
       nextBlocks.push(...residualBlocks);
       inserted = true;
       return;
@@ -1625,9 +1799,7 @@ export function applyEditedStandardGroupToBlocks(params: {
   });
 
   if (!inserted) {
-    if (updatedBlock) {
-      nextBlocks.push(updatedBlock);
-    }
+    nextBlocks.push(...updatedBlocks);
     nextBlocks.push(...residualBlocks);
   }
 
