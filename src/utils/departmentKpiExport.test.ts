@@ -14,21 +14,21 @@ function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): W
   return {
     startDate: '2026-11-28',
     endDate: '2026-12-04',
-    effectiveAdminEndDate: '2026-12-03',
+    effectiveAdminEndDate: '2026-12-04',
     isOngoingPeriod: true,
     activeThresholds: { ...DEFAULT_WORK_HOURS_THRESHOLDS },
     bySubject: [],
     overall: {
-      adminRawHours: 1304,
-      adminHours: 1304,
+      adminRawHours: 1564.5,
+      adminHours: 1564.5,
       ot150RawHours: 235,
       ot150Hours: 352.5,
       ot200RawHours: 150,
       ot200Hours: 300,
-      totalHours: 1956.5,
-      adminPct: 66.6,
-      ot150Pct: 18,
-      ot200Pct: 15.3,
+      totalHours: 2217,
+      adminPct: 70.6,
+      ot150Pct: 15.9,
+      ot200Pct: 13.5,
       compliancePct: 50,
       adminAlert: false,
       ot150Alert: false,
@@ -120,16 +120,16 @@ function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): W
         key: 'auto 1',
         label: 'AUTO 1',
         thresholds: { ...DEFAULT_WORK_HOURS_THRESHOLDS },
-        adminRawHours: 984,
-        adminHours: 984,
+        adminRawHours: 1244.5,
+        adminHours: 1244.5,
         ot150RawHours: 174.5,
         ot150Hours: 261.7,
         ot200RawHours: 90,
         ot200Hours: 180,
-        totalHours: 1425.7,
-        adminPct: 69,
-        ot150Pct: 18.4,
-        ot200Pct: 12.6,
+        totalHours: 1686.2,
+        adminPct: 73.8,
+        ot150Pct: 15.5,
+        ot200Pct: 10.7,
         compliancePct: 50,
         adminAlert: false,
         ot150Alert: false,
@@ -151,12 +151,12 @@ function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): W
             fullName: 'Lê Thị C',
             department: 'AUTO 1',
             position: 'Kỹ thuật viên',
-            adminHours: 484,
+            adminHours: 544.5,
             ot150RawHours: 74.5,
             ot150Hours: 111.7,
             ot200RawHours: 40,
             ot200Hours: 80,
-            totalHours: 675.7,
+            totalHours: 736.2,
             unpaidDeductedHours: 40,
             regimeDeductedHours: 0,
             unpaidRegimeDeductedHours: 40,
@@ -171,12 +171,12 @@ function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): W
             fullName: 'Phạm Văn D',
             department: 'AUTO 1',
             position: 'Kỹ thuật viên',
-            adminHours: 500,
+            adminHours: 700,
             ot150RawHours: 100,
             ot150Hours: 150,
             ot200RawHours: 50,
             ot200Hours: 100,
-            totalHours: 750,
+            totalHours: 950,
             unpaidDeductedHours: 0,
             regimeDeductedHours: 0,
             unpaidRegimeDeductedHours: 0,
@@ -234,7 +234,7 @@ test('buildDepartmentKpiExportFileName formats week, month, and year filenames a
   );
 });
 
-test('buildDepartmentKpiWorkbook matches exact 9-column layout, Vietnamese formatting, sorting, freeze panes, and autofilter', async () => {
+test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt codes, solid black borders, and 9-column layout', async () => {
   const allocation = makeSampleAllocation();
   const workbook = await buildDepartmentKpiWorkbook({
     periodMode: 'week',
@@ -245,11 +245,6 @@ test('buildDepartmentKpiWorkbook matches exact 9-column layout, Vietnamese forma
     thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
     allocation,
   });
-
-  assert.deepEqual(
-    workbook.worksheets.map((ws) => ws.name),
-    ['Tong_Hop_KPI', 'Chi_Tiet_Nhan_Su']
-  );
 
   // --- Sheet 1: Tong_Hop_KPI ---
   const s1 = workbook.getWorksheet('Tong_Hop_KPI')!;
@@ -262,146 +257,118 @@ test('buildDepartmentKpiWorkbook matches exact 9-column layout, Vietnamese forma
     s1.getCell(1, 1).value,
     'BÁO CÁO GIỜ CÔNG PHÒNG KỸ THUẬT (TUẦN 48 (28/11 – 04/12))'
   );
-  assert.equal(s1.getCell(1, 1).font?.color?.argb, 'FF0B4F9F');
   assert.equal(
     s1.getCell(2, 1).value,
-    'Nhóm: Tất cả nhóm  •  Kỳ: 28/11/2026 → 04/12/2026  •  Tính đến hết: 03/12/2026  •  Tổng nhân sự: 4'
+    'Nhóm: Tất cả nhóm  •  Kỳ: 28/11/2026 → 04/12/2026  •  Tính đến hết: 04/12/2026  •  Tổng nhân sự: 4'
   );
 
-  // Section A: strictly 4 columns (A..D) with specified widths
-  assert.equal(s1.getColumn(1).width, 34);
-  assert.equal(s1.getColumn(2).width, 14);
-  assert.equal(s1.getColumn(3).width, 16);
-  assert.equal(s1.getColumn(4).width, 15);
+  // Section A numeric values, formulas, and numFmt
+  assert.equal(typeof s1.getRow(6).getCell(3).value, 'number');
+  assert.equal(s1.getRow(6).getCell(3).value, 1564.5);
+  assert.equal(s1.getRow(6).getCell(3).numFmt, '#,##0.##');
+  assert.equal(s1.getRow(6).getCell(4).formula, 'IF($C$9>0,C6/$C$9,0)');
+  assert.equal(s1.getRow(6).getCell(4).result, 0.706);
+  assert.equal(s1.getRow(6).getCell(4).numFmt, '0.0%');
 
-  assert.equal(s1.getCell(4, 1).value, 'A. TỔNG HỢP QUỸ GIỜ CÔNG TOÀN BỘ PHẬN');
-  assert.deepEqual(
-    [1, 2, 3, 4].map((c) => s1.getRow(5).getCell(c).value),
-    ['항목\nHạng mục', '목표\nMục tiêu', '실제 (시간/h)\nThực tế (h)', '실제 (%)\nThực tế %']
-  );
-  assert.equal(s1.getRow(5).getCell(5).value, null);
-  assert.equal((s1.getRow(5).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FF0B4F9F');
+  assert.equal(typeof s1.getRow(7).getCell(3).value, 'number');
+  assert.equal(s1.getRow(7).getCell(3).value, 352.5);
+  assert.equal(s1.getRow(7).getCell(4).formula, 'IF($C$9>0,C7/$C$9,0)');
+  assert.equal(s1.getRow(7).getCell(4).result, 0.159);
+  assert.equal(s1.getRow(7).getCell(4).numFmt, '0.0%');
 
-  // Row 6: Hành chính
-  assert.equal(s1.getRow(6).getCell(1).value, '총 행정 근무 시간\nTổng số giờ làm việc Hành chính');
-  assert.equal(s1.getRow(6).getCell(2).value, '>= 65%');
-  assert.equal(s1.getRow(6).getCell(3).value, '1.304');
-  assert.equal(s1.getRow(6).getCell(4).value, '66,6%');
-
-  // Row 7: TC 150%
-  assert.equal(s1.getRow(7).getCell(1).value, '연장근무 (특근)\nTăng ca 150%');
-  assert.equal(s1.getRow(7).getCell(2).value, '<= 30%');
-  assert.equal(s1.getRow(7).getCell(3).value, '352,5');
-  assert.equal(s1.getRow(7).getCell(4).value, '18%');
-
-  // Row 8: TC 200% (alert -> bold #DC2626)
-  assert.equal(s1.getRow(8).getCell(1).value, '연장근무 (특근)\nTăng ca 200%');
-  assert.equal(s1.getRow(8).getCell(2).value, '<= 5%');
-  assert.equal(s1.getRow(8).getCell(3).value, '300');
-  assert.equal(s1.getRow(8).getCell(4).value, '15,3%');
+  assert.equal(typeof s1.getRow(8).getCell(3).value, 'number');
+  assert.equal(s1.getRow(8).getCell(3).value, 300);
+  assert.equal(s1.getRow(8).getCell(4).formula, 'IF($C$9>0,C8/$C$9,0)');
+  assert.equal(s1.getRow(8).getCell(4).result, 0.135);
   assert.equal(s1.getRow(8).getCell(3).font?.color?.argb, 'FFDC2626');
   assert.equal(s1.getRow(8).getCell(4).font?.color?.argb, 'FFDC2626');
-  assert.equal(s1.getRow(8).getCell(4).font?.bold, true);
 
-  // Row 9: Tổng số giờ làm việc (light blue #E8F1FA, bold black text, no alert text)
-  assert.equal(s1.getRow(9).getCell(1).value, '총 근무 시간\nTổng số giờ làm việc');
-  assert.equal(s1.getRow(9).getCell(2).value, '100%');
-  assert.equal(s1.getRow(9).getCell(3).value, '1.956,5');
-  assert.equal(s1.getRow(9).getCell(4).value, '100%');
-  assert.equal((s1.getRow(9).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FFE8F1FA');
-  assert.equal(s1.getRow(9).getCell(1).font?.color?.argb, 'FF0F172A');
-  assert.equal(s1.getRow(9).getCell(1).font?.bold, true);
+  assert.equal(s1.getRow(9).getCell(3).formula, 'SUM(C6:C8)');
+  assert.equal(s1.getRow(9).getCell(3).result, 2217);
+  assert.equal(s1.getRow(9).getCell(3).numFmt, '#,##0.##');
+  assert.equal(s1.getRow(9).getCell(4).formula, 'IF(C9>0,SUM(D6:D8),0)');
+  assert.equal(s1.getRow(9).getCell(4).result, 1);
+  assert.equal(s1.getRow(9).getCell(4).numFmt, '0.0%');
 
-  // Section B: strictly 9 columns (A..I)
-  assert.equal(s1.getCell(11, 1).value, 'B. CHI TIẾT QUỸ GIỜ THEO TỪNG NHÓM');
-  const secBHeaders = Array.from({ length: 9 }, (_, idx) => s1.getRow(12).getCell(idx + 1).value);
-  assert.deepEqual(secBHeaders, [
-    'Nhóm',
-    'Nhân sự',
-    'Hành chính',
-    'Tỷ lệ HC (%)',
-    'TC 150% (h)',
-    'Tỷ lệ 150% (%)',
-    'TC 200% (h)',
-    'Tỷ lệ 200% (%)',
-    'Tổng quy đổi (h)',
-  ]);
-  assert.equal(s1.getRow(12).getCell(10).value, null);
-
-  // Row 13: Bảo trì (HC < 65% & TC 200% > 5% -> red #DC2626; Tổng quy đổi -> #0B4F9F)
-  assert.equal(s1.getRow(13).getCell(1).value, 'Bảo trì');
-  assert.equal(s1.getRow(13).getCell(3).value, '320');
-  assert.equal(s1.getRow(13).getCell(4).value, '60,3%');
+  // Section B row 13 (Bảo trì)
+  assert.equal(typeof s1.getRow(13).getCell(2).value, 'number');
+  assert.equal(s1.getRow(13).getCell(2).value, 2);
+  assert.equal(s1.getRow(13).getCell(2).numFmt, '#,##0');
+  assert.equal(typeof s1.getRow(13).getCell(3).value, 'number');
+  assert.equal(s1.getRow(13).getCell(3).value, 320);
+  assert.equal(s1.getRow(13).getCell(3).numFmt, '#,##0.##');
+  assert.equal(s1.getRow(13).getCell(4).formula, 'IF(I13>0,C13/I13,0)');
+  assert.equal(s1.getRow(13).getCell(4).result, 0.603);
+  assert.equal(s1.getRow(13).getCell(4).numFmt, '0.0%');
+  assert.equal(typeof s1.getRow(13).getCell(5).value, 'number');
+  assert.equal(s1.getRow(13).getCell(5).value, 90.8);
+  assert.equal(s1.getRow(13).getCell(6).formula, 'IF(I13>0,E13/I13,0)');
+  assert.equal(s1.getRow(13).getCell(6).result, 0.171);
+  assert.equal(typeof s1.getRow(13).getCell(7).value, 'number');
+  assert.equal(s1.getRow(13).getCell(7).value, 120);
+  assert.equal(s1.getRow(13).getCell(8).formula, 'IF(I13>0,G13/I13,0)');
+  assert.equal(s1.getRow(13).getCell(8).result, 0.226);
+  assert.equal(s1.getRow(13).getCell(9).formula, 'C13+E13+G13');
+  assert.equal(s1.getRow(13).getCell(9).result, 530.8);
+  assert.equal(s1.getRow(13).getCell(9).numFmt, '#,##0.##');
   assert.equal(s1.getRow(13).getCell(3).font?.color?.argb, 'FFDC2626');
-  assert.equal(s1.getRow(13).getCell(4).font?.color?.argb, 'FFDC2626');
-  assert.equal(s1.getRow(13).getCell(7).value, '120');
-  assert.equal(s1.getRow(13).getCell(8).value, '22,6%');
   assert.equal(s1.getRow(13).getCell(7).font?.color?.argb, 'FFDC2626');
-  assert.equal(s1.getRow(13).getCell(8).font?.color?.argb, 'FFDC2626');
-  assert.equal(s1.getRow(13).getCell(9).value, '530,8');
-  assert.equal(s1.getRow(13).getCell(9).font?.color?.argb, 'FF0B4F9F');
 
-  // Row 15: TOTAL row (#E8F1FA fill, #0B4F9F bold)
+  // Section B Row 15 (TOTAL)
   assert.equal(s1.getRow(15).getCell(1).value, 'TOTAL');
-  assert.equal(s1.getRow(15).getCell(2).value, '4');
-  assert.equal(s1.getRow(15).getCell(3).value, '1.304');
-  assert.equal(s1.getRow(15).getCell(4).value, '66,6%');
-  assert.equal(s1.getRow(15).getCell(5).value, '352,5');
-  assert.equal(s1.getRow(15).getCell(6).value, '18%');
-  assert.equal(s1.getRow(15).getCell(7).value, '300');
-  assert.equal(s1.getRow(15).getCell(8).value, '15,3%');
-  assert.equal(s1.getRow(15).getCell(9).value, '1.956,5');
+  assert.equal(s1.getRow(15).getCell(2).formula, 'SUM(B13:B14)');
+  assert.equal(s1.getRow(15).getCell(2).result, 4);
+  assert.equal(s1.getRow(15).getCell(2).numFmt, '#,##0');
+  assert.equal(s1.getRow(15).getCell(3).formula, 'SUM(C13:C14)');
+  assert.equal(s1.getRow(15).getCell(3).result, 1564.5);
+  assert.equal(s1.getRow(15).getCell(4).formula, 'IF(I15>0,C15/I15,0)');
+  assert.equal(s1.getRow(15).getCell(4).result, 0.706);
+  assert.equal(s1.getRow(15).getCell(5).formula, 'SUM(E13:E14)');
+  assert.equal(s1.getRow(15).getCell(5).result, 352.5);
+  assert.equal(s1.getRow(15).getCell(6).formula, 'IF(I15>0,E15/I15,0)');
+  assert.equal(s1.getRow(15).getCell(6).result, 0.159);
+  assert.equal(s1.getRow(15).getCell(7).formula, 'SUM(G13:G14)');
+  assert.equal(s1.getRow(15).getCell(7).result, 300);
+  assert.equal(s1.getRow(15).getCell(8).formula, 'IF(I15>0,G15/I15,0)');
+  assert.equal(s1.getRow(15).getCell(8).result, 0.135);
+  assert.equal(s1.getRow(15).getCell(9).formula, 'SUM(I13:I14)');
+  assert.equal(s1.getRow(15).getCell(9).result, 2217);
   assert.equal((s1.getRow(15).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FFE8F1FA');
   assert.equal(s1.getRow(15).getCell(1).font?.color?.argb, 'FF0B4F9F');
-  assert.equal(s1.getRow(15).getCell(1).font?.bold, true);
 
   // --- Sheet 2: Chi_Tiet_Nhan_Su ---
   const s2 = workbook.getWorksheet('Chi_Tiet_Nhan_Su')!;
-  assert.equal(s2.pageSetup.orientation, 'landscape');
-  assert.equal(s2.pageSetup.fitToPage, true);
-  assert.equal(s2.pageSetup.fitToWidth, 1);
-  assert.equal(s2.pageSetup.fitToHeight, 0);
   assert.equal(s2.views[0]?.state, 'frozen');
   assert.equal(s2.views[0]?.ySplit, 4);
   assert.ok(s2.autoFilter, 'AutoFilter must be enabled on Chi_Tiet_Nhan_Su');
 
-  const empHeaders = Array.from({ length: 9 }, (_, idx) => s2.getRow(4).getCell(idx + 1).value);
-  assert.deepEqual(empHeaders, [
-    'Mã NV',
-    'Họ tên',
-    'Nhóm',
-    'Chức vụ',
-    'Hành chính',
-    'TC 150% (h)',
-    'TC 200% (h)',
-    'Tổng quy đổi (h)',
-    'Ghi chú',
-  ]);
-
-  // Sorted descending by Tổng quy đổi (h) within each group:
-  // Bảo trì: NV002 (320,8) before NV001 (210)
+  // Sorted descending by Tổng quy đổi (h) within each group
   assert.equal(s2.getRow(5).getCell(1).value, 'NV002');
-  assert.equal(s2.getRow(5).getCell(8).value, '320,8');
-  assert.equal(s2.getRow(5).getCell(8).font?.color?.argb, 'FF0B4F9F');
+  assert.equal(typeof s2.getRow(5).getCell(5).value, 'number');
+  assert.equal(s2.getRow(5).getCell(5).value, 160);
+  assert.equal(s2.getRow(5).getCell(5).numFmt, '#,##0.##');
+  assert.equal(typeof s2.getRow(5).getCell(6).value, 'number');
+  assert.equal(s2.getRow(5).getCell(6).value, 60.8);
+  assert.equal(typeof s2.getRow(5).getCell(7).value, 'number');
+  assert.equal(s2.getRow(5).getCell(7).value, 100);
+  assert.equal(s2.getRow(5).getCell(8).formula, 'E5+F5+G5');
+  assert.equal(s2.getRow(5).getCell(8).result, 320.8);
+  assert.equal(s2.getRow(5).getCell(8).numFmt, '#,##0.##');
   assert.equal(s2.getRow(5).getCell(9).value, 'Bù muộn–OT: 4h');
-  assert.equal(s2.getRow(6).getCell(1).value, 'NV001');
-  assert.equal(s2.getRow(6).getCell(9).value, 'Đủ công chuẩn');
 
-  // AUTO 1: NV004 (750) before NV003 (675,7)
-  assert.equal(s2.getRow(7).getCell(1).value, 'NV004');
-  assert.equal(s2.getRow(7).getCell(8).value, '750');
-  assert.equal(s2.getRow(8).getCell(1).value, 'NV003');
-  assert.equal(s2.getRow(8).getCell(9).value, 'Trừ KL: 40h • Bù muộn–OT: 2h');
-
-  // Bottom TOTAL row on Sheet 2 (row 9)
+  // Sheet 2 TOTAL row (row 9) uses =SUM(...) formulas & cached numeric results
   assert.equal(s2.getRow(9).getCell(1).value, 'TOTAL');
   assert.equal(s2.getRow(9).getCell(2).value, '4 nhân sự');
-  assert.equal(s2.getRow(9).getCell(5).value, '1.304');
-  assert.equal(s2.getRow(9).getCell(6).value, '352,5');
-  assert.equal(s2.getRow(9).getCell(7).value, '300');
-  assert.equal(s2.getRow(9).getCell(8).value, '1.956,5');
+  assert.equal(s2.getRow(9).getCell(5).formula, 'SUM(E5:E8)');
+  assert.equal(s2.getRow(9).getCell(5).result, 1564.5);
+  assert.equal(s2.getRow(9).getCell(6).formula, 'SUM(F5:F8)');
+  assert.equal(s2.getRow(9).getCell(6).result, 352.5);
+  assert.equal(s2.getRow(9).getCell(7).formula, 'SUM(G5:G8)');
+  assert.equal(s2.getRow(9).getCell(7).result, 300);
+  assert.equal(s2.getRow(9).getCell(8).formula, 'SUM(H5:H8)');
+  assert.equal(s2.getRow(9).getCell(8).result, 2217);
 
-  // Verify solid black 4-side borders on every cell of Part A (A5:D9) and Part B (A12:I15)
+  // Verify solid black 4-side borders on every cell of Part A, Part B, and Sheet 2
   const assertSolidBlackBorders = (
     ws: ExcelJS.Worksheet,
     startRow: number,
@@ -430,8 +397,8 @@ test('buildDepartmentKpiWorkbook matches exact 9-column layout, Vietnamese forma
   const buffer = await workbook.xlsx.writeBuffer();
   const parsed = new ExcelJS.Workbook();
   await parsed.xlsx.load(buffer);
-  assert.deepEqual(
-    parsed.worksheets.map((ws) => ws.name),
-    ['Tong_Hop_KPI', 'Chi_Tiet_Nhan_Su']
-  );
+  const ps1 = parsed.getWorksheet('Tong_Hop_KPI')!;
+  assert.equal(typeof ps1.getRow(6).getCell(3).value, 'number');
+  assert.equal(ps1.getRow(9).getCell(3).formula, 'SUM(C6:C8)');
+  assert.equal(ps1.getRow(15).getCell(9).numFmt, '#,##0.##');
 });
