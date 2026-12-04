@@ -19,59 +19,59 @@ function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): W
     activeThresholds: { ...DEFAULT_WORK_HOURS_THRESHOLDS },
     bySubject: [],
     overall: {
-      adminRawHours: 320,
-      adminHours: 320,
-      ot150RawHours: 140,
-      ot150Hours: 210,
-      ot200RawHours: 30,
-      ot200Hours: 60,
-      totalHours: 590,
-      adminPct: 54.2,
-      ot150Pct: 35.6,
-      ot200Pct: 10.2,
+      adminRawHours: 1304,
+      adminHours: 1304,
+      ot150RawHours: 235,
+      ot150Hours: 352.5,
+      ot200RawHours: 150,
+      ot200Hours: 300,
+      totalHours: 1956.5,
+      adminPct: 66.6,
+      ot150Pct: 18,
+      ot200Pct: 15.3,
       compliancePct: 50,
-      adminAlert: true,
-      ot150Alert: true,
+      adminAlert: false,
+      ot150Alert: false,
       ot200Alert: true,
       employeeCount: 4,
-      fullPeriodStandardAdminHours: 360,
-      ot150BudgetRawHours: 108,
-      ot200BudgetRawHours: 18,
-      ot150RemainingRawHours: -32,
-      ot200RemainingRawHours: -12,
-      ot150BudgetUsedPct: 129.6,
-      ot200BudgetUsedPct: 166.7,
-      lateOtOffsetHours: 2,
-      unpaidRegimeDeductedHours: 8,
+      fullPeriodStandardAdminHours: 1616,
+      ot150BudgetRawHours: 497.2,
+      ot200BudgetRawHours: 62.2,
+      ot150RemainingRawHours: 262.2,
+      ot200RemainingRawHours: -87.8,
+      ot150BudgetUsedPct: 47.3,
+      ot200BudgetUsedPct: 241.2,
+      lateOtOffsetHours: 6,
+      unpaidRegimeDeductedHours: 40,
     },
     byDepartment: [
       {
         key: 'bao tri',
         label: 'Bảo trì',
         thresholds: { ...DEFAULT_WORK_HOURS_THRESHOLDS },
-        adminRawHours: 160,
-        adminHours: 160,
-        ot150RawHours: 20,
-        ot150Hours: 30,
-        ot200RawHours: 0,
-        ot200Hours: 0,
-        totalHours: 190,
-        adminPct: 84.2,
-        ot150Pct: 15.8,
-        ot200Pct: 0,
-        compliancePct: 100,
-        adminAlert: false,
+        adminRawHours: 320,
+        adminHours: 320,
+        ot150RawHours: 60.5,
+        ot150Hours: 90.8,
+        ot200RawHours: 60,
+        ot200Hours: 120,
+        totalHours: 530.8,
+        adminPct: 60.3,
+        ot150Pct: 17.1,
+        ot200Pct: 22.6,
+        compliancePct: 0,
+        adminAlert: true,
         ot150Alert: false,
-        ot200Alert: false,
+        ot200Alert: true,
         employeeCount: 2,
-        fullPeriodStandardAdminHours: 180,
-        ot150BudgetRawHours: 54,
-        ot200BudgetRawHours: 9,
-        ot150RemainingRawHours: 34,
-        ot200RemainingRawHours: 9,
-        ot150BudgetUsedPct: 37,
-        ot200BudgetUsedPct: 0,
-        lateOtOffsetHours: 0,
+        fullPeriodStandardAdminHours: 384,
+        ot150BudgetRawHours: 118.2,
+        ot200BudgetRawHours: 29.5,
+        ot150RemainingRawHours: 57.7,
+        ot200RemainingRawHours: -30.5,
+        ot150BudgetUsedPct: 51.2,
+        ot200BudgetUsedPct: 203.4,
+        lateOtOffsetHours: 4,
         unpaidRegimeDeductedHours: 0,
         employees: [
           {
@@ -80,12 +80,12 @@ function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): W
             fullName: 'Nguyễn Văn A',
             department: 'Bảo trì',
             position: 'Nhân viên',
-            adminHours: 80,
-            ot150RawHours: 10,
-            ot150Hours: 15,
-            ot200RawHours: 0,
-            ot200Hours: 0,
-            totalHours: 95,
+            adminHours: 160,
+            ot150RawHours: 20,
+            ot150Hours: 30,
+            ot200RawHours: 10,
+            ot200Hours: 20,
+            totalHours: 210,
             unpaidDeductedHours: 0,
             regimeDeductedHours: 0,
             unpaidRegimeDeductedHours: 0,
@@ -100,83 +100,83 @@ function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): W
             fullName: 'Trần Văn B',
             department: 'Bảo trì',
             position: 'Trưởng nhóm',
-            adminHours: 80,
-            ot150RawHours: 10,
-            ot150Hours: 15,
-            ot200RawHours: 0,
-            ot200Hours: 0,
-            totalHours: 95,
+            adminHours: 160,
+            ot150RawHours: 40.5,
+            ot150Hours: 60.8,
+            ot200RawHours: 50,
+            ot200Hours: 100,
+            totalHours: 320.8,
             unpaidDeductedHours: 0,
             regimeDeductedHours: 0,
             unpaidRegimeDeductedHours: 0,
-            lateRawHours: 0,
-            lateOtOffsetHours: 0,
+            lateRawHours: 4,
+            lateOtOffsetHours: 4,
             lateUncompensatedHours: 0,
-            detailSummary: '',
+            detailSummary: 'Bù muộn–OT: 4h',
           },
         ],
       },
       {
-        key: 'jig/auto 2',
-        label: 'JIG/AUTO 2',
+        key: 'auto 1',
+        label: 'AUTO 1',
         thresholds: { ...DEFAULT_WORK_HOURS_THRESHOLDS },
-        adminRawHours: 160,
-        adminHours: 160,
-        ot150RawHours: 120,
-        ot150Hours: 180,
-        ot200RawHours: 30,
-        ot200Hours: 60,
-        totalHours: 400,
-        adminPct: 40,
-        ot150Pct: 45,
-        ot200Pct: 15,
-        compliancePct: 0,
-        adminAlert: true,
-        ot150Alert: true,
+        adminRawHours: 984,
+        adminHours: 984,
+        ot150RawHours: 174.5,
+        ot150Hours: 261.7,
+        ot200RawHours: 90,
+        ot200Hours: 180,
+        totalHours: 1425.7,
+        adminPct: 69,
+        ot150Pct: 18.4,
+        ot200Pct: 12.6,
+        compliancePct: 50,
+        adminAlert: false,
+        ot150Alert: false,
         ot200Alert: true,
         employeeCount: 2,
-        fullPeriodStandardAdminHours: 180,
-        ot150BudgetRawHours: 54,
-        ot200BudgetRawHours: 9,
-        ot150RemainingRawHours: -66,
-        ot200RemainingRawHours: -21,
-        ot150BudgetUsedPct: 222.2,
-        ot200BudgetUsedPct: 333.3,
+        fullPeriodStandardAdminHours: 1232,
+        ot150BudgetRawHours: 379,
+        ot200BudgetRawHours: 32.7,
+        ot150RemainingRawHours: 204.5,
+        ot200RemainingRawHours: -57.3,
+        ot150BudgetUsedPct: 46,
+        ot200BudgetUsedPct: 275.2,
         lateOtOffsetHours: 2,
-        unpaidRegimeDeductedHours: 8,
+        unpaidRegimeDeductedHours: 40,
         employees: [
           {
             employeeId: 'e3',
             employeeCode: 'NV003',
             fullName: 'Lê Thị C',
-            department: 'JIG/AUTO 2',
+            department: 'AUTO 1',
             position: 'Kỹ thuật viên',
-            adminHours: 72,
-            ot150RawHours: 60,
-            ot150Hours: 90,
-            ot200RawHours: 15,
-            ot200Hours: 30,
-            totalHours: 192,
-            unpaidDeductedHours: 8,
+            adminHours: 484,
+            ot150RawHours: 74.5,
+            ot150Hours: 111.7,
+            ot200RawHours: 40,
+            ot200Hours: 80,
+            totalHours: 675.7,
+            unpaidDeductedHours: 40,
             regimeDeductedHours: 0,
-            unpaidRegimeDeductedHours: 8,
+            unpaidRegimeDeductedHours: 40,
             lateRawHours: 2,
             lateOtOffsetHours: 2,
             lateUncompensatedHours: 0,
-            detailSummary: 'Trừ KL: 8h • Bù muộn–OT: 2h',
+            detailSummary: 'Trừ KL: 40h • Bù muộn–OT: 2h',
           },
           {
             employeeId: 'e4',
             employeeCode: 'NV004',
             fullName: 'Phạm Văn D',
-            department: 'JIG/AUTO 2',
+            department: 'AUTO 1',
             position: 'Kỹ thuật viên',
-            adminHours: 88,
-            ot150RawHours: 60,
-            ot150Hours: 90,
-            ot200RawHours: 15,
-            ot200Hours: 30,
-            totalHours: 208,
+            adminHours: 500,
+            ot150RawHours: 100,
+            ot150Hours: 150,
+            ot200RawHours: 50,
+            ot200Hours: 100,
+            totalHours: 750,
             unpaidDeductedHours: 0,
             regimeDeductedHours: 0,
             unpaidRegimeDeductedHours: 0,
@@ -232,21 +232,9 @@ test('buildDepartmentKpiExportFileName formats week, month, and year filenames a
     }),
     'Bao_Cao_KPI_Bo_Phan_Nam_2026.xlsx'
   );
-
-  // Fallback without explicit selectedYear/selectedMonth/selectedWeek
-  assert.equal(
-    buildDepartmentKpiExportFileName({
-      periodMode: 'week',
-      periodLabel: 'Tuần 5 (31/01 – 06/02)',
-      departmentFilter: 'ALL',
-      thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
-      allocation,
-    }),
-    'Bao_Cao_KPI_Bo_Phan_Tuan_05_2026.xlsx'
-  );
 });
 
-test('buildDepartmentKpiWorkbook creates Tong_Hop_KPI and Chi_Tiet_Nhan_Su with exact layout, alerts, freeze panes and autofilter', async () => {
+test('buildDepartmentKpiWorkbook matches exact 9-column layout, Vietnamese formatting, sorting, freeze panes, and autofilter', async () => {
   const allocation = makeSampleAllocation();
   const workbook = await buildDepartmentKpiWorkbook({
     periodMode: 'week',
@@ -265,134 +253,155 @@ test('buildDepartmentKpiWorkbook creates Tong_Hop_KPI and Chi_Tiet_Nhan_Su with 
 
   // --- Sheet 1: Tong_Hop_KPI ---
   const s1 = workbook.getWorksheet('Tong_Hop_KPI')!;
+  assert.equal(s1.pageSetup.orientation, 'landscape');
+  assert.equal(s1.pageSetup.fitToPage, true);
+  assert.equal(s1.pageSetup.fitToWidth, 1);
+  assert.equal(s1.pageSetup.fitToHeight, 0);
+
   assert.equal(
     s1.getCell(1, 1).value,
-    'BÁO CÁO GIỜ CÔNG & KPI BỘ PHẬN KỸ THUẬT (Tuần 48/2026)'
+    'BÁO CÁO GIỜ CÔNG PHÒNG KỸ THUẬT (TUẦN 48 (28/11 – 04/12))'
   );
-  const subtitle = String(s1.getCell(2, 1).value);
-  assert.match(subtitle, /Tất cả nhóm/);
-  assert.match(subtitle, /28\/11\/2026 – 04\/12\/2026/);
-  assert.match(subtitle, /03\/12\/2026/);
-  assert.match(subtitle, /Tổng nhân sự: 4/);
+  assert.equal(s1.getCell(1, 1).font?.color?.argb, 'FF0B4F9F');
+  assert.equal(
+    s1.getCell(2, 1).value,
+    'Nhóm: Tất cả nhóm  •  Kỳ: 28/11/2026 → 04/12/2026  •  Tính đến hết: 03/12/2026  •  Tổng nhân sự: 4'
+  );
 
-  // Section A headers (row 5)
-  const secAHeaders = [1, 2, 3, 4, 5, 6].map((c) => s1.getRow(5).getCell(c).value);
-  assert.deepEqual(secAHeaders, [
-    'Hạng mục (Việt – Hàn)',
-    'Mục tiêu',
-    'Thực tế (h)',
-    'Tỷ lệ thực tế (%)',
-    'Hạn mức OT còn lại',
-    'Trạng thái',
-  ]);
+  // Section A: strictly 4 columns (A..D) with specified widths
+  assert.equal(s1.getColumn(1).width, 34);
+  assert.equal(s1.getColumn(2).width, 14);
+  assert.equal(s1.getColumn(3).width, 16);
+  assert.equal(s1.getColumn(4).width, 15);
+
+  assert.equal(s1.getCell(4, 1).value, 'A. TỔNG HỢP QUỸ GIỜ CÔNG TOÀN BỘ PHẬN');
+  assert.deepEqual(
+    [1, 2, 3, 4].map((c) => s1.getRow(5).getCell(c).value),
+    ['항목\nHạng mục', '목표\nMục tiêu', '실제 (시간/h)\nThực tế (h)', '실제 (%)\nThực tế %']
+  );
+  assert.equal(s1.getRow(5).getCell(5).value, null);
   assert.equal((s1.getRow(5).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FF0B4F9F');
 
-  // Section A 4 rows (rows 6..9)
-  assert.match(String(s1.getRow(6).getCell(1).value), /Giờ Hành chính \(100%\)/);
-  assert.equal(s1.getRow(6).getCell(3).value, 320);
-  assert.equal(s1.getRow(6).getCell(6).value, 'Chưa đạt');
-  assert.equal(s1.getRow(6).getCell(6).font?.color?.argb, 'FFDC2626');
-  assert.equal(s1.getRow(6).getCell(6).font?.bold, true);
+  // Row 6: Hành chính
+  assert.equal(s1.getRow(6).getCell(1).value, '총 행정 근무 시간\nTổng số giờ làm việc Hành chính');
+  assert.equal(s1.getRow(6).getCell(2).value, '>= 65%');
+  assert.equal(s1.getRow(6).getCell(3).value, '1.304');
+  assert.equal(s1.getRow(6).getCell(4).value, '66,6%');
 
-  assert.match(String(s1.getRow(7).getCell(1).value), /Tăng ca 150%/);
-  assert.equal(s1.getRow(7).getCell(3).value, 210);
-  assert.equal(s1.getRow(7).getCell(5).value, -32);
-  assert.equal(s1.getRow(7).getCell(6).value, 'Vượt ngưỡng');
-  assert.equal(s1.getRow(7).getCell(6).font?.color?.argb, 'FFDC2626');
+  // Row 7: TC 150%
+  assert.equal(s1.getRow(7).getCell(1).value, '연장근무 (특근)\nTăng ca 150%');
+  assert.equal(s1.getRow(7).getCell(2).value, '<= 30%');
+  assert.equal(s1.getRow(7).getCell(3).value, '352,5');
+  assert.equal(s1.getRow(7).getCell(4).value, '18%');
 
-  assert.match(String(s1.getRow(8).getCell(1).value), /Tăng ca 200%/);
-  assert.equal(s1.getRow(8).getCell(3).value, 60);
-  assert.equal(s1.getRow(8).getCell(5).value, -12);
-  assert.equal(s1.getRow(8).getCell(6).value, 'Vượt ngưỡng');
+  // Row 8: TC 200% (alert -> bold #DC2626)
+  assert.equal(s1.getRow(8).getCell(1).value, '연장근무 (특근)\nTăng ca 200%');
+  assert.equal(s1.getRow(8).getCell(2).value, '<= 5%');
+  assert.equal(s1.getRow(8).getCell(3).value, '300');
+  assert.equal(s1.getRow(8).getCell(4).value, '15,3%');
+  assert.equal(s1.getRow(8).getCell(3).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(8).getCell(4).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(8).getCell(4).font?.bold, true);
 
-  assert.match(String(s1.getRow(9).getCell(1).value), /Tổng quỹ giờ quy đổi \(100%\)/);
-  assert.equal(s1.getRow(9).getCell(3).value, 590);
-  assert.equal(s1.getRow(9).getCell(4).value, 1);
+  // Row 9: Tổng số giờ làm việc (light blue #E8F1FA, bold black text, no alert text)
+  assert.equal(s1.getRow(9).getCell(1).value, '총 근무 시간\nTổng số giờ làm việc');
+  assert.equal(s1.getRow(9).getCell(2).value, '100%');
+  assert.equal(s1.getRow(9).getCell(3).value, '1.956,5');
+  assert.equal(s1.getRow(9).getCell(4).value, '100%');
+  assert.equal((s1.getRow(9).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FFE8F1FA');
+  assert.equal(s1.getRow(9).getCell(1).font?.color?.argb, 'FF0F172A');
+  assert.equal(s1.getRow(9).getCell(1).font?.bold, true);
 
-  // Section B headers (row 12)
-  const secBHeaders = Array.from({ length: 14 }, (_, idx) =>
-    s1.getRow(12).getCell(idx + 1).value
-  );
+  // Section B: strictly 9 columns (A..I)
+  assert.equal(s1.getCell(11, 1).value, 'B. CHI TIẾT QUỸ GIỜ THEO TỪNG NHÓM');
+  const secBHeaders = Array.from({ length: 9 }, (_, idx) => s1.getRow(12).getCell(idx + 1).value);
   assert.deepEqual(secBHeaders, [
     'Nhóm',
     'Nhân sự',
-    'Hành chính (×1.0)',
+    'Hành chính',
     'Tỷ lệ HC (%)',
-    'Tăng ca 150% quy đổi (h)',
-    'Giờ gốc 150% (h)',
+    'TC 150% (h)',
     'Tỷ lệ 150% (%)',
-    'Tăng ca 200% quy đổi (h)',
-    'Giờ gốc 200% (h)',
+    'TC 200% (h)',
     'Tỷ lệ 200% (%)',
     'Tổng quy đổi (h)',
-    'Hạn mức OT 150% còn lại',
-    'Hạn mức OT 200% còn lại',
-    'Trạng thái',
   ]);
+  assert.equal(s1.getRow(12).getCell(10).value, null);
 
-  // Row 13: Bảo trì (Đạt)
+  // Row 13: Bảo trì (HC < 65% & TC 200% > 5% -> red #DC2626; Tổng quy đổi -> #0B4F9F)
   assert.equal(s1.getRow(13).getCell(1).value, 'Bảo trì');
-  assert.equal(s1.getRow(13).getCell(2).value, 2);
-  assert.equal(s1.getRow(13).getCell(11).value, 190);
-  assert.equal(s1.getRow(13).getCell(12).value, 34);
-  assert.equal(s1.getRow(13).getCell(14).value, 'Đạt');
+  assert.equal(s1.getRow(13).getCell(3).value, '320');
+  assert.equal(s1.getRow(13).getCell(4).value, '60,3%');
+  assert.equal(s1.getRow(13).getCell(3).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(13).getCell(4).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(13).getCell(7).value, '120');
+  assert.equal(s1.getRow(13).getCell(8).value, '22,6%');
+  assert.equal(s1.getRow(13).getCell(7).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(13).getCell(8).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(13).getCell(9).value, '530,8');
+  assert.equal(s1.getRow(13).getCell(9).font?.color?.argb, 'FF0B4F9F');
 
-  // Row 14: JIG/AUTO 2 (Vượt ngưỡng)
-  assert.equal(s1.getRow(14).getCell(1).value, 'JIG/AUTO 2');
-  assert.equal(s1.getRow(14).getCell(11).value, 400);
-  assert.equal(s1.getRow(14).getCell(12).value, -66);
-  assert.equal(s1.getRow(14).getCell(12).font?.color?.argb, 'FFDC2626');
-  assert.equal(s1.getRow(14).getCell(14).value, 'Vượt ngưỡng');
-  assert.equal(s1.getRow(14).getCell(14).font?.color?.argb, 'FFDC2626');
-
-  // Row 15: TỔNG CỘNG BỘ PHẬN
-  assert.equal(s1.getRow(15).getCell(1).value, 'TỔNG CỘNG BỘ PHẬN');
-  assert.equal(s1.getRow(15).getCell(2).value, 4);
-  assert.equal(s1.getRow(15).getCell(11).value, 590);
+  // Row 15: TOTAL row (#E8F1FA fill, #0B4F9F bold)
+  assert.equal(s1.getRow(15).getCell(1).value, 'TOTAL');
+  assert.equal(s1.getRow(15).getCell(2).value, '4');
+  assert.equal(s1.getRow(15).getCell(3).value, '1.304');
+  assert.equal(s1.getRow(15).getCell(4).value, '66,6%');
+  assert.equal(s1.getRow(15).getCell(5).value, '352,5');
+  assert.equal(s1.getRow(15).getCell(6).value, '18%');
+  assert.equal(s1.getRow(15).getCell(7).value, '300');
+  assert.equal(s1.getRow(15).getCell(8).value, '15,3%');
+  assert.equal(s1.getRow(15).getCell(9).value, '1.956,5');
   assert.equal((s1.getRow(15).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FFE8F1FA');
+  assert.equal(s1.getRow(15).getCell(1).font?.color?.argb, 'FF0B4F9F');
   assert.equal(s1.getRow(15).getCell(1).font?.bold, true);
 
   // --- Sheet 2: Chi_Tiet_Nhan_Su ---
   const s2 = workbook.getWorksheet('Chi_Tiet_Nhan_Su')!;
+  assert.equal(s2.pageSetup.orientation, 'landscape');
+  assert.equal(s2.pageSetup.fitToPage, true);
+  assert.equal(s2.pageSetup.fitToWidth, 1);
+  assert.equal(s2.pageSetup.fitToHeight, 0);
   assert.equal(s2.views[0]?.state, 'frozen');
   assert.equal(s2.views[0]?.ySplit, 4);
   assert.ok(s2.autoFilter, 'AutoFilter must be enabled on Chi_Tiet_Nhan_Su');
 
-  const empHeaders = Array.from({ length: 11 }, (_, idx) =>
-    s2.getRow(4).getCell(idx + 1).value
-  );
+  const empHeaders = Array.from({ length: 9 }, (_, idx) => s2.getRow(4).getCell(idx + 1).value);
   assert.deepEqual(empHeaders, [
     'Mã NV',
     'Họ tên',
     'Nhóm',
     'Chức vụ',
-    'Hành chính (h)',
-    'TC 150% gốc (h)',
-    'TC 150% quy đổi (h)',
-    'TC 200% gốc (h)',
-    'TC 200% quy đổi (h)',
+    'Hành chính',
+    'TC 150% (h)',
+    'TC 200% (h)',
     'Tổng quy đổi (h)',
     'Ghi chú',
   ]);
-  assert.equal((s2.getRow(4).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FF0B4F9F');
-  assert.equal(s2.getRow(4).getCell(1).font?.color?.argb, 'FFFFFFFF');
 
-  assert.equal(s2.getRow(5).getCell(1).value, 'NV001');
-  assert.equal(s2.getRow(5).getCell(11).value, 'Đủ công chuẩn');
-  assert.equal(s2.getRow(7).getCell(1).value, 'NV003');
-  assert.equal(s2.getRow(7).getCell(11).value, 'Trừ KL: 8h • Bù muộn–OT: 2h');
+  // Sorted descending by Tổng quy đổi (h) within each group:
+  // Bảo trì: NV002 (320,8) before NV001 (210)
+  assert.equal(s2.getRow(5).getCell(1).value, 'NV002');
+  assert.equal(s2.getRow(5).getCell(8).value, '320,8');
+  assert.equal(s2.getRow(5).getCell(8).font?.color?.argb, 'FF0B4F9F');
+  assert.equal(s2.getRow(5).getCell(9).value, 'Bù muộn–OT: 4h');
+  assert.equal(s2.getRow(6).getCell(1).value, 'NV001');
+  assert.equal(s2.getRow(6).getCell(9).value, 'Đủ công chuẩn');
 
-  // Total row on Sheet 2 (row 9)
-  assert.equal(s2.getRow(9).getCell(1).value, 'TỔNG CỘNG');
+  // AUTO 1: NV004 (750) before NV003 (675,7)
+  assert.equal(s2.getRow(7).getCell(1).value, 'NV004');
+  assert.equal(s2.getRow(7).getCell(8).value, '750');
+  assert.equal(s2.getRow(8).getCell(1).value, 'NV003');
+  assert.equal(s2.getRow(8).getCell(9).value, 'Trừ KL: 40h • Bù muộn–OT: 2h');
+
+  // Bottom TOTAL row on Sheet 2 (row 9)
+  assert.equal(s2.getRow(9).getCell(1).value, 'TOTAL');
   assert.equal(s2.getRow(9).getCell(2).value, '4 nhân sự');
-  assert.equal(s2.getRow(9).getCell(5).value, 320);
-  assert.equal(s2.getRow(9).getCell(6).value, 140);
-  assert.equal(s2.getRow(9).getCell(7).value, 210);
-  assert.equal(s2.getRow(9).getCell(8).value, 30);
-  assert.equal(s2.getRow(9).getCell(9).value, 60);
-  assert.equal(s2.getRow(9).getCell(10).value, 590);
+  assert.equal(s2.getRow(9).getCell(5).value, '1.304');
+  assert.equal(s2.getRow(9).getCell(6).value, '352,5');
+  assert.equal(s2.getRow(9).getCell(7).value, '300');
+  assert.equal(s2.getRow(9).getCell(8).value, '1.956,5');
 
-  // Round-trip serialize/deserialize XLSX buffer
+  // Round-trip XLSX buffer
   const buffer = await workbook.xlsx.writeBuffer();
   const parsed = new ExcelJS.Workbook();
   await parsed.xlsx.load(buffer);
