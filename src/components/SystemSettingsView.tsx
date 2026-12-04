@@ -524,7 +524,8 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       {/* Scrollable Settings Content */}
       <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
         {/* Thẻ Cấu hình Ứng dụng Desktop / Mobile (PWA), Màu giao diện & Công cụ Đồng bộ Cloud */}
-        <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4">
+        {activeSubTab !== 'ai_settings' && (
+          <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4">
           <div className="space-y-3">
           {/* KHỐI "GIAO DIỆN & HIỂN THỊ" (APPEARANCE: MÀU GIAO DIỆN + MẬT ĐỘ DỮ LIỆU) */}
           <div
@@ -878,6 +879,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
           </div>
         </div>
       </div>
+        )}
 
       {/* =====================================================================
           TAB 1: ĐƠN VỊ / CHI NHÁNH CÔNG TY
