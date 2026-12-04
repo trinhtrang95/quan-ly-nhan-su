@@ -53,15 +53,20 @@ import {
   sortEmployees,
 } from '../../../utils/hrCalculations';
 import {
+  buildPerPersonPayloadSummary,
   buildPrevDaySplitPayloads,
   filterEmployeesByQuery,
   groupSelectedEmployeesByDepartment,
+  hydratePerPersonStateFromEditSeed,
   insertSelectedEmployeeIdByReferenceOrder,
   isSelectionMatchingReferenceOrder,
   moveSelectedEmployeeId,
   orderEmployeesForModalDisplay,
+  type OvertimeModalReasonEntryMode,
   type OvertimePrevDayGroupConfig,
+  shouldOpenPerPersonModeFromEditSeed,
 } from '../../../utils/overtimeFormsService';
+import { InlineEmployeeOvertimeFields } from './InlineEmployeeOvertimeFields';
 
 export interface ManualOvertimeGroupModalProps {
   isOpen: boolean;
@@ -187,6 +192,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('ALL');
   const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
 
+  const [reasonEntryMode, setReasonEntryMode] =
+    useState<OvertimeModalReasonEntryMode>('shared');
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
   const [customTimes, setCustomTimes] = useState<
     Record<string, { startTime: string; endTime: string }>
@@ -195,12 +202,12 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const [customReasons, setCustomReasons] = useState<
     Record<string, { reasonVi: string; reasonKr: string }>
   >({});
+  const [perPersonKrManual, setPerPersonKrManual] = useState<
+    Record<string, boolean>
+  >({});
   const [editingReasonEmpId, setEditingReasonEmpId] = useState<string | null>(
     null
   );
-  const [translatingCustomEmpId, setTranslatingCustomEmpId] = useState<
-    string | null
-  >(null);
   const [includeTwoConsecutivePrevDays, setIncludeTwoConsecutivePrevDays] =
     useState(false);
   const [hasManuallyReordered, setHasManuallyReordered] = useState(false);
@@ -415,11 +422,27 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
               referenceAllIds
             )
       );
-      setCustomTimes({ ...editSeed.customTimes });
+      const autoPerPerson = shouldOpenPerPersonModeFromEditSeed(editSeed);
+      setReasonEntryMode(autoPerPerson ? 'per_person' : 'shared');
+      if (autoPerPerson) {
+        const hydrated = hydratePerPersonStateFromEditSeed(
+          editSeed,
+          employeeMap
+        );
+        setCustomTimes(hydrated.customTimes);
+        setCustomReasons(hydrated.customReasons);
+        setPerPersonKrManual(hydrated.krManualFlags);
+      } else {
+        setCustomTimes({ ...editSeed.customTimes });
+        setCustomReasons({ ...editSeed.customReasons });
+        const krFlags: Record<string, boolean> = {};
+        for (const [empId, r] of Object.entries(editSeed.customReasons || {})) {
+          krFlags[empId] = Boolean((r.reasonKr || '').trim());
+        }
+        setPerPersonKrManual(krFlags);
+      }
       setEditingTimeEmpId(null);
-      setCustomReasons({ ...editSeed.customReasons });
       setEditingReasonEmpId(null);
-      setTranslatingCustomEmpId(null);
       setStartTime(editSeed.startTime || '16:10');
       setEndTime(editSeed.endTime || '18:10');
       setIsStartManuallyEdited(true);
@@ -481,6 +504,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       employeeDepartments: [],
     });
 
+    setReasonEntryMode('shared');
     setOvertimeDate(targetDate);
     setSelectedGroupFilter(initialGroup);
     setEmployeeSearchQuery('');
@@ -489,8 +513,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setCustomTimes({});
     setEditingTimeEmpId(null);
     setCustomReasons({});
+    setPerPersonKrManual({});
     setEditingReasonEmpId(null);
-    setTranslatingCustomEmpId(null);
     setStartTime(initialEval.suggestedStartTime || '16:10');
     setEndTime(initialEval.suggestedDefaultEndTime || '18:10');
     setIsStartManuallyEdited(false);
@@ -801,7 +825,11 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
   // Auto-translate reasonVi -> reasonKr (for active group tab or shared 'Tất cả')
   useEffect(() => {
-    if (!isOpen || displayedIsKrManuallyEdited) {
+    if (
+      !isOpen ||
+      reasonEntryMode !== 'shared' ||
+      displayedIsKrManuallyEdited
+    ) {
       setIsTranslating(false);
       return;
     }
@@ -876,6 +904,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     };
   }, [
     isOpen,
+    reasonEntryMode,
     activeGroupKey,
     activePrevDayGroupBucket?.department,
     displayedReasonVi,
@@ -883,6 +912,52 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     glossaryEntries,
     translateMultilineKorean,
   ]);
+
+  const handleSwitchReasonEntryMode = (nextMode: OvertimeModalReasonEntryMode) => {
+    if (nextMode === reasonEntryMode) return;
+    setErrorMessage(null);
+    setIsReasonDropdownOpen(false);
+    setEditingTimeEmpId(null);
+    setEditingReasonEmpId(null);
+
+    if (nextMode === 'per_person') {
+      const nextTimes = { ...customTimes };
+      const nextReasons = { ...customReasons };
+      const nextKrManual = { ...perPersonKrManual };
+
+      for (const empId of selectedEmployeeIds) {
+        const empDeptKey =
+          normalizeOvertimeGroupKey(employeeMap.get(empId)?.department) ||
+          '__other__';
+        const grpCfg = isPrevDayMultiGroupActive
+          ? prevDayGroupConfigs[empDeptKey]
+          : undefined;
+        const baseStart = grpCfg?.startTime || startTime;
+        const baseEnd = grpCfg?.endTime || endTime;
+        const baseVi = (grpCfg?.reasonVi || reasonVi).trim();
+        const baseKr = (grpCfg?.reasonVi ? grpCfg.reasonKr : reasonKr).trim();
+
+        if (!nextTimes[empId]) {
+          nextTimes[empId] = { startTime: baseStart, endTime: baseEnd };
+        }
+        const currR = nextReasons[empId];
+        if (!currR || !(currR.reasonVi || '').trim()) {
+          if (baseVi) {
+            nextReasons[empId] = { reasonVi: baseVi, reasonKr: baseKr };
+            nextKrManual[empId] = Boolean(baseKr);
+          }
+        } else {
+          nextKrManual[empId] = Boolean((currR.reasonKr || '').trim());
+        }
+      }
+
+      setCustomTimes(nextTimes);
+      setCustomReasons(nextReasons);
+      setPerPersonKrManual(nextKrManual);
+    }
+
+    setReasonEntryMode(nextMode);
+  };
 
   const handleToggleEmployee = (empId: string) => {
     if (onLeaveMap.has(empId) || alreadyRecordedIds.has(empId)) return;
@@ -903,9 +978,34 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
           delete next[empId];
           return next;
         });
+        setPerPersonKrManual((km) => {
+          if (!(empId in km)) return km;
+          const next = { ...km };
+          delete next[empId];
+          return next;
+        });
         if (editingTimeEmpId === empId) setEditingTimeEmpId(null);
         if (editingReasonEmpId === empId) setEditingReasonEmpId(null);
         return prev.filter((id) => id !== empId);
+      }
+      if (reasonEntryMode === 'per_person') {
+        setCustomTimes((ct) =>
+          ct[empId]
+            ? ct
+            : {
+                ...ct,
+                [empId]: {
+                  startTime: normalize24hTime(
+                    startTime,
+                    dayEvaluation.suggestedStartTime || '16:10'
+                  ),
+                  endTime: normalize24hTime(
+                    endTime,
+                    dayEvaluation.suggestedDefaultEndTime || '18:10'
+                  ),
+                },
+              }
+        );
       }
       return insertSelectedEmployeeIdByReferenceOrder(
         prev,
@@ -929,7 +1029,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const handleUpdateCustomReason = (
     empId: string,
     field: 'reasonVi' | 'reasonKr',
-    value: string
+    value: string,
+    krManualFlag?: boolean
   ) => {
     setCustomReasons((prev) => {
       const curr = prev[empId] || { reasonVi: '', reasonKr: '' };
@@ -938,6 +1039,23 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         [empId]: { ...curr, [field]: value },
       };
     });
+    if (krManualFlag !== undefined) {
+      setPerPersonKrManual((prev) => ({ ...prev, [empId]: krManualFlag }));
+    } else if (field === 'reasonVi') {
+      setPerPersonKrManual((prev) => ({ ...prev, [empId]: false }));
+    }
+  };
+
+  const handleSelectCustomGlossaryReason = (
+    empId: string,
+    nextVi: string,
+    nextKr: string
+  ) => {
+    setCustomReasons((prev) => ({
+      ...prev,
+      [empId]: { reasonVi: nextVi, reasonKr: nextKr },
+    }));
+    setPerPersonKrManual((prev) => ({ ...prev, [empId]: false }));
   };
 
   const handleClearCustomReason = (empId: string) => {
@@ -947,30 +1065,58 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       delete next[empId];
       return next;
     });
+    setPerPersonKrManual((prev) => {
+      if (!(empId in prev)) return prev;
+      const next = { ...prev };
+      delete next[empId];
+      return next;
+    });
     if (editingReasonEmpId === empId) {
       setEditingReasonEmpId(null);
     }
   };
 
-  const handleTranslateCustomReason = async (empId: string) => {
-    const customVi = (customReasons[empId]?.reasonVi || '').trim();
-    if (!customVi) return;
-    setTranslatingCustomEmpId(empId);
-    try {
-      const translated = await translateMultilineKorean(
-        customVi,
-        glossaryEntries
-      );
-      setCustomReasons((prev) => ({
-        ...prev,
-        [empId]: {
-          reasonVi: prev[empId]?.reasonVi || customVi,
-          reasonKr: translated,
-        },
-      }));
-    } finally {
-      setTranslatingCustomEmpId((prev) => (prev === empId ? null : prev));
-    }
+  const handleCopyFromAbove = (empId: string) => {
+    const idx = selectedEmployeeIds.indexOf(empId);
+    if (idx <= 0) return;
+    const prevEmpId = selectedEmployeeIds[idx - 1];
+    const prevDeptKey =
+      normalizeOvertimeGroupKey(employeeMap.get(prevEmpId)?.department) ||
+      '__other__';
+    const prevGrpCfg = isPrevDayMultiGroupActive
+      ? prevDayGroupConfigs[prevDeptKey]
+      : undefined;
+
+    const prevStart =
+      customTimes[prevEmpId]?.startTime || prevGrpCfg?.startTime || startTime;
+    const prevEnd =
+      customTimes[prevEmpId]?.endTime || prevGrpCfg?.endTime || endTime;
+    const prevReasonVi = (
+      customReasons[prevEmpId]?.reasonVi ||
+      (reasonEntryMode === 'shared' ? prevGrpCfg?.reasonVi || reasonVi : '')
+    ).trim();
+    const prevReasonKr = (
+      customReasons[prevEmpId]?.reasonVi || customReasons[prevEmpId]?.reasonKr
+        ? customReasons[prevEmpId]?.reasonKr || ''
+        : reasonEntryMode === 'shared'
+          ? prevGrpCfg?.reasonKr || reasonKr
+          : ''
+    ).trim();
+
+    if (!prevReasonVi) return;
+
+    setCustomTimes((prev) => ({
+      ...prev,
+      [empId]: { startTime: prevStart, endTime: prevEnd },
+    }));
+    setCustomReasons((prev) => ({
+      ...prev,
+      [empId]: { reasonVi: prevReasonVi, reasonKr: prevReasonKr },
+    }));
+    setPerPersonKrManual((prev) => ({
+      ...prev,
+      [empId]: Boolean(prevReasonKr),
+    }));
   };
 
   const areAllSelectableSelected =
@@ -986,6 +1132,27 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       );
     } else {
       const referenceIds = allDateEligibleEmployees.map((e) => e.id);
+      if (reasonEntryMode === 'per_person') {
+        const defStart = normalize24hTime(
+          startTime,
+          dayEvaluation.suggestedStartTime || '16:10'
+        );
+        const defEnd = normalize24hTime(
+          endTime,
+          dayEvaluation.suggestedDefaultEndTime || '18:10'
+        );
+        setCustomTimes((ct) => {
+          const next = { ...ct };
+          let changed = false;
+          for (const id of visibleIds) {
+            if (!next[id]) {
+              next[id] = { startTime: defStart, endTime: defEnd };
+              changed = true;
+            }
+          }
+          return changed ? next : ct;
+        });
+      }
       setSelectedEmployeeIds((prev) => {
         let next = [...prev];
         for (const id of visibleIds) {
@@ -1007,6 +1174,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setCustomTimes({});
     setEditingTimeEmpId(null);
     setCustomReasons({});
+    setPerPersonKrManual({});
     setEditingReasonEmpId(null);
     setPrevDayGroupConfigs({});
     setPrevDayGroupKrManual({});
@@ -1192,8 +1360,21 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             sortEmployees(employees, null, null).map((e) => e.id)
           )
         );
-        setCustomTimes({ ...nextSeed.customTimes });
-        setCustomReasons({ ...nextSeed.customReasons });
+        const autoPerPerson = shouldOpenPerPersonModeFromEditSeed(nextSeed);
+        setReasonEntryMode(autoPerPerson ? 'per_person' : 'shared');
+        if (autoPerPerson) {
+          const hydrated = hydratePerPersonStateFromEditSeed(
+            nextSeed,
+            employeeMap
+          );
+          setCustomTimes(hydrated.customTimes);
+          setCustomReasons(hydrated.customReasons);
+          setPerPersonKrManual(hydrated.krManualFlags);
+        } else {
+          setCustomTimes({ ...nextSeed.customTimes });
+          setCustomReasons({ ...nextSeed.customReasons });
+          setPerPersonKrManual({});
+        }
         if (nextSeed.hasDistinctGroupConfigs && nextSeed.groupConfigs) {
           const clonedConfigs: Record<string, OvertimePrevDayGroupConfig> = {};
           const krManualFlags: Record<string, boolean> = {};
@@ -1241,6 +1422,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         customTimes: {},
         customReasons: {},
       });
+      setReasonEntryMode('shared');
       setOvertimeDate(targetDate);
       setStartTime(defStart);
       setEndTime(defEnd);
@@ -1256,6 +1438,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       setSelectedEmployeeIds([]);
       setCustomTimes({});
       setCustomReasons({});
+      setPerPersonKrManual({});
       return;
     }
 
@@ -1284,8 +1467,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setCustomTimes({});
     setEditingTimeEmpId(null);
     setCustomReasons({});
+    setPerPersonKrManual({});
     setEditingReasonEmpId(null);
-    setTranslatingCustomEmpId(null);
     setHasManuallyReordered(false);
     setStartTime(keepEval.suggestedStartTime || '16:10');
     setEndTime(keepEval.suggestedDefaultEndTime || '18:10');
@@ -1354,7 +1537,29 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
       return;
     }
 
-    if (isPrevDayMultiGroupActive) {
+    if (reasonEntryMode === 'per_person') {
+      const precheck = buildPerPersonPayloadSummary({
+        selectedEmployeeIds,
+        customTimes,
+        customReasons,
+        defaultStartTime: startTime,
+        defaultEndTime: endTime,
+      });
+      if (precheck.missingReasonEmployeeIds.length > 0) {
+        const missingNames = precheck.missingReasonEmployeeIds
+          .slice(0, 3)
+          .map((id) => employeeMap.get(id)?.fullName || id)
+          .join(', ');
+        setErrorMessage(
+          `Vui lòng nhập Lý do tăng ca (Tiếng Việt) cho: ${missingNames}${
+            precheck.missingReasonEmployeeIds.length > 3
+              ? ` và ${precheck.missingReasonEmployeeIds.length - 3} người khác`
+              : ''
+          }.`
+        );
+        return;
+      }
+    } else if (isPrevDayMultiGroupActive) {
       const missingBuckets = selectedDepartmentGroups.filter((bucket) => {
         const cfg = prevDayGroupConfigs[bucket.groupKey];
         const hasGroupReason = cfg
@@ -1400,6 +1605,244 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         endTime,
         dayEvaluation.suggestedDefaultEndTime || '18:10'
       );
+
+      if (reasonEntryMode === 'per_person') {
+        const fullPerPersonReasons: Record<
+          string,
+          { reasonVi: string; reasonKr: string }
+        > = {};
+        const fullPerPersonTimes: Record<
+          string,
+          { startTime: string; endTime: string }
+        > = {};
+        const glossaryCustomItems: Array<{
+          reasonVi: string;
+          reasonKr: string;
+          targetGroups?: string[];
+        }> = [];
+
+        for (const empId of selectedEmployeeIds) {
+          const r = customReasons[empId];
+          const rVi = (r?.reasonVi || '').trim();
+          let rKr = (r?.reasonKr || '').trim();
+          if (rVi && !rKr) {
+            rKr = (await translateMultilineKorean(rVi, glossaryEntries)).trim();
+          }
+          fullPerPersonReasons[empId] = { reasonVi: rVi, reasonKr: rKr };
+          const t = customTimes[empId];
+          fullPerPersonTimes[empId] = {
+            startTime: normalize24hTime(t?.startTime || normStart, normStart),
+            endTime: normalize24hTime(t?.endTime || normEnd, normEnd),
+          };
+          if (rVi && rKr) {
+            glossaryCustomItems.push({
+              reasonVi: rVi,
+              reasonKr: rKr,
+              targetGroups: normalizeTargetGroups([
+                employeeMap.get(empId)?.department || '',
+              ]),
+            });
+          }
+        }
+
+        const summary = buildPerPersonPayloadSummary({
+          selectedEmployeeIds,
+          customTimes: fullPerPersonTimes,
+          customReasons: fullPerPersonReasons,
+          defaultStartTime: normStart,
+          defaultEndTime: normEnd,
+        });
+
+        if (glossaryCustomItems.length > 0) {
+          void saveBlockAndCustomReasonsToGlossary({
+            groupReasonVi: summary.reasonVi,
+            groupReasonKr: summary.reasonKr,
+            groupTargetGroups: normalizeTargetGroups(
+              selectedEmployeeIds.map(
+                (id) => employeeMap.get(id)?.department || ''
+              )
+            ),
+            customReasons: glossaryCustomItems,
+            existingEntries: glossaryEntries,
+          }).then((entries) => onGlossaryEntriesUpdated?.(entries));
+        }
+
+        const toConfirmableFromSplit = (
+          list: ReturnType<typeof buildPrevDaySplitPayloads>['payloads']
+        ): ConfirmableOvertimeBlockPayload[] =>
+          list.map((p) => ({
+            overtimeDate: p.overtimeDate,
+            startTime: p.startTime,
+            endTime: p.endTime,
+            reasonVi: p.reasonVi,
+            reasonKr: p.reasonKr,
+            selectedEmployeeIds: p.selectedEmployeeIds,
+            customTimes: p.customTimes,
+            customReasons: p.customReasons || {},
+          }));
+
+        if (isPrevDayMode && includeTwoConsecutivePrevDays) {
+          const targetDates = [prevDayD2, prevDayD1];
+          const payloadsToSave: ConfirmableOvertimeBlockPayload[] = [];
+          for (const d of targetDates) {
+            const leaveForDay = buildOnLeaveEmployeeMapForDate(
+              d,
+              activeLeaves,
+              employees
+            );
+            const dupForDay = getAlreadyRecordedIdsForDate(d);
+            const validForDay = selectedEmployeeIds.filter(
+              (id) => !leaveForDay.has(id) && !dupForDay.has(id)
+            );
+            if (validForDay.length > 0) {
+              if (groupSelectedEmployeesByDepartment(validForDay, employeeMap).length >= 2) {
+                const daySplit = buildPrevDaySplitPayloads({
+                  overtimeDate: d,
+                  selectedEmployeeIds: validForDay,
+                  employeeMap,
+                  sharedStartTime: normStart,
+                  sharedEndTime: normEnd,
+                  sharedReasonVi: '',
+                  sharedReasonKr: '',
+                  groupConfigs: {},
+                  customTimes: fullPerPersonTimes,
+                  customReasons: fullPerPersonReasons,
+                  preserveManualOrder: hasManuallyReordered,
+                });
+                payloadsToSave.push(...toConfirmableFromSplit(daySplit.payloads));
+              } else {
+                const daySummary = buildPerPersonPayloadSummary({
+                  selectedEmployeeIds: validForDay,
+                  customTimes: fullPerPersonTimes,
+                  customReasons: fullPerPersonReasons,
+                  defaultStartTime: normStart,
+                  defaultEndTime: normEnd,
+                });
+                payloadsToSave.push({
+                  overtimeDate: d,
+                  startTime: daySummary.startTime,
+                  endTime: daySummary.endTime,
+                  reasonVi: daySummary.reasonVi,
+                  reasonKr: daySummary.reasonKr,
+                  selectedEmployeeIds: [...validForDay],
+                  customTimes: daySummary.customTimes,
+                  customReasons: daySummary.customReasons,
+                });
+              }
+            }
+          }
+          if (payloadsToSave.length === 0) {
+            setErrorMessage(
+              `Tất cả nhân sự đã chọn đều đang nghỉ hoặc đã có lịch trong cả 2 ngày ${formatIsoToDDMM(
+                prevDayD2
+              )} & ${formatIsoToDDMM(prevDayD1)}.`
+            );
+            return;
+          }
+          const keepOpen = actionMode === 'continue';
+          if (onConfirmMultiple) {
+            await onConfirmMultiple(payloadsToSave, { keepModalOpen: keepOpen });
+          } else {
+            for (const p of payloadsToSave) {
+              await onConfirm(p, { keepModalOpen: keepOpen });
+            }
+          }
+          if (keepOpen) {
+            resetSelectionAfterContinueSave(payloadsToSave);
+          }
+          return;
+        }
+
+        const resolvedDate =
+          overtimeDate || defaultDate || getLocalTodayIsoDate();
+        const freshLeaveMap = buildOnLeaveEmployeeMapForDate(
+          resolvedDate,
+          activeLeaves,
+          employees
+        );
+        const conflictIds = selectedEmployeeIds.filter((id) =>
+          freshLeaveMap.has(id)
+        );
+        if (conflictIds.length > 0) {
+          const conflictSet = new Set(conflictIds);
+          setSelectedEmployeeIds((prev) =>
+            prev.filter((id) => !conflictSet.has(id))
+          );
+          const names = conflictIds
+            .slice(0, 3)
+            .map((id) => employeeMap.get(id)?.fullName || id)
+            .join(', ');
+          setErrorMessage(
+            `Không thể ghi nhận: ${names}${
+              conflictIds.length > 3
+                ? ` và ${conflictIds.length - 3} người khác`
+                : ''
+            } đang có đơn nghỉ ngày ${formatIsoToDDMMYYYY(resolvedDate)}.`
+          );
+          return;
+        }
+
+        if (isPrevDayMultiGroupActive) {
+          const splitRes = buildPrevDaySplitPayloads({
+            overtimeDate: resolvedDate,
+            selectedEmployeeIds,
+            employeeMap,
+            sharedStartTime: normStart,
+            sharedEndTime: normEnd,
+            sharedReasonVi: '',
+            sharedReasonKr: '',
+            groupConfigs: {},
+            customTimes: fullPerPersonTimes,
+            customReasons: fullPerPersonReasons,
+            preserveManualOrder: hasManuallyReordered,
+          });
+          const splitPayloads = toConfirmableFromSplit(splitRes.payloads);
+          if (activeEditSeed && onConfirmEdit && actionMode === 'close') {
+            await onConfirmEdit(
+              splitPayloads,
+              activeEditSeed.editingBlockIndices
+            );
+          } else {
+            const keepOpen = actionMode === 'continue';
+            if (onConfirmMultiple) {
+              await onConfirmMultiple(splitPayloads, { keepModalOpen: keepOpen });
+            } else {
+              for (const p of splitPayloads) {
+                await onConfirm(p, { keepModalOpen: keepOpen });
+              }
+            }
+            if (keepOpen) {
+              resetSelectionAfterContinueSave(splitPayloads);
+            }
+          }
+          return;
+        }
+
+        const singlePerPersonPayload: ConfirmableOvertimeBlockPayload = {
+          overtimeDate: resolvedDate,
+          startTime: summary.startTime,
+          endTime: summary.endTime,
+          reasonVi: summary.reasonVi,
+          reasonKr: summary.reasonKr,
+          selectedEmployeeIds: [...selectedEmployeeIds],
+          customTimes: summary.customTimes,
+          customReasons: summary.customReasons,
+        };
+        if (activeEditSeed && onConfirmEdit && actionMode === 'close') {
+          await onConfirmEdit(
+            singlePerPersonPayload,
+            activeEditSeed.editingBlockIndices
+          );
+        } else {
+          const keepOpen = actionMode === 'continue';
+          await onConfirm(singlePerPersonPayload, { keepModalOpen: keepOpen });
+          if (keepOpen) {
+            resetSelectionAfterContinueSave([singlePerPersonPayload]);
+          }
+        }
+        return;
+      }
+
       const cleanVi = reasonVi.trim();
       const finalKr = reasonKr.trim()
         ? reasonKr.trim()
@@ -1667,7 +2110,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         }
       }
 
-      if (cleanVi && finalKr) {
+      if ((cleanVi && finalKr) || customGlossaryItems.length > 0) {
         const depts = normalizeTargetGroups(
           selectedEmployeeIds.map(
             (id) => employeeMap.get(id)?.department || ''
@@ -1994,7 +2437,44 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                 </div>
               )}
 
-              {isPrevDayMultiGroupActive && (
+              {/* Bộ chuyển chế độ nhập liệu: Chung cả nhóm / Nhập riêng từng người */}
+              <div
+                data-testid="manual-reason-mode-segmented"
+                role="tablist"
+                aria-label="Chế độ nhập giờ và lý do tăng ca"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl border border-slate-200 bg-slate-100/80"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reasonEntryMode === 'shared'}
+                  data-testid="manual-mode-shared"
+                  onClick={() => handleSwitchReasonEntryMode('shared')}
+                  className={`h-8 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    reasonEntryMode === 'shared'
+                      ? 'bg-[#14539E] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  }`}
+                >
+                  Chung cả nhóm
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={reasonEntryMode === 'per_person'}
+                  data-testid="manual-mode-per-person"
+                  onClick={() => handleSwitchReasonEntryMode('per_person')}
+                  className={`h-8 px-2.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                    reasonEntryMode === 'per_person'
+                      ? 'bg-[#14539E] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                  }`}
+                >
+                  Nhập riêng từng người
+                </button>
+              </div>
+
+              {reasonEntryMode === 'shared' && isPrevDayMultiGroupActive && (
                 <div
                   data-testid="manual-prev-day-group-scope-bar"
                   className="rounded-xl border border-slate-200 bg-slate-50/80 p-2 space-y-1.5"
@@ -2086,17 +2566,25 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                 </div>
               )}
 
-              {/* HÀNG 1: Giờ bắt đầu & Giờ kết thúc (chung hoặc theo nhóm đang chọn) */}
+              {/* HÀNG 1: Giờ bắt đầu & Giờ kết thúc (chung/mặc định hoặc theo nhóm đang chọn) */}
               <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3">
+                {reasonEntryMode === 'per_person' && (
+                  <p className="text-[11px] text-slate-500 leading-snug">
+                    Giờ khởi tạo mặc định khi tích chọn nhân sự mới. Lý do và giờ
+                    từng người nhập trực tiếp ở cột bên phải.
+                  </p>
+                )}
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label
                       htmlFor="manual-group-start-time"
                       className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
                     >
-                      {activePrevDayGroupBucket
-                        ? `Giờ bắt đầu (${activePrevDayGroupBucket.department})`
-                        : 'Giờ bắt đầu (chung)'}
+                      {reasonEntryMode === 'per_person'
+                        ? 'Giờ bắt đầu (mặc định)'
+                        : activePrevDayGroupBucket
+                          ? `Giờ bắt đầu (${activePrevDayGroupBucket.department})`
+                          : 'Giờ bắt đầu (chung)'}
                     </label>
                     <div className="relative">
                       <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2106,19 +2594,33 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                         type="text"
                         inputMode="numeric"
                         maxLength={5}
-                        value={displayedStartTime}
+                        value={
+                          reasonEntryMode === 'per_person'
+                            ? startTime
+                            : displayedStartTime
+                        }
                         onChange={(e) => {
-                          updateActiveScopeConfig({
-                            startTime: sanitize24hTimeInput(e.target.value),
-                          });
+                          const sanitized = sanitize24hTimeInput(e.target.value);
+                          if (reasonEntryMode === 'per_person') {
+                            setIsStartManuallyEdited(true);
+                            setStartTime(sanitized);
+                          } else {
+                            updateActiveScopeConfig({ startTime: sanitized });
+                          }
                         }}
                         onBlur={() => {
-                          updateActiveScopeConfig({
-                            startTime: normalize24hTime(
-                              displayedStartTime,
-                              dayEvaluation.suggestedStartTime || '16:10'
-                            ),
-                          });
+                          const normalized = normalize24hTime(
+                            reasonEntryMode === 'per_person'
+                              ? startTime
+                              : displayedStartTime,
+                            dayEvaluation.suggestedStartTime || '16:10'
+                          );
+                          if (reasonEntryMode === 'per_person') {
+                            setIsStartManuallyEdited(true);
+                            setStartTime(normalized);
+                          } else {
+                            updateActiveScopeConfig({ startTime: normalized });
+                          }
                         }}
                         className="w-full h-9 pl-8 pr-2.5 text-xs font-mono font-medium text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
                       />
@@ -2130,9 +2632,11 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                       htmlFor="manual-group-end-time"
                       className="block text-[11px] font-semibold text-slate-600 mb-1 truncate"
                     >
-                      {activePrevDayGroupBucket
-                        ? `Giờ kết thúc (${activePrevDayGroupBucket.department})`
-                        : 'Giờ kết thúc (chung)'}
+                      {reasonEntryMode === 'per_person'
+                        ? 'Giờ kết thúc (mặc định)'
+                        : activePrevDayGroupBucket
+                          ? `Giờ kết thúc (${activePrevDayGroupBucket.department})`
+                          : 'Giờ kết thúc (chung)'}
                     </label>
                     <div className="relative">
                       <Clock className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -2142,19 +2646,33 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                         type="text"
                         inputMode="numeric"
                         maxLength={5}
-                        value={displayedEndTime}
+                        value={
+                          reasonEntryMode === 'per_person'
+                            ? endTime
+                            : displayedEndTime
+                        }
                         onChange={(e) => {
-                          updateActiveScopeConfig({
-                            endTime: sanitize24hTimeInput(e.target.value),
-                          });
+                          const sanitized = sanitize24hTimeInput(e.target.value);
+                          if (reasonEntryMode === 'per_person') {
+                            setIsEndManuallyEdited(true);
+                            setEndTime(sanitized);
+                          } else {
+                            updateActiveScopeConfig({ endTime: sanitized });
+                          }
                         }}
                         onBlur={() => {
-                          updateActiveScopeConfig({
-                            endTime: normalize24hTime(
-                              displayedEndTime,
-                              dayEvaluation.suggestedDefaultEndTime || '18:10'
-                            ),
-                          });
+                          const normalized = normalize24hTime(
+                            reasonEntryMode === 'per_person'
+                              ? endTime
+                              : displayedEndTime,
+                            dayEvaluation.suggestedDefaultEndTime || '18:10'
+                          );
+                          if (reasonEntryMode === 'per_person') {
+                            setIsEndManuallyEdited(true);
+                            setEndTime(normalized);
+                          } else {
+                            updateActiveScopeConfig({ endTime: normalized });
+                          }
                         }}
                         className="w-full h-9 pl-8 pr-2.5 text-xs font-mono font-medium text-slate-800 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
                       />
@@ -2167,156 +2685,169 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                     Chọn nhanh giờ ra:
                   </span>
                   <div className="flex items-center gap-1 flex-wrap justify-end">
-                    {QUICK_END_PRESETS.map((t) => (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() => {
-                          updateActiveScopeConfig({ endTime: t });
-                        }}
-                        className={`h-7 px-2.5 text-[11px] font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
-                          displayedEndTime === t
-                            ? 'bg-[#14539E] text-white border-[#14539E]'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-blue-50 hover:text-[#14539E]'
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* HÀNG 2: Lý do (Tiếng Việt & Tiếng Hàn) xếp dọc gọn gàng */}
-              <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3">
-                <div ref={reasonDropdownRef} className="relative">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <label
-                        htmlFor="manual-group-reason-vi"
-                        className="text-[11px] font-semibold text-slate-600 shrink-0"
-                      >
-                        Lý do (Tiếng Việt)
-                      </label>
-                      {activePrevDayGroupBucket && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] font-bold truncate">
-                          {activePrevDayGroupBucket.department}
-                        </span>
-                      )}
-                    </div>
-                    {isTranslating && (
-                      <span className="inline-flex items-center gap-1 text-[10px] text-[#14539E]">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        <span>Đang dịch...</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <textarea
-                      id="manual-group-reason-vi"
-                      data-testid="manual-group-reason-vi"
-                      rows={3}
-                      value={displayedReasonVi}
-                      onFocus={() => setIsReasonDropdownOpen(true)}
-                      onChange={(e) => {
-                        updateActiveScopeConfig({ reasonVi: e.target.value });
-                        if (!isReasonDropdownOpen) setIsReasonDropdownOpen(true);
-                      }}
-                      placeholder={
-                        activePrevDayGroupBucket
-                          ? `Chọn từ điển hoặc nhập lý do riêng cho ${activePrevDayGroupBucket.department}...`
-                          : 'Chọn từ điển hoặc nhập lý do tăng ca...'
-                      }
-                      className="w-full pl-2.5 pr-7 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
-                    />
-                    <button
-                      type="button"
-                      aria-label="Mở từ điển lý do"
-                      onClick={() => setIsReasonDropdownOpen((prev) => !prev)}
-                      className="absolute right-1.5 top-1.5 p-1 text-slate-400 hover:text-[#14539E] cursor-pointer"
-                    >
-                      <ChevronDown
-                        className={`w-3.5 h-3.5 transition-transform ${
-                          isReasonDropdownOpen ? 'rotate-180 text-[#14539E]' : ''
-                        }`}
-                      />
-                    </button>
-                    {isReasonDropdownOpen && filteredGlossary.length > 0 && (
-                      <div className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-slate-200 bg-white shadow-xl max-h-48 overflow-y-auto p-1 space-y-0.5">
-                        {filteredGlossary.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              const next = appendGlossarySelectionToMultiline({
-                                currentVi: displayedReasonVi,
-                                currentKr: displayedReasonKr,
-                                selectedVi: item.reasonVi,
-                                selectedKr: item.reasonKr,
-                                entries: glossaryEntries,
-                              });
-                              updateActiveScopeConfig(
-                                {
-                                  reasonVi: next.reasonVi,
-                                  reasonKr: next.reasonKr,
-                                },
-                                false
-                              );
-                              setIsReasonDropdownOpen(false);
-                            }}
-                            className="w-full text-left px-2 py-1.5 rounded-md text-[11px] hover:bg-blue-50 flex items-center justify-between gap-2 cursor-pointer"
-                          >
-                            <span className="line-clamp-2 text-slate-700 font-medium">
-                              {item.reasonVi}
-                            </span>
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <label
-                        htmlFor="manual-group-reason-kr"
-                        className="text-[11px] font-semibold text-slate-600 shrink-0"
-                      >
-                        Lý do (Tiếng Hàn)
-                      </label>
-                      {activePrevDayGroupBucket && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] font-bold truncate">
-                          {activePrevDayGroupBucket.department}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleRetranslate()}
-                      className="text-[10px] font-medium text-[#14539E] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      <span>Dịch gợi ý</span>
-                    </button>
-                  </div>
-                  <textarea
-                    id="manual-group-reason-kr"
-                    data-testid="manual-group-reason-kr"
-                    rows={3}
-                    value={displayedReasonKr}
-                    onChange={(e) => {
-                      updateActiveScopeConfig(
-                        { reasonKr: e.target.value },
-                        true
+                    {QUICK_END_PRESETS.map((t) => {
+                      const activeEnd =
+                        reasonEntryMode === 'per_person'
+                          ? endTime
+                          : displayedEndTime;
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => {
+                            if (reasonEntryMode === 'per_person') {
+                              setIsEndManuallyEdited(true);
+                              setEndTime(t);
+                            } else {
+                              updateActiveScopeConfig({ endTime: t });
+                            }
+                          }}
+                          className={`h-7 px-2.5 text-[11px] font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
+                            activeEnd === t
+                              ? 'bg-[#14539E] text-white border-[#14539E]'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-blue-50 hover:text-[#14539E]'
+                          }`}
+                        >
+                          {t}
+                        </button>
                       );
-                    }}
-                    placeholder="생산 당직 (Tự động gợi ý từ từ điển)..."
-                    className="w-full px-2.5 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
-                  />
+                    })}
+                  </div>
                 </div>
               </div>
+
+              {/* HÀNG 2: Lý do (Tiếng Việt & Tiếng Hàn) — chỉ hiển thị ở chế độ Chung cả nhóm */}
+              {reasonEntryMode === 'shared' && (
+                <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3">
+                  <div ref={reasonDropdownRef} className="relative">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <label
+                          htmlFor="manual-group-reason-vi"
+                          className="text-[11px] font-semibold text-slate-600 shrink-0"
+                        >
+                          Lý do (Tiếng Việt)
+                        </label>
+                        {activePrevDayGroupBucket && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] font-bold truncate">
+                            {activePrevDayGroupBucket.department}
+                          </span>
+                        )}
+                      </div>
+                      {isTranslating && (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-[#14539E]">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Đang dịch...</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <textarea
+                        id="manual-group-reason-vi"
+                        data-testid="manual-group-reason-vi"
+                        rows={3}
+                        value={displayedReasonVi}
+                        onFocus={() => setIsReasonDropdownOpen(true)}
+                        onChange={(e) => {
+                          updateActiveScopeConfig({ reasonVi: e.target.value });
+                          if (!isReasonDropdownOpen) setIsReasonDropdownOpen(true);
+                        }}
+                        placeholder={
+                          activePrevDayGroupBucket
+                            ? `Chọn từ điển hoặc nhập lý do riêng cho ${activePrevDayGroupBucket.department}...`
+                            : 'Chọn từ điển hoặc nhập lý do tăng ca...'
+                        }
+                        className="w-full pl-2.5 pr-7 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
+                      />
+                      <button
+                        type="button"
+                        aria-label="Mở từ điển lý do"
+                        onClick={() => setIsReasonDropdownOpen((prev) => !prev)}
+                        className="absolute right-1.5 top-1.5 p-1 text-slate-400 hover:text-[#14539E] cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${
+                            isReasonDropdownOpen ? 'rotate-180 text-[#14539E]' : ''
+                          }`}
+                        />
+                      </button>
+                      {isReasonDropdownOpen && filteredGlossary.length > 0 && (
+                        <div className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-slate-200 bg-white shadow-xl max-h-48 overflow-y-auto p-1 space-y-0.5">
+                          {filteredGlossary.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                const next = appendGlossarySelectionToMultiline({
+                                  currentVi: displayedReasonVi,
+                                  currentKr: displayedReasonKr,
+                                  selectedVi: item.reasonVi,
+                                  selectedKr: item.reasonKr,
+                                  entries: glossaryEntries,
+                                });
+                                updateActiveScopeConfig(
+                                  {
+                                    reasonVi: next.reasonVi,
+                                    reasonKr: next.reasonKr,
+                                  },
+                                  false
+                                );
+                                setIsReasonDropdownOpen(false);
+                              }}
+                              className="w-full text-left px-2 py-1.5 rounded-md text-[11px] hover:bg-blue-50 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <span className="line-clamp-2 text-slate-700 font-medium">
+                                {item.reasonVi}
+                              </span>
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <label
+                          htmlFor="manual-group-reason-kr"
+                          className="text-[11px] font-semibold text-slate-600 shrink-0"
+                        >
+                          Lý do (Tiếng Hàn)
+                        </label>
+                        {activePrevDayGroupBucket && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] font-bold truncate">
+                            {activePrevDayGroupBucket.department}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleRetranslate()}
+                        className="text-[10px] font-medium text-[#14539E] hover:underline inline-flex items-center gap-0.5 cursor-pointer"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>Dịch gợi ý</span>
+                      </button>
+                    </div>
+                    <textarea
+                      id="manual-group-reason-kr"
+                      data-testid="manual-group-reason-kr"
+                      rows={3}
+                      value={displayedReasonKr}
+                      onChange={(e) => {
+                        updateActiveScopeConfig(
+                          { reasonKr: e.target.value },
+                          true
+                        );
+                      }}
+                      placeholder="생산 당직 (Tự động gợi ý từ từ điển)..."
+                      className="w-full px-2.5 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* KHỐI PHẢI (7/12): DANH SÁCH NHÂN SỰ DẠNG LIST DỌC 1 CỘT (MỞ TOÀN BỘ KHÔNG CUỘN) */}
@@ -2531,6 +3062,38 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                       reasonKr: '',
                     };
 
+                    const prevSelectedEmpId =
+                      selectedIdx > 0
+                        ? selectedEmployeeIds[selectedIdx - 1]
+                        : null;
+                    const prevSelectedEmp = prevSelectedEmpId
+                      ? employeeMap.get(prevSelectedEmpId)
+                      : undefined;
+                    const prevEmpDeptKey = prevSelectedEmp
+                      ? normalizeOvertimeGroupKey(prevSelectedEmp.department) ||
+                        '__other__'
+                      : '';
+                    const prevEmpGroupCfg =
+                      isPrevDayMultiGroupActive && prevEmpDeptKey
+                        ? prevDayGroupConfigs[prevEmpDeptKey]
+                        : undefined;
+                    const prevSelectedReasonVi = prevSelectedEmpId
+                      ? (
+                          customReasons[prevSelectedEmpId]?.reasonVi ||
+                          (reasonEntryMode === 'shared'
+                            ? prevEmpGroupCfg?.reasonVi || reasonVi
+                            : '')
+                        ).trim()
+                      : '';
+                    const canCopyFromAbove = Boolean(
+                      isSelected &&
+                        selectedIdx > 0 &&
+                        prevSelectedReasonVi.length > 0
+                    );
+                    const isInlineExpanded =
+                      isSelected &&
+                      (reasonEntryMode === 'per_person' || isEditingReason);
+
                     return (
                       <div
                         key={emp.id}
@@ -2540,9 +3103,11 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                           isDisabled
                             ? 'border-slate-200 bg-slate-50/90 opacity-60'
                             : isSelected
-                              ? isCustomTime || hasCustomReason
-                                ? 'border-amber-300 bg-amber-50/75 shadow-2xs'
-                                : 'border-[#14539E] bg-blue-50/70 shadow-2xs'
+                              ? reasonEntryMode === 'per_person'
+                                ? 'border-[#14539E] bg-blue-50/55 shadow-2xs'
+                                : isCustomTime || hasCustomReason
+                                  ? 'border-amber-300 bg-amber-50/75 shadow-2xs'
+                                  : 'border-[#14539E] bg-blue-50/70 shadow-2xs'
                               : 'border-slate-200 bg-white hover:border-[#14539E]/55 hover:bg-blue-50/25'
                         }`}
                       >
@@ -2568,6 +3133,13 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                               )}
                             </span>
                             <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              {isSelected &&
+                                (reasonEntryMode === 'per_person' ||
+                                  selectedEmployeeIds.length >= 2) && (
+                                  <span className="text-[10px] font-mono font-bold text-[#14539E] shrink-0">
+                                    #{selectedIdx + 1}
+                                  </span>
+                                )}
                               <span
                                 className={`text-xs truncate ${
                                   isSelected
@@ -2600,122 +3172,130 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                               </span>
                             ) : isSelected ? (
                               <>
-                                {isEditingTime ? (
-                                  <div className="flex items-center gap-0.5 bg-white px-1.5 py-0.5 rounded-md border border-[#14539E]">
-                                    <input
-                                      type="text"
-                                      maxLength={5}
-                                      aria-label={`Giờ bắt đầu của ${emp.fullName}`}
-                                      value={empStart}
-                                      onChange={(e) =>
-                                        setCustomTimes((prev) => ({
-                                          ...prev,
-                                          [emp.id]: {
-                                            startTime: sanitize24hTimeInput(
-                                              e.target.value
-                                            ),
-                                            endTime:
-                                              prev[emp.id]?.endTime ||
-                                              groupDefaultEnd,
-                                          },
-                                        }))
-                                      }
-                                      onBlur={() =>
-                                        setCustomTimes((prev) => ({
-                                          ...prev,
-                                          [emp.id]: {
-                                            startTime: normalize24hTime(
-                                              empStart,
-                                              groupDefaultStart
-                                            ),
-                                            endTime:
-                                              prev[emp.id]?.endTime ||
-                                              groupDefaultEnd,
-                                          },
-                                        }))
-                                      }
-                                      className="w-11 h-5 text-[10px] font-mono text-center border border-slate-200 rounded"
-                                    />
-                                    <span className="text-[10px] text-slate-400">
-                                      -
-                                    </span>
-                                    <input
-                                      type="text"
-                                      maxLength={5}
-                                      aria-label={`Giờ kết thúc của ${emp.fullName}`}
-                                      value={empEnd}
-                                      onChange={(e) =>
-                                        setCustomTimes((prev) => ({
-                                          ...prev,
-                                          [emp.id]: {
-                                            startTime:
-                                              prev[emp.id]?.startTime ||
-                                              groupDefaultStart,
-                                            endTime: sanitize24hTimeInput(
-                                              e.target.value
-                                            ),
-                                          },
-                                        }))
-                                      }
-                                      onBlur={() =>
-                                        setCustomTimes((prev) => ({
-                                          ...prev,
-                                          [emp.id]: {
-                                            startTime:
-                                              prev[emp.id]?.startTime ||
-                                              groupDefaultStart,
-                                            endTime: normalize24hTime(
-                                              empEnd,
-                                              groupDefaultEnd
-                                            ),
-                                          },
-                                        }))
-                                      }
-                                      className="w-11 h-5 text-[10px] font-mono text-center border border-slate-200 rounded"
-                                    />
+                                {reasonEntryMode === 'shared' && (
+                                  <>
+                                    {isEditingTime ? (
+                                      <div className="flex items-center gap-0.5 bg-white px-1.5 py-0.5 rounded-md border border-[#14539E]">
+                                        <input
+                                          type="text"
+                                          maxLength={5}
+                                          aria-label={`Giờ bắt đầu của ${emp.fullName}`}
+                                          value={empStart}
+                                          onChange={(e) =>
+                                            setCustomTimes((prev) => ({
+                                              ...prev,
+                                              [emp.id]: {
+                                                startTime: sanitize24hTimeInput(
+                                                  e.target.value
+                                                ),
+                                                endTime:
+                                                  prev[emp.id]?.endTime ||
+                                                  groupDefaultEnd,
+                                              },
+                                            }))
+                                          }
+                                          onBlur={() =>
+                                            setCustomTimes((prev) => ({
+                                              ...prev,
+                                              [emp.id]: {
+                                                startTime: normalize24hTime(
+                                                  empStart,
+                                                  groupDefaultStart
+                                                ),
+                                                endTime:
+                                                  prev[emp.id]?.endTime ||
+                                                  groupDefaultEnd,
+                                              },
+                                            }))
+                                          }
+                                          className="w-11 h-5 text-[10px] font-mono text-center border border-slate-200 rounded"
+                                        />
+                                        <span className="text-[10px] text-slate-400">
+                                          -
+                                        </span>
+                                        <input
+                                          type="text"
+                                          maxLength={5}
+                                          aria-label={`Giờ kết thúc của ${emp.fullName}`}
+                                          value={empEnd}
+                                          onChange={(e) =>
+                                            setCustomTimes((prev) => ({
+                                              ...prev,
+                                              [emp.id]: {
+                                                startTime:
+                                                  prev[emp.id]?.startTime ||
+                                                  groupDefaultStart,
+                                                endTime: sanitize24hTimeInput(
+                                                  e.target.value
+                                                ),
+                                              },
+                                            }))
+                                          }
+                                          onBlur={() =>
+                                            setCustomTimes((prev) => ({
+                                              ...prev,
+                                              [emp.id]: {
+                                                startTime:
+                                                  prev[emp.id]?.startTime ||
+                                                  groupDefaultStart,
+                                                endTime: normalize24hTime(
+                                                  empEnd,
+                                                  groupDefaultEnd
+                                                ),
+                                              },
+                                            }))
+                                          }
+                                          className="w-11 h-5 text-[10px] font-mono text-center border border-slate-200 rounded"
+                                        />
+                                        <button
+                                          type="button"
+                                          aria-label="Xong chỉnh giờ riêng"
+                                          onClick={() =>
+                                            setEditingTimeEmpId(null)
+                                          }
+                                          className="p-0.5 text-emerald-600 cursor-pointer"
+                                        >
+                                          <Check className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        title="Bấm để chỉnh giờ riêng cho người này"
+                                        onClick={() =>
+                                          setEditingTimeEmpId(emp.id)
+                                        }
+                                        className={`text-[11px] font-mono px-2 py-0.5 rounded-md border cursor-pointer transition-colors whitespace-nowrap ${
+                                          isCustomTime
+                                            ? 'border-amber-400 bg-amber-100 text-amber-900 font-bold'
+                                            : 'border-slate-200 bg-white text-slate-600 hover:border-[#14539E] hover:text-[#14539E]'
+                                        }`}
+                                      >
+                                        {empStart} - {empEnd}
+                                      </button>
+                                    )}
+
                                     <button
                                       type="button"
-                                      aria-label="Xong chỉnh giờ riêng"
-                                      onClick={() => setEditingTimeEmpId(null)}
-                                      className="p-0.5 text-emerald-600 cursor-pointer"
+                                      title="Thêm lý do tăng ca riêng cho người này"
+                                      aria-label={`Thêm lý do tăng ca riêng cho ${emp.fullName}`}
+                                      data-testid={`manual-custom-reason-btn-${emp.employeeCode || emp.id}`}
+                                      onClick={() =>
+                                        setEditingReasonEmpId((prev) =>
+                                          prev === emp.id ? null : emp.id
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                                        hasCustomReason || isEditingReason
+                                          ? 'border-amber-400 bg-amber-100 text-amber-800'
+                                          : 'border-slate-200 bg-white text-slate-500 hover:text-[#14539E] hover:border-[#14539E]'
+                                      }`}
                                     >
-                                      <Check className="w-3 h-3" />
+                                      <FileEdit className="w-3 h-3" />
+                                      {hasCustomReason && <span>Riêng</span>}
                                     </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    title="Bấm để chỉnh giờ riêng cho người này"
-                                    onClick={() => setEditingTimeEmpId(emp.id)}
-                                    className={`text-[11px] font-mono px-2 py-0.5 rounded-md border cursor-pointer transition-colors whitespace-nowrap ${
-                                      isCustomTime
-                                        ? 'border-amber-400 bg-amber-100 text-amber-900 font-bold'
-                                        : 'border-slate-200 bg-white text-slate-600 hover:border-[#14539E] hover:text-[#14539E]'
-                                    }`}
-                                  >
-                                    {empStart} - {empEnd}
-                                  </button>
+                                  </>
                                 )}
-
-                                <button
-                                  type="button"
-                                  title="Thêm lý do tăng ca riêng cho người này"
-                                  aria-label={`Thêm lý do tăng ca riêng cho ${emp.fullName}`}
-                                  data-testid={`manual-custom-reason-btn-${emp.employeeCode || emp.id}`}
-                                  onClick={() =>
-                                    setEditingReasonEmpId((prev) =>
-                                      prev === emp.id ? null : emp.id
-                                    )
-                                  }
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                                    hasCustomReason || isEditingReason
-                                      ? 'border-amber-400 bg-amber-100 text-amber-800'
-                                      : 'border-slate-200 bg-white text-slate-500 hover:text-[#14539E] hover:border-[#14539E]'
-                                  }`}
-                                >
-                                  <FileEdit className="w-3 h-3" />
-                                  {hasCustomReason && <span>Riêng</span>}
-                                </button>
 
                                 {selectedEmployeeIds.length >= 2 && (
                                   <div
@@ -2739,13 +3319,17 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                                       type="button"
                                       disabled={
                                         selectedIdx === -1 ||
-                                        selectedIdx >= selectedEmployeeIds.length - 1
+                                        selectedIdx >=
+                                          selectedEmployeeIds.length - 1
                                       }
                                       title="Đưa xuống dưới trong nhóm"
                                       aria-label={`Đưa ${emp.fullName} xuống dưới`}
                                       data-testid={`manual-emp-move-down-${emp.employeeCode || emp.id}`}
                                       onClick={() =>
-                                        handleMoveSelectedEmployee(emp.id, 'down')
+                                        handleMoveSelectedEmployee(
+                                          emp.id,
+                                          'down'
+                                        )
                                       }
                                       className="w-5 h-5 flex items-center justify-center text-slate-500 hover:text-[#14539E] hover:bg-blue-50 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors"
                                     >
@@ -2758,80 +3342,76 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                           </div>
                         </div>
 
-                        {isSelected && isEditingReason && (
-                          <div
-                            data-testid="manual-custom-reason-editor"
-                            className="px-3 pb-2.5 pt-2 border-t border-amber-200/80 bg-amber-50/55 space-y-1.5 rounded-b-lg"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-[10px] font-semibold text-amber-900">
-                                Lý do riêng (giữ đúng thứ tự &amp; tự gộp ô liền kề cùng lý do)
-                              </span>
-                              <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={translatingCustomEmpId === emp.id}
-                                  onClick={() =>
-                                    void handleTranslateCustomReason(emp.id)
-                                  }
-                                  className="text-[10px] font-semibold text-[#14539E] hover:underline inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-50"
-                                >
-                                  {translatingCustomEmpId === emp.id ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Sparkles className="w-3 h-3" />
-                                  )}
-                                  <span>Dịch gợi ý</span>
-                                </button>
-                                {hasCustomReason && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleClearCustomReason(emp.id)}
-                                    className="text-[10px] font-semibold text-rose-600 hover:underline cursor-pointer"
-                                  >
-                                    Xóa
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingReasonEmpId(null)}
-                                  className="text-[10px] font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
-                                >
-                                  Thu gọn
-                                </button>
-                              </div>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                              <input
-                                type="text"
-                                data-testid="manual-custom-reason-vi-input"
-                                value={entry.reasonVi}
-                                onChange={(e) =>
-                                  handleUpdateCustomReason(
-                                    emp.id,
-                                    'reasonVi',
-                                    e.target.value
-                                  )
-                                }
-                                placeholder="Lý do riêng (Tiếng Việt)..."
-                                className="w-full h-7 px-2 text-[11px] rounded-md border border-amber-300 bg-white focus:outline-none focus:border-[#14539E]"
-                              />
-                              <input
-                                type="text"
-                                data-testid="manual-custom-reason-kr-input"
-                                value={entry.reasonKr}
-                                onChange={(e) =>
-                                  handleUpdateCustomReason(
-                                    emp.id,
-                                    'reasonKr',
-                                    e.target.value
-                                  )
-                                }
-                                placeholder="Lý do riêng (Tiếng Hàn)..."
-                                className="w-full h-7 px-2 text-[11px] rounded-md border border-amber-300 bg-white focus:outline-none focus:border-[#14539E]"
-                              />
-                            </div>
-                          </div>
+                        {isInlineExpanded && (
+                          <InlineEmployeeOvertimeFields
+                            employeeId={emp.id}
+                            employeeName={emp.fullName}
+                            employeeCode={emp.employeeCode}
+                            employeeDepartment={emp.department}
+                            selectedOrderNumber={selectedIdx + 1}
+                            mode={reasonEntryMode}
+                            startTime={empStart}
+                            endTime={empEnd}
+                            defaultStartTime={groupDefaultStart}
+                            defaultEndTime={groupDefaultEnd}
+                            reasonVi={entry.reasonVi}
+                            reasonKr={entry.reasonKr}
+                            krManuallyEdited={Boolean(
+                              perPersonKrManual[emp.id]
+                            )}
+                            glossaryEntries={glossaryEntries}
+                            canCopyFromAbove={canCopyFromAbove}
+                            aboveEmployeeName={prevSelectedEmp?.fullName}
+                            hasCustomReason={hasCustomReason}
+                            translateMultilineKorean={translateMultilineKorean}
+                            onChangeTime={(nextStart, nextEnd) =>
+                              setCustomTimes((prev) => ({
+                                ...prev,
+                                [emp.id]: {
+                                  startTime: nextStart,
+                                  endTime: nextEnd,
+                                },
+                              }))
+                            }
+                            onChangeReasonVi={(val) =>
+                              handleUpdateCustomReason(
+                                emp.id,
+                                'reasonVi',
+                                val,
+                                false
+                              )
+                            }
+                            onChangeReasonKr={(val, isManual) =>
+                              handleUpdateCustomReason(
+                                emp.id,
+                                'reasonKr',
+                                val,
+                                isManual
+                              )
+                            }
+                            onSelectGlossaryReason={(nextVi, nextKr) =>
+                              handleSelectCustomGlossaryReason(
+                                emp.id,
+                                nextVi,
+                                nextKr
+                              )
+                            }
+                            onAutoTranslatedKorean={(translatedKr) =>
+                              setCustomReasons((prev) => ({
+                                ...prev,
+                                [emp.id]: {
+                                  reasonVi:
+                                    prev[emp.id]?.reasonVi ?? entry.reasonVi,
+                                  reasonKr: translatedKr,
+                                },
+                              }))
+                            }
+                            onCopyFromAbove={() => handleCopyFromAbove(emp.id)}
+                            onClearCustomReason={() =>
+                              handleClearCustomReason(emp.id)
+                            }
+                            onCollapse={() => setEditingReasonEmpId(null)}
+                          />
                         )}
                       </div>
                     );

@@ -40,6 +40,9 @@ import {
   resolveOvertimeMainDepartment,
   resolveRepresentativeOvertimeDate,
   shiftIsoDateDays,
+  buildPerPersonPayloadSummary,
+  hydratePerPersonStateFromEditSeed,
+  shouldOpenPerPersonModeFromEditSeed,
   sortOvertimeBlocksByStandardOrder,
   sortParticipantsByReasonScope,
   type OvertimeBlockInput,
@@ -2532,6 +2535,306 @@ describe('overtimeFormsService pure logic', () => {
     assert.equal(sheet.getRow(14).getCell('C').master, sheet.getRow(13).getCell('C'));
   });
 });
+
+describe('Inline Per-Person Mode (4 distinct, 2-2 pairs, 1 exception, reorder & Excel merge)', () => {
+  const makeEmp = (id: string, code: string, name: string, dept = 'JIG/AUTO 2'): Employee => ({
+    ...sampleEmployees[0],
+    id,
+    employeeCode: code,
+    fullName: name,
+    department: dept,
+  });
+
+  const e1 = makeEmp('p1', 'NV101', 'Lê Văn Một');
+  const e2 = makeEmp('p2', 'NV102', 'Trần Thị Hai');
+  const e3 = makeEmp('p3', 'NV103', 'Phạm Văn Ba');
+  const e4 = makeEmp('p4', 'NV104', 'Hoàng Thị Bốn');
+  const emps = [e1, e2, e3, e4];
+  const empMap = new Map(emps.map((e) => [e.id, e]));
+
+  it('builds minimal diff payload while preserving order and detecting missing reasons', () => {
+    const emptyRes = buildPerPersonPayloadSummary({
+      selectedEmployeeIds: ['p1', 'p2'],
+      customTimes: {
+        p1: { startTime: '16:10', endTime: '18:10' },
+        p2: { startTime: '16:10', endTime: '18:10' },
+      },
+      customReasons: {
+        p1: { reasonVi: 'Lắp máy', reasonKr: '기계 조립' },
+        p2: { reasonVi: '', reasonKr: '' },
+      },
+      defaultStartTime: '16:10',
+      defaultEndTime: '18:10',
+    });
+    assert.deepEqual(emptyRes.missingReasonEmployeeIds, ['p2']);
+
+    // 2-2 pairs: first pair wins tie-break as block default; second pair captured in customReasons
+    const pairSummary = buildPerPersonPayloadSummary({
+      selectedEmployeeIds: ['p1', 'p2', 'p3', 'p4'],
+      customTimes: {
+        p1: { startTime: '16:10', endTime: '18:10' },
+        p2: { startTime: '16:10', endTime: '18:10' },
+        p3: { startTime: '16:10', endTime: '20:40' },
+        p4: { startTime: '16:10', endTime: '20:40' },
+      },
+      customReasons: {
+        p1: { reasonVi: 'Lắp đồ gá A', reasonKr: '지그 A 조립' },
+        p2: { reasonVi: 'Lắp đồ gá A', reasonKr: '지그 A 조립' },
+        p3: { reasonVi: 'Kiểm tra PLC', reasonKr: 'PLC 점검' },
+        p4: { reasonVi: 'Kiểm tra PLC', reasonKr: 'PLC 점검' },
+      },
+      defaultStartTime: '16:10',
+      defaultEndTime: '18:10',
+    });
+    assert.deepEqual(pairSummary.missingReasonEmployeeIds, []);
+    assert.equal(pairSummary.startTime, '16:10');
+    assert.equal(pairSummary.endTime, '18:10');
+    assert.equal(pairSummary.reasonVi, 'Lắp đồ gá A');
+    assert.equal(pairSummary.reasonKr, '지그 A 조립');
+    assert.equal(pairSummary.customTimes['p1'], undefined);
+    assert.equal(pairSummary.customTimes['p2'], undefined);
+    assert.deepEqual(pairSummary.customTimes['p3'], { startTime: '16:10', endTime: '20:40' });
+    assert.deepEqual(pairSummary.customTimes['p4'], { startTime: '16:10', endTime: '20:40' });
+    assert.equal(pairSummary.customReasons['p1'], undefined);
+    assert.deepEqual(pairSummary.customReasons['p3'], {
+      reasonVi: 'Kiểm tra PLC',
+      reasonKr: 'PLC 점검',
+    });
+  });
+
+  it('keeps 4 distinct reasons unmerged (rowSpan=1 each) and exports 4 separate Excel reason cells', async () => {
+    const summary = buildPerPersonPayloadSummary({
+      selectedEmployeeIds: ['p1', 'p2', 'p3', 'p4'],
+      customTimes: {
+        p1: { startTime: '16:10', endTime: '18:10' },
+        p2: { startTime: '16:10', endTime: '19:10' },
+        p3: { startTime: '16:10', endTime: '20:10' },
+        p4: { startTime: '17:00', endTime: '20:40' },
+      },
+      customReasons: {
+        p1: { reasonVi: 'Gia công trục 1', reasonKr: '축1 가공' },
+        p2: { reasonVi: 'Hàn khung máy', reasonKr: '프레임 용접' },
+        p3: { reasonVi: 'Đấu tủ điện', reasonKr: '전장 배선' },
+        p4: { reasonVi: 'Test chạy thử', reasonKr: '시운전 테스트' },
+      },
+      defaultStartTime: '16:10',
+      defaultEndTime: '18:10',
+    });
+
+    const block: OvertimeBlockInput = {
+      id: 'blk-4-distinct',
+      overtimeDate: '2026-12-03',
+      startTime: summary.startTime,
+      endTime: summary.endTime,
+      reasonVi: summary.reasonVi,
+      reasonKr: summary.reasonKr,
+      selectedEmployeeIds: ['p1', 'p2', 'p3', 'p4'],
+      participants: emps.map((emp) => ({
+        employeeId: emp.id,
+        startTime: summary.customTimes[emp.id]?.startTime || summary.startTime,
+        endTime: summary.customTimes[emp.id]?.endTime || summary.endTime,
+        ...(summary.customReasons[emp.id]
+          ? {
+              reasonVi: summary.customReasons[emp.id].reasonVi,
+              reasonKr: summary.customReasons[emp.id].reasonKr,
+            }
+          : {}),
+      })),
+    };
+
+    const printable = buildPrintableDateGroupsFromBlocks([block], {
+      employees: emps,
+      shellOvertimeDate: '2026-12-03',
+    });
+    const rows = printable[0].blocks[0].rows;
+    assert.deepEqual(
+      rows.map((r) => r.rowSpan),
+      [1, 1, 1, 1]
+    );
+    assert.deepEqual(
+      rows.map((r) => r.isFirstInBlock),
+      [true, true, true, true]
+    );
+    assert.deepEqual(
+      rows.map((r) => r.fullName),
+      ['Lê Văn Một', 'Trần Thị Hai', 'Phạm Văn Ba', 'Hoàng Thị Bốn']
+    );
+
+    const { workbook } = await overtimeExportService.buildWorkbook({
+      department: 'Bộ phận Kỹ thuật',
+      overtimeDate: '2026-12-03',
+      employees: emps,
+      blocks: [block],
+    });
+    const sheet = workbook.getWorksheet('TV-PSGC2022')!;
+    assert.equal(sheet.getRow(10).getCell('C').value, 'Gia công trục 1\n축1 가공');
+    assert.equal(sheet.getRow(11).getCell('C').value, 'Hàn khung máy\n프레임 용접');
+    assert.equal(sheet.getRow(12).getCell('C').value, 'Đấu tủ điện\n전장 배선');
+    assert.equal(sheet.getRow(13).getCell('C').value, 'Test chạy thử\n시운전 테스트');
+    // Distinct C cells must NOT be merged together
+    assert.equal(sheet.getRow(11).getCell('C').master, sheet.getRow(11).getCell('C'));
+  });
+
+  it('merges 2-2 pairs cleanly with rowSpan=2 on A4 preview and C:E Excel merges', async () => {
+    const summary = buildPerPersonPayloadSummary({
+      selectedEmployeeIds: ['p1', 'p2', 'p3', 'p4'],
+      customTimes: {
+        p1: { startTime: '16:10', endTime: '18:10' },
+        p2: { startTime: '16:10', endTime: '18:10' },
+        p3: { startTime: '16:10', endTime: '20:40' },
+        p4: { startTime: '16:10', endTime: '20:40' },
+      },
+      customReasons: {
+        p1: { reasonVi: 'Lắp đồ gá A', reasonKr: '지그 A 조립' },
+        p2: { reasonVi: 'Lắp đồ gá A', reasonKr: '지그 A 조립' },
+        p3: { reasonVi: 'Kiểm tra PLC', reasonKr: 'PLC 점검' },
+        p4: { reasonVi: 'Kiểm tra PLC', reasonKr: 'PLC 점검' },
+      },
+      defaultStartTime: '16:10',
+      defaultEndTime: '18:10',
+    });
+
+    const block: OvertimeBlockInput = {
+      id: 'blk-2-2',
+      overtimeDate: '2026-12-03',
+      startTime: summary.startTime,
+      endTime: summary.endTime,
+      reasonVi: summary.reasonVi,
+      reasonKr: summary.reasonKr,
+      selectedEmployeeIds: ['p1', 'p2', 'p3', 'p4'],
+      participants: emps.map((emp) => ({
+        employeeId: emp.id,
+        startTime: summary.customTimes[emp.id]?.startTime || summary.startTime,
+        endTime: summary.customTimes[emp.id]?.endTime || summary.endTime,
+        ...(summary.customReasons[emp.id]
+          ? {
+              reasonVi: summary.customReasons[emp.id].reasonVi,
+              reasonKr: summary.customReasons[emp.id].reasonKr,
+            }
+          : {}),
+      })),
+    };
+
+    const printable = buildPrintableDateGroupsFromBlocks([block], {
+      employees: emps,
+      shellOvertimeDate: '2026-12-03',
+    });
+    const rows = printable[0].blocks[0].rows;
+    assert.deepEqual(
+      rows.map((r) => [r.isFirstInBlock, r.rowSpan]),
+      [
+        [true, 2],
+        [false, 2],
+        [true, 2],
+        [false, 2],
+      ]
+    );
+
+    const { workbook } = await overtimeExportService.buildWorkbook({
+      department: 'Bộ phận Kỹ thuật',
+      overtimeDate: '2026-12-03',
+      employees: emps,
+      blocks: [block],
+    });
+    const sheet = workbook.getWorksheet('TV-PSGC2022')!;
+    assert.equal(sheet.getRow(10).getCell('C').value, 'Lắp đồ gá A\n지그 A 조립');
+    assert.equal(sheet.getRow(11).getCell('C').master, sheet.getRow(10).getCell('C'));
+    assert.equal(sheet.getRow(12).getCell('C').value, 'Kiểm tra PLC\nPLC 점검');
+    assert.equal(sheet.getRow(13).getCell('C').master, sheet.getRow(12).getCell('C'));
+  });
+
+  it('preserves participant order when 1 exception sits in the middle [A, B, A, A] and merges on reorder [A, A, B, C]', () => {
+    // 1 exception at index 1: [A, B, A, A] -> B stays at index 1, trailing A+A merge to rowSpan 2
+    const blockMiddleException: OvertimeBlockInput = {
+      id: 'blk-mid-exception',
+      overtimeDate: '2026-12-03',
+      startTime: '16:10',
+      endTime: '18:10',
+      reasonVi: 'Lắp máy',
+      reasonKr: '기계 조립',
+      selectedEmployeeIds: ['p1', 'p2', 'p3', 'p4'],
+      participants: [
+        { employeeId: 'p1', startTime: '16:10', endTime: '18:10' },
+        {
+          employeeId: 'p2',
+          startTime: '16:10',
+          endTime: '20:40',
+          reasonVi: 'Hiệu chuẩn sensor',
+          reasonKr: '센서 교정',
+        },
+        { employeeId: 'p3', startTime: '16:10', endTime: '18:10' },
+        { employeeId: 'p4', startTime: '16:10', endTime: '18:10' },
+      ],
+    };
+
+    const printable = buildPrintableDateGroupsFromBlocks([blockMiddleException], {
+      employees: emps,
+      shellOvertimeDate: '2026-12-03',
+    });
+    const rows = printable[0].blocks[0].rows;
+    assert.deepEqual(
+      rows.map((r) => r.fullName),
+      ['Lê Văn Một', 'Trần Thị Hai', 'Phạm Văn Ba', 'Hoàng Thị Bốn']
+    );
+    assert.deepEqual(
+      rows.map((r) => [r.isFirstInBlock, r.rowSpan]),
+      [
+        [true, 1],
+        [true, 1],
+        [true, 2],
+        [false, 2],
+      ]
+    );
+
+    // Roundtrip through DB items -> reconstructBlocksFromItems -> extractStandardGroupEditSeed
+    const items = buildOvertimeFormItemsFromBlocks(
+      'form-1',
+      [blockMiddleException],
+      emps,
+      '2026-12-03'
+    );
+    const reconstructed = reconstructBlocksFromItems(items, emps);
+    const jigDef = OVERTIME_STANDARD_GROUPS.find((g) => g.id === 'jig_auto_2')!;
+    const seed = extractStandardGroupEditSeed({
+      blocks: reconstructed,
+      groupDef: jigDef,
+      shellOvertimeDate: '2026-12-03',
+      employeeMap: empMap,
+    });
+    assert.ok(seed);
+    assert.equal(shouldOpenPerPersonModeFromEditSeed(seed), true);
+    assert.deepEqual(seed.selectedEmployeeIds, ['p1', 'p2', 'p3', 'p4']);
+
+    // Hydrate per-person state: base-reason participants (p1, p3, p4) MUST NOT be blank
+    const hydrated = hydratePerPersonStateFromEditSeed(seed, empMap);
+    assert.equal(hydrated.customReasons['p1'].reasonVi, 'Lắp máy');
+    assert.equal(hydrated.customReasons['p2'].reasonVi, 'Hiệu chuẩn sensor');
+    assert.equal(hydrated.customTimes['p2'].endTime, '20:40');
+    assert.equal(hydrated.customReasons['p3'].reasonVi, 'Lắp máy');
+    assert.equal(hydrated.customReasons['p4'].reasonVi, 'Lắp máy');
+
+    // Reordering [p1(A), p2(B), p3(A), p4(C)] -> move p3 up to index 1 => [p1(A), p3(A), p2(B), p4(C)]
+    const reorderedIds = moveSelectedEmployeeId(['p1', 'p2', 'p3', 'p4'], 'p3', 'up');
+    assert.deepEqual(reorderedIds, ['p1', 'p3', 'p2', 'p4']);
+    const reorderedRows = computeConsecutiveReasonRuns(
+      [
+        { reasonVi: 'A', reasonKr: 'KR-A' },
+        { reasonVi: 'A', reasonKr: 'KR-A' },
+        { reasonVi: 'B', reasonKr: 'KR-B' },
+        { reasonVi: 'C', reasonKr: 'KR-C' },
+      ],
+      (item) => item
+    );
+    assert.deepEqual(reorderedRows.rowMeta, [
+      { isFirstInRun: true, rowSpan: 2, reasonVi: 'A', reasonKr: 'KR-A' },
+      { isFirstInRun: false, rowSpan: 2, reasonVi: 'A', reasonKr: 'KR-A' },
+      { isFirstInRun: true, rowSpan: 1, reasonVi: 'B', reasonKr: 'KR-B' },
+      { isFirstInRun: true, rowSpan: 1, reasonVi: 'C', reasonKr: 'KR-C' },
+    ]);
+  });
+});
+
+
 
 
 

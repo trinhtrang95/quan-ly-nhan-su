@@ -458,11 +458,11 @@ export function hasParticipantCustomReason(
   blockReasonVi: string,
   blockReasonKr: string
 ): boolean {
-  const pVi = (participant.reasonVi || '').trim();
-  const pKr = (participant.reasonKr || '').trim();
+  const pVi = (participant.reasonVi || '').replace(/\r\n/g, '\n').trim();
+  const pKr = (participant.reasonKr || '').replace(/\r\n/g, '\n').trim();
   if (!pVi && !pKr) return false;
-  const bVi = (blockReasonVi || '').trim();
-  const bKr = (blockReasonKr || '').trim();
+  const bVi = (blockReasonVi || '').replace(/\r\n/g, '\n').trim();
+  const bKr = (blockReasonKr || '').replace(/\r\n/g, '\n').trim();
   return pVi !== bVi || (Boolean(pKr) && pKr !== bKr);
 }
 
@@ -518,8 +518,8 @@ export function computeConsecutiveReasonRuns<T>(
 
   for (let i = 0; i < items.length; i += 1) {
     const raw = getReason(items[i]);
-    const cleanVi = (raw?.reasonVi || '').trim();
-    const cleanKr = (raw?.reasonKr || '').trim();
+    const cleanVi = (raw?.reasonVi || '').replace(/\r\n/g, '\n').trim();
+    const cleanKr = (raw?.reasonKr || '').replace(/\r\n/g, '\n').trim();
     const prevRun = runs[runs.length - 1];
 
     if (prevRun && prevRun.reasonVi === cleanVi && prevRun.reasonKr === cleanKr) {
@@ -1626,6 +1626,239 @@ export function extractStandardGroupEditSeed(params: {
     ...(hasDistinctGroupConfigs && groupConfigs
       ? { groupConfigs, hasDistinctGroupConfigs: true }
       : {}),
+  };
+}
+
+export type OvertimeModalReasonEntryMode = 'shared' | 'per_person';
+
+/**
+ * Pure helper: returns true when an existing overtime group edit seed contains
+ * participants with distinct individual reasons (4-separate, 2-2 pairs, or 1 exception),
+ * so Edit mode opens directly in `Nhập riêng từng người`.
+ */
+export function shouldOpenPerPersonModeFromEditSeed(
+  editSeed?: OvertimeGroupEditSeed | null
+): boolean {
+  if (!editSeed) return false;
+  return Object.keys(editSeed.customReasons || {}).length > 0;
+}
+
+/**
+ * Pure helper: hydrates explicit per-employee time & reason entries for EVERY
+ * selected employee in `editSeed` (falling back to groupConfig or block defaults)
+ * so inline per-person fields never open blank when editing existing groups.
+ */
+export function hydratePerPersonStateFromEditSeed(
+  editSeed: OvertimeGroupEditSeed,
+  employeeMap: Map<string, Employee>
+): {
+  customTimes: Record<string, { startTime: string; endTime: string }>;
+  customReasons: Record<string, { reasonVi: string; reasonKr: string }>;
+  krManualFlags: Record<string, boolean>;
+} {
+  const customTimes: Record<string, { startTime: string; endTime: string }> = {};
+  const customReasons: Record<string, { reasonVi: string; reasonKr: string }> =
+    {};
+  const krManualFlags: Record<string, boolean> = {};
+
+  const fallbackStart = normalize24hTime(editSeed.startTime, '16:10');
+  const fallbackEnd = normalize24hTime(editSeed.endTime, '18:10');
+  const fallbackVi = (editSeed.reasonVi || '').replace(/\r\n/g, '\n').trim();
+  const fallbackKr = (editSeed.reasonKr || '').replace(/\r\n/g, '\n').trim();
+
+  for (const empId of editSeed.selectedEmployeeIds || []) {
+    if (!empId) continue;
+    const rawDept = (employeeMap.get(empId)?.department || '').trim();
+    const deptKey = normalizeOvertimeGroupKey(rawDept) || '__other__';
+    const grpCfg =
+      editSeed.hasDistinctGroupConfigs && editSeed.groupConfigs
+        ? editSeed.groupConfigs[deptKey]
+        : undefined;
+
+    const indTime = editSeed.customTimes?.[empId];
+    customTimes[empId] = {
+      startTime: normalize24hTime(
+        indTime?.startTime || grpCfg?.startTime || fallbackStart,
+        fallbackStart
+      ),
+      endTime: normalize24hTime(
+        indTime?.endTime || grpCfg?.endTime || fallbackEnd,
+        fallbackEnd
+      ),
+    };
+
+    const indReason = editSeed.customReasons?.[empId];
+    const resolvedVi = (
+      indReason?.reasonVi ||
+      grpCfg?.reasonVi ||
+      fallbackVi
+    )
+      .replace(/\r\n/g, '\n')
+      .trim();
+    const resolvedKr = (
+      indReason?.reasonVi || indReason?.reasonKr
+        ? indReason?.reasonKr || ''
+        : grpCfg?.reasonVi || grpCfg?.reasonKr
+          ? grpCfg?.reasonKr || ''
+          : fallbackKr
+    )
+      .replace(/\r\n/g, '\n')
+      .trim();
+
+    customReasons[empId] = {
+      reasonVi: resolvedVi,
+      reasonKr: resolvedKr,
+    };
+    krManualFlags[empId] = Boolean(resolvedKr);
+  }
+
+  return { customTimes, customReasons, krManualFlags };
+}
+
+/**
+ * Pure helper: aggregates per-person time & reason selections into a canonical
+ * block default (most frequent pair, tie-breaking on first participant) plus
+ * minimal `customTimes` and `customReasons` diff maps, preserving `selectedEmployeeIds` order.
+ */
+export function buildPerPersonPayloadSummary(params: {
+  selectedEmployeeIds: string[];
+  customTimes: Record<string, { startTime: string; endTime: string }>;
+  customReasons: Record<string, { reasonVi: string; reasonKr: string }>;
+  defaultStartTime: string;
+  defaultEndTime: string;
+}): {
+  startTime: string;
+  endTime: string;
+  reasonVi: string;
+  reasonKr: string;
+  customTimes: Record<string, { startTime: string; endTime: string }>;
+  customReasons: Record<string, { reasonVi: string; reasonKr: string }>;
+  missingReasonEmployeeIds: string[];
+} {
+  const {
+    selectedEmployeeIds,
+    customTimes,
+    customReasons,
+    defaultStartTime,
+    defaultEndTime,
+  } = params;
+  const normDefaultStart = normalize24hTime(defaultStartTime, '16:10');
+  const normDefaultEnd = normalize24hTime(defaultEndTime, '18:10');
+
+  const resolvedRows = selectedEmployeeIds.map((empId) => {
+    const t = customTimes[empId];
+    const r = customReasons[empId];
+    const pStart = normalize24hTime(
+      t?.startTime || normDefaultStart,
+      normDefaultStart
+    );
+    const pEnd = normalize24hTime(
+      t?.endTime || normDefaultEnd,
+      normDefaultEnd
+    );
+    const pVi = (r?.reasonVi || '').replace(/\r\n/g, '\n').trim();
+    const pKr = (r?.reasonKr || '').replace(/\r\n/g, '\n').trim();
+    return {
+      empId,
+      startTime: pStart,
+      endTime: pEnd,
+      reasonVi: pVi,
+      reasonKr: pKr,
+    };
+  });
+
+  const missingReasonEmployeeIds = resolvedRows
+    .filter((r) => !r.reasonVi)
+    .map((r) => r.empId);
+
+  // Pick most frequent (startTime, endTime)
+  const timeCounts = new Map<
+    string,
+    { count: number; startTime: string; endTime: string }
+  >();
+  for (const row of resolvedRows) {
+    const key = `${row.startTime}::${row.endTime}`;
+    const prev = timeCounts.get(key);
+    if (prev) prev.count += 1;
+    else
+      timeCounts.set(key, {
+        count: 1,
+        startTime: row.startTime,
+        endTime: row.endTime,
+      });
+  }
+  let blockStart = normDefaultStart;
+  let blockEnd = normDefaultEnd;
+  let bestTimeCount = -1;
+  for (const entry of timeCounts.values()) {
+    if (entry.count > bestTimeCount) {
+      bestTimeCount = entry.count;
+      blockStart = entry.startTime;
+      blockEnd = entry.endTime;
+    }
+  }
+
+  // Pick most frequent (reasonVi, reasonKr) among non-empty entries
+  const reasonCounts = new Map<
+    string,
+    { count: number; reasonVi: string; reasonKr: string }
+  >();
+  for (const row of resolvedRows) {
+    if (!row.reasonVi && !row.reasonKr) continue;
+    const key = `${row.reasonVi}::${row.reasonKr}`;
+    const prev = reasonCounts.get(key);
+    if (prev) prev.count += 1;
+    else
+      reasonCounts.set(key, {
+        count: 1,
+        reasonVi: row.reasonVi,
+        reasonKr: row.reasonKr,
+      });
+  }
+  let blockReasonVi = resolvedRows[0]?.reasonVi || '';
+  let blockReasonKr = resolvedRows[0]?.reasonKr || '';
+  let bestReasonCount = -1;
+  for (const entry of reasonCounts.values()) {
+    if (entry.count > bestReasonCount) {
+      bestReasonCount = entry.count;
+      blockReasonVi = entry.reasonVi;
+      blockReasonKr = entry.reasonKr;
+    }
+  }
+
+  const outCustomTimes: Record<string, { startTime: string; endTime: string }> =
+    {};
+  const outCustomReasons: Record<
+    string,
+    { reasonVi: string; reasonKr: string }
+  > = {};
+
+  for (const row of resolvedRows) {
+    if (row.startTime !== blockStart || row.endTime !== blockEnd) {
+      outCustomTimes[row.empId] = {
+        startTime: row.startTime,
+        endTime: row.endTime,
+      };
+    }
+    if (
+      row.reasonVi !== blockReasonVi ||
+      (row.reasonKr && row.reasonKr !== blockReasonKr)
+    ) {
+      outCustomReasons[row.empId] = {
+        reasonVi: row.reasonVi || blockReasonVi,
+        reasonKr: row.reasonKr,
+      };
+    }
+  }
+
+  return {
+    startTime: blockStart,
+    endTime: blockEnd,
+    reasonVi: blockReasonVi,
+    reasonKr: blockReasonKr,
+    customTimes: outCustomTimes,
+    customReasons: outCustomReasons,
+    missingReasonEmployeeIds,
   };
 }
 
