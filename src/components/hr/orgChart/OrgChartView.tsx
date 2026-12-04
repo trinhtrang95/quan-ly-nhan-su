@@ -49,6 +49,7 @@ interface OrgChartViewProps {
   onCheckEmployeeActivity?: (emp: Employee) => Promise<EmployeeActivityHistoryResult>;
   onQuickMarkResigned?: (emp: Employee) => Promise<void> | void;
   onInspectAttachment?: (url: string, title: string) => void;
+  hideStatsBadge?: boolean;
 }
 
 export const OrgChartView: React.FC<OrgChartViewProps> = ({
@@ -65,6 +66,7 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
   onCheckEmployeeActivity,
   onQuickMarkResigned,
   onInspectAttachment,
+  hideStatsBadge = false,
 }) => {
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   const [editingHeadcountGroupId, setEditingHeadcountGroupId] = useState<string | null>(null);
@@ -446,29 +448,33 @@ export const OrgChartView: React.FC<OrgChartViewProps> = ({
   return (
     <div
       data-testid="org-chart-viewport"
-      className="h-full flex-1 min-h-0 relative flex flex-col justify-between overflow-hidden px-3 py-2"
+      className={`h-full flex-1 min-h-0 relative flex flex-col justify-between overflow-hidden ${
+        hideStatsBadge ? 'px-2.5 py-2' : 'px-3 py-2'
+      }`}
     >
-      {/* Thống kê gọn góc trên bên phải sơ đồ */}
-      <div
-        data-testid="org-chart-stats"
-        className="absolute top-2.5 right-3.5 z-10 flex items-center gap-2 text-[11px] text-slate-600 tabular-nums pointer-events-none"
-      >
-        <div className="flex items-center gap-1">
-          <Users className="w-3.5 h-3.5 text-[#4B7F38]" />
+      {/* Thống kê gọn góc trên bên phải sơ đồ (chỉ hiển thị khi đứng độc lập ngoài Toolbar) */}
+      {!hideStatsBadge && (
+        <div
+          data-testid="org-chart-stats"
+          className="absolute top-2.5 right-3.5 z-10 flex items-center gap-2 text-[11px] text-slate-600 tabular-nums pointer-events-none"
+        >
+          <div className="flex items-center gap-1">
+            <Users className="w-3.5 h-3.5 text-[#4B7F38]" />
+            <span>
+              <strong className="font-bold text-slate-900">
+                {getActiveEmployeesOnDate(employees).length}
+              </strong>{' '}
+              nhân sự đang làm việc
+            </span>
+          </div>
+          <span aria-hidden="true" className="text-slate-300">
+            •
+          </span>
           <span>
-            <strong className="font-bold text-slate-900">
-              {getActiveEmployeesOnDate(employees).length}
-            </strong>{' '}
-            nhân sự đang làm việc
+            <strong className="font-bold text-slate-900">{groups.length}</strong> nhóm
           </span>
         </div>
-        <span aria-hidden="true" className="text-slate-300">
-          •
-        </span>
-        <span>
-          <strong className="font-bold text-slate-900">{groups.length}</strong> nhóm
-        </span>
-      </div>
+      )}
 
       {/* Không gian Sơ đồ tổ chức */}
       <div className="flex-1 min-h-0 w-full overflow-x-auto overflow-y-hidden flex flex-col justify-between">

@@ -84,7 +84,6 @@ import { AppTopBar } from './components/common/AppTopBar';
 import { QuickCreateActionId } from './utils/appTopBarLogic';
 import { DashboardView } from './components/hr/reports/DashboardView';
 import { DepartmentKpiView } from './components/dashboard/DepartmentKpiView';
-import { OrgChartView } from './components/hr/orgChart/OrgChartView';
 import { EmployeeDirectoryView } from './components/hr/employees/EmployeeDirectoryView';
 import { EmployeeModal } from './components/hr/employees/EmployeeModal';
 import { GroupManageModal } from './components/hr/employees/GroupManageModal';
@@ -107,7 +106,11 @@ import {
   applyThemeToDocument,
   loadSavedThemeConfig,
 } from './utils/themeManager';
-import { HRRouteManager, useHRRouteSync } from './utils/routeManager';
+import {
+  EmployeesViewMode,
+  HRRouteManager,
+  useHRRouteSync,
+} from './utils/routeManager';
 import {
   getFriendlyErrorMessage,
   maskSensitiveUserAccount,
@@ -175,6 +178,7 @@ function AppContent() {
       : {
           module: 'dashboard' as ActiveModule,
           dashboardSubTab: 'overview' as DashboardSubTab,
+          employeesViewMode: 'list' as EmployeesViewMode,
           leaveSubTab: 'leave_requests' as LeaveSubTab,
           reportSubTab: 'monthly_summary' as ReportSubTab,
           stWorkSubTab: 'overview' as StWorkSubTab,
@@ -186,6 +190,8 @@ function AppContent() {
   const [dashboardSubTab, setDashboardSubTab] = useState<DashboardSubTab>(
     initialRoute.dashboardSubTab
   );
+  const [employeesViewMode, setEmployeesViewMode] =
+    useState<EmployeesViewMode>(initialRoute.employeesViewMode);
   const [leaveSubTab, setLeaveSubTab] = useState<LeaveSubTab>(
     initialRoute.leaveSubTab
   );
@@ -239,9 +245,11 @@ function AppContent() {
     reportSubTab,
     stWorkSubTab,
     dashboardSubTab,
+    employeesViewMode,
     (resolved) => {
       setActiveModule(resolved.module);
       setDashboardSubTab(resolved.dashboardSubTab);
+      setEmployeesViewMode(resolved.employeesViewMode);
       setLeaveSubTab(resolved.leaveSubTab);
       setReportSubTab(resolved.reportSubTab);
       setStWorkSubTab(resolved.stWorkSubTab);
@@ -1924,11 +1932,12 @@ function AppContent() {
         <AppTopBar
           activeModule={activeModule}
           dashboardSubTab={dashboardSubTab}
+          employeesViewMode={employeesViewMode}
           stWorkSubTab={stWorkSubTab}
           currentUser={currentUser}
           employees={employees}
           onQuickCreate={handleQuickCreate}
-          onNavigate={(mod, subTab, dashSubTab) => {
+          onNavigate={(mod, subTab, dashSubTab, empViewMode) => {
             if (mod === 'settings' && !isAdmin) return;
             setLeaveInitialTypeFilter('ALL');
             if (subTab) {
@@ -1939,7 +1948,10 @@ function AppContent() {
             } else if (mod === 'dashboard') {
               setDashboardSubTab('overview');
             }
-            setActiveModule(mod);
+            if (empViewMode) {
+              setEmployeesViewMode(empViewMode);
+            }
+            setActiveModule(mod === 'org_chart' ? 'employees' : mod);
           }}
           onLogoutClick={() => {
             setCurrentUser(null);
@@ -1951,7 +1963,9 @@ function AppContent() {
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden pb-16 md:pb-0">
           <div
             className={`w-full max-w-[1600px] mx-auto flex-1 min-h-0 flex flex-col overflow-hidden ${
-              activeModule === 'employees' || activeModule === 'leave_logs'
+              activeModule === 'employees' ||
+              activeModule === 'org_chart' ||
+              activeModule === 'leave_logs'
                 ? 'p-3'
                 : 'p-0'
             }`}
@@ -2021,44 +2035,17 @@ function AppContent() {
               </div>
             )}
 
-            {activeModule === 'org_chart' && (
-              <OrgChartView
-                activeCompany={activeCompany}
-                groups={companyGroups}
-                employees={companyEmployees}
-                records={companyRecords}
-                isAdmin={isAdmin}
-                onUpdateGroupHeadcount={handleUpdateGroupHeadcount}
-                onAddGroup={handleAddGroup}
-                onOpenAddEmployeeForGroup={(departmentName) => {
-                  if (!isAdmin) return;
-                  setEditingEmployee(null);
-                  setEmpModalDefaultDept(departmentName);
-                  setIsEmpModalOpen(true);
-                }}
-                onOpenEditEmployee={(emp) => {
-                  if (!isAdmin) return;
-                  setEditingEmployee(emp);
-                  setEmpModalDefaultDept(undefined);
-                  setIsEmpModalOpen(true);
-                }}
-                onDeleteEmployee={isAdmin ? handleDeleteSingleEmployee : undefined}
-                onCheckEmployeeActivity={handleCheckEmployeeActivity}
-                onQuickMarkResigned={isAdmin ? handleQuickMarkResigned : undefined}
-                onInspectAttachment={(url, title) =>
-                  setLightboxImage({ url, title })
-                }
-              />
-            )}
-
-            {activeModule === 'employees' && (
+            {(activeModule === 'employees' || activeModule === 'org_chart') && (
               <EmployeeDirectoryView
+                activeCompany={activeCompany}
                 employees={companyEmployees}
                 records={companyRecords}
                 groups={companyGroups}
                 selectedIds={selectedEmpIds}
                 isAdmin={isAdmin}
                 currentUsername={currentUser.username}
+                viewMode={employeesViewMode}
+                onViewModeChange={(mode) => setEmployeesViewMode(mode)}
                 importErrorMsg={importErrorMsg}
                 onClearImportError={() => setImportErrorMsg(null)}
                 onToggleSelect={handleToggleSelectEmployee}
@@ -2067,10 +2054,18 @@ function AppContent() {
                 onDeleteSingle={handleDeleteSingleEmployee}
                 onCheckEmployeeActivity={handleCheckEmployeeActivity}
                 onQuickMarkResigned={isAdmin ? handleQuickMarkResigned : undefined}
+                onUpdateGroupHeadcount={handleUpdateGroupHeadcount}
+                onAddGroup={handleAddGroup}
                 onOpenAddEmployee={() => {
                   if (!isAdmin) return;
                   setEditingEmployee(null);
                   setEmpModalDefaultDept(undefined);
+                  setIsEmpModalOpen(true);
+                }}
+                onOpenAddEmployeeForGroup={(departmentName) => {
+                  if (!isAdmin) return;
+                  setEditingEmployee(null);
+                  setEmpModalDefaultDept(departmentName);
                   setIsEmpModalOpen(true);
                 }}
                 onOpenEditEmployee={(emp) => {

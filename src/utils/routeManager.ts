@@ -4,10 +4,12 @@ import { LeaveSubTab, ReportSubTab } from '../components/Sidebar';
 import { StWorkSubTab } from './stWorkLogic';
 
 export type ActiveModule = BaseActiveModule | 'overtime';
+export type EmployeesViewMode = 'list' | 'org_chart';
 
 export interface RouteState {
   module: ActiveModule;
   dashboardSubTab: DashboardSubTab;
+  employeesViewMode: EmployeesViewMode;
   leaveSubTab: LeaveSubTab;
   reportSubTab: ReportSubTab;
   stWorkSubTab: StWorkSubTab;
@@ -24,6 +26,7 @@ export class HRRouteManager {
       return {
         module: 'dashboard',
         dashboardSubTab: 'department_kpi',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -31,8 +34,9 @@ export class HRRouteManager {
     }
     if (clean === '/so-do-to-chuc') {
       return {
-        module: 'org_chart',
+        module: 'employees',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'org_chart',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -42,6 +46,7 @@ export class HRRouteManager {
       return {
         module: 'employees',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -51,6 +56,7 @@ export class HRRouteManager {
       return {
         module: 'leave_logs',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -60,6 +66,7 @@ export class HRRouteManager {
       return {
         module: 'annual_report',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'leave_fund',
         stWorkSubTab: 'overview',
@@ -69,6 +76,7 @@ export class HRRouteManager {
       return {
         module: 'annual_report',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'overtime_hours',
         stWorkSubTab: 'overview',
@@ -78,6 +86,7 @@ export class HRRouteManager {
       return {
         module: 'annual_report',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -87,6 +96,7 @@ export class HRRouteManager {
       return {
         module: 'annual_report',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'annual_matrix',
         stWorkSubTab: 'overview',
@@ -96,6 +106,7 @@ export class HRRouteManager {
       return {
         module: 'overtime',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -105,6 +116,7 @@ export class HRRouteManager {
       return {
         module: 'general_settings',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -114,6 +126,7 @@ export class HRRouteManager {
       return {
         module: 'st_work',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -123,6 +136,7 @@ export class HRRouteManager {
       return {
         module: 'st_work',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'products_catalog',
@@ -132,6 +146,7 @@ export class HRRouteManager {
       return {
         module: 'st_work',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'new_products',
@@ -141,6 +156,7 @@ export class HRRouteManager {
       return {
         module: 'st_work',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'change_requests',
@@ -150,6 +166,7 @@ export class HRRouteManager {
       return {
         module: 'st_work',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'customer_quotes',
@@ -159,6 +176,7 @@ export class HRRouteManager {
       return {
         module: 'st_work',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'reports',
@@ -168,6 +186,7 @@ export class HRRouteManager {
       return {
         module: 'settings',
         dashboardSubTab: 'overview',
+        employeesViewMode: 'list',
         leaveSubTab: 'leave_requests',
         reportSubTab: 'monthly_summary',
         stWorkSubTab: 'overview',
@@ -176,6 +195,7 @@ export class HRRouteManager {
     return {
       module: 'dashboard',
       dashboardSubTab: 'overview',
+      employeesViewMode: 'list',
       leaveSubTab: 'leave_requests',
       reportSubTab: 'monthly_summary',
       stWorkSubTab: 'overview',
@@ -187,13 +207,18 @@ export class HRRouteManager {
     _leaveSubTab: LeaveSubTab,
     reportSubTab?: ReportSubTab,
     stWorkSubTab?: StWorkSubTab,
-    dashboardSubTab?: DashboardSubTab
+    dashboardSubTab?: DashboardSubTab,
+    employeesViewMode?: EmployeesViewMode
   ): string {
     if (module === 'dashboard') {
       return dashboardSubTab === 'department_kpi' ? '/kpi-bo-phan' : '/';
     }
-    if (module === 'org_chart') return '/so-do-to-chuc';
-    if (module === 'employees') return '/danh-sach-nhan-su';
+    if (module === 'org_chart') return '/danh-sach-nhan-su';
+    if (module === 'employees') {
+      return employeesViewMode === 'org_chart'
+        ? '/so-do-to-chuc'
+        : '/danh-sach-nhan-su';
+    }
     if (module === 'leave_logs') return '/don-nghi';
     if (module === 'annual_report') {
       if (reportSubTab === 'leave_fund') return '/quy-phep-nam';
@@ -225,6 +250,7 @@ export function useHRRouteSync(
   reportSubTab: ReportSubTab,
   stWorkSubTab: StWorkSubTab,
   dashboardSubTab: DashboardSubTab,
+  employeesViewMode: EmployeesViewMode,
   onRouteChanged: (state: RouteState) => void
 ): void {
   useEffect(() => {
@@ -234,7 +260,8 @@ export function useHRRouteSync(
       leaveSubTab,
       reportSubTab,
       stWorkSubTab,
-      dashboardSubTab
+      dashboardSubTab,
+      employeesViewMode
     );
     if (window.location.pathname !== targetPath) {
       window.history.replaceState(
@@ -243,7 +270,14 @@ export function useHRRouteSync(
         `${targetPath}${window.location.search}${window.location.hash}`
       );
     }
-  }, [activeModule, leaveSubTab, reportSubTab, stWorkSubTab, dashboardSubTab]);
+  }, [
+    activeModule,
+    leaveSubTab,
+    reportSubTab,
+    stWorkSubTab,
+    dashboardSubTab,
+    employeesViewMode,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

@@ -12,12 +12,21 @@ import {
   AlertTriangle,
   X,
   Eye,
+  Table,
+  Network,
+  Users,
 } from 'lucide-react';
-import { DepartmentGroup, Employee, LeaveRecord } from '../../../types/hr';
+import {
+  CompanyUnit,
+  DepartmentGroup,
+  Employee,
+  LeaveRecord,
+} from '../../../types/hr';
 import {
   EmployeeSortField,
   filterEmployees,
   formatDateVN,
+  getActiveEmployeesOnDate,
   getDepartmentPriorityRank,
   SortDirection,
   sortEmployees,
@@ -43,16 +52,22 @@ import {
   ICON_ACTION_BTN_CLASS,
   PRIMARY_ADD_BTN_CLASS,
 } from '../../common/DataTableCardShell';
+import { StandardPageToolbar } from '../../common/StandardPageToolbar';
+import { OrgChartView } from '../orgChart/OrgChartView';
+import { EmployeesViewMode } from '../../../utils/routeManager';
 import { DEFAULT_PAGE_SIZE, paginateItems } from '../../../utils/paginationLogic';
 import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 
 interface EmployeeDirectoryViewProps {
+  activeCompany: CompanyUnit;
   employees: Employee[];
   records?: LeaveRecord[];
   groups: DepartmentGroup[];
   isAdmin?: boolean;
   currentUsername?: string;
   selectedIds: string[];
+  viewMode?: EmployeesViewMode;
+  onViewModeChange?: (mode: EmployeesViewMode) => void;
   importErrorMsg?: string | null;
   onClearImportError?: () => void;
   onToggleSelect: (id: string) => void;
@@ -60,7 +75,13 @@ interface EmployeeDirectoryViewProps {
   onDeleteSelected: () => void;
   onDeleteSingle: (emp: Employee) => void;
   onOpenAddEmployee: () => void;
+  onOpenAddEmployeeForGroup?: (departmentName: string) => void;
   onOpenEditEmployee: (emp: Employee) => void;
+  onUpdateGroupHeadcount?: (
+    group: DepartmentGroup,
+    nextHeadcount: number
+  ) => Promise<void> | void;
+  onAddGroup?: (group: Omit<DepartmentGroup, 'id'>) => Promise<void> | void;
   onExportPDF: (
     filteredEmployees: Employee[],
     visibleColumns?: EmployeeColumnId[]
@@ -78,16 +99,22 @@ interface EmployeeDirectoryViewProps {
 }
 
 export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
+  activeCompany,
   employees,
   records = [],
   groups,
   isAdmin = true,
   currentUsername,
+  viewMode: controlledViewMode,
+  onViewModeChange,
   importErrorMsg,
   onClearImportError,
   onDeleteSingle,
   onOpenAddEmployee,
+  onOpenAddEmployeeForGroup,
   onOpenEditEmployee,
+  onUpdateGroupHeadcount,
+  onAddGroup,
   onExportPDF,
   onExportPDFSignList,
   onExportExcel,
@@ -97,6 +124,14 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
   onQuickMarkResigned,
   onInspectAttachment,
 }) => {
+  const [internalViewMode, setInternalViewMode] =
+    useState<EmployeesViewMode>('list');
+  const viewMode = controlledViewMode ?? internalViewMode;
+  const handleChangeViewMode = (nextMode: EmployeesViewMode) => {
+    setInternalViewMode(nextMode);
+    onViewModeChange?.(nextMode);
+  };
+
   const [searchQuery, setSearchQuery] = useState('');
   const [departmentFilter, setDepartmentFilter] = useState('ALL');
   const [genderStatusFilter, setGenderStatusFilter] = useState('ACTIVE');
@@ -410,6 +445,50 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
   };
 
   const totalTableColumns = 4 + visibleColumnDefs.length;
+  const activeWorkingEmployeesCount = useMemo(
+    () => getActiveEmployeesOnDate(employees).length,
+    [employees]
+  );
+
+  const viewSwitcherControl = (
+    <div
+      role="tablist"
+      aria-label="Chế độ hiển thị nhân sự"
+      data-testid="employees-view-switcher"
+      className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg shrink-0"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={viewMode === 'list'}
+        data-testid="employees-view-tab-list"
+        onClick={() => handleChangeViewMode('list')}
+        className={`h-7 px-2.5 text-xs rounded-md inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          viewMode === 'list'
+            ? 'bg-[#14539E] text-white font-semibold shadow-2xs'
+            : 'text-slate-600 hover:text-slate-900 font-medium'
+        }`}
+      >
+        <Table className="w-3.5 h-3.5 shrink-0" />
+        <span>Danh sách</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={viewMode === 'org_chart'}
+        data-testid="employees-view-tab-org-chart"
+        onClick={() => handleChangeViewMode('org_chart')}
+        className={`h-7 px-2.5 text-xs rounded-md inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+          viewMode === 'org_chart'
+            ? 'bg-[#14539E] text-white font-semibold shadow-2xs'
+            : 'text-slate-600 hover:text-slate-900 font-medium'
+        }`}
+      >
+        <Network className="w-3.5 h-3.5 shrink-0" />
+        <span>Sơ đồ tổ chức</span>
+      </button>
+    </div>
+  );
 
   return (
     <div className="h-full min-h-0 overflow-hidden flex flex-col">
@@ -424,7 +503,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
       />
 
       {/* Import / Duplicate Code Error Banner */}
-      {importErrorMsg && (
+      {viewMode === 'list' && importErrorMsg && (
         <div
           role="alert"
           data-testid="employee-import-error-banner"
@@ -447,243 +526,318 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
         </div>
       )}
 
-      {/* Tier 2-4: Unified DataTableCardShell (Attached Toolbar + Sticky Table + Pinned Footer) */}
-      <DataTableCardShell
-        toolbarTestId="employees-toolbar"
+      {/* Tier 1: StandardPageToolbar with Segmented View Switcher + View-adaptive Filters & Actions */}
+      <StandardPageToolbar
+        dataTestId="employees-toolbar"
         leftControls={
           <>
-            <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm Họ tên, Mã NV, CCCD, SĐT..."
-                aria-label="Tìm kiếm nhân sự"
-                className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] transition-colors"
-              />
-            </div>
+            {viewSwitcherControl}
 
-            <select
-              value={departmentFilter}
-              onChange={(e) => setDepartmentFilter(e.target.value)}
-              aria-label="Lọc theo Nhóm"
-              className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[180px]"
-            >
-              <option value="ALL">
-                Tất cả Nhóm ({sortedGroups.length})
-              </option>
-              {sortedGroups.map((grp) => (
-                <option key={grp.id} value={grp.name}>
-                  {grp.name}
-                </option>
-              ))}
-              <option value="__EMPTY__">Chưa phân nhóm (-)</option>
-            </select>
+            {viewMode === 'list' && (
+              <>
+                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Tìm Họ tên, Mã NV, CCCD, SĐT..."
+                    aria-label="Tìm kiếm nhân sự"
+                    className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] transition-colors"
+                  />
+                </div>
 
-            <select
-              value={genderStatusFilter}
-              onChange={(e) => setGenderStatusFilter(e.target.value)}
-              aria-label="Lọc theo Trạng thái hoặc Giới tính"
-              className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[205px]"
-            >
-              <option value="ACTIVE">Đang làm việc (Mặc định)</option>
-              <option value="Đã nghỉ việc">Đã nghỉ việc</option>
-              <option value="ALL">Tất cả nhân sự</option>
-              <optgroup label="Theo Giới tính">
-                <option value="Nam">Giới tính: Nam</option>
-                <option value="Nữ">Giới tính: Nữ</option>
-              </optgroup>
-              <optgroup label="Trạng thái chi tiết">
-                <option value="Đang làm việc">Đang làm việc</option>
-                <option value="Đang thử việc">Đang thử việc</option>
-                <option value="Tạm nghỉ">Tạm nghỉ</option>
-                <option value="Nghỉ thai sản">Nghỉ thai sản</option>
-              </optgroup>
-            </select>
+                <select
+                  value={departmentFilter}
+                  onChange={(e) => setDepartmentFilter(e.target.value)}
+                  aria-label="Lọc theo Nhóm"
+                  className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[180px]"
+                >
+                  <option value="ALL">
+                    Tất cả Nhóm ({sortedGroups.length})
+                  </option>
+                  {sortedGroups.map((grp) => (
+                    <option key={grp.id} value={grp.name}>
+                      {grp.name}
+                    </option>
+                  ))}
+                  <option value="__EMPTY__">Chưa phân nhóm (-)</option>
+                </select>
 
-            {(searchQuery ||
-              departmentFilter !== 'ALL' ||
-              genderStatusFilter !== 'ACTIVE') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setDepartmentFilter('ALL');
-                  setGenderStatusFilter('ACTIVE');
-                }}
-                aria-label="Đặt lại bộ lọc"
-                title="Đặt lại bộ lọc"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
-            )}
+                <select
+                  value={genderStatusFilter}
+                  onChange={(e) => setGenderStatusFilter(e.target.value)}
+                  aria-label="Lọc theo Trạng thái hoặc Giới tính"
+                  className="h-8 px-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 max-w-[205px]"
+                >
+                  <option value="ACTIVE">Đang làm việc (Mặc định)</option>
+                  <option value="Đã nghỉ việc">Đã nghỉ việc</option>
+                  <option value="ALL">Tất cả nhân sự</option>
+                  <optgroup label="Theo Giới tính">
+                    <option value="Nam">Giới tính: Nam</option>
+                    <option value="Nữ">Giới tính: Nữ</option>
+                  </optgroup>
+                  <optgroup label="Trạng thái chi tiết">
+                    <option value="Đang làm việc">Đang làm việc</option>
+                    <option value="Đang thử việc">Đang thử việc</option>
+                    <option value="Tạm nghỉ">Tạm nghỉ</option>
+                    <option value="Nghỉ thai sản">Nghỉ thai sản</option>
+                  </optgroup>
+                </select>
 
-            {sortField !== null && sortDirection !== null && (
-              <button
-                type="button"
-                data-testid="btn-reset-default-sort"
-                onClick={() => {
-                  setSortField(null);
-                  setSortDirection(null);
-                }}
-                className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-[#14539E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-              >
-                <span>↺ Mặc định</span>
-              </button>
+                {(searchQuery ||
+                  departmentFilter !== 'ALL' ||
+                  genderStatusFilter !== 'ACTIVE') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setDepartmentFilter('ALL');
+                      setGenderStatusFilter('ACTIVE');
+                    }}
+                    aria-label="Đặt lại bộ lọc"
+                    title="Đặt lại bộ lọc"
+                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {sortField !== null && sortDirection !== null && (
+                  <button
+                    type="button"
+                    data-testid="btn-reset-default-sort"
+                    onClick={() => {
+                      setSortField(null);
+                      setSortDirection(null);
+                    }}
+                    className="h-8 inline-flex items-center gap-1 px-2.5 rounded-lg border border-blue-300 bg-blue-50 hover:bg-blue-100 text-[#14539E] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                  >
+                    <span>↺ Mặc định</span>
+                  </button>
+                )}
+              </>
             )}
           </>
         }
         rightActions={
-          <>
-            {/* Icon-only: Chọn hiển thị cột */}
-            <button
-              type="button"
-              data-testid="btn-open-column-visibility"
-              onClick={() => setIsColumnModalOpen(true)}
-              title={`Chọn hiển thị cột (${visibleColumnDefs.length} cột)`}
-              aria-label={`Chọn hiển thị cột (${visibleColumnDefs.length} cột)`}
-              className={ICON_ACTION_BTN_CLASS}
-            >
-              <Eye className="w-4 h-4 text-[#14539E]" />
-            </button>
-
-            {/* Icon-only Dropdown: Xuất / Nhập Excel & PDF */}
-            <div className="relative" ref={exportDropdownRef}>
+          viewMode === 'list' ? (
+            <>
+              {/* Icon-only: Chọn hiển thị cột */}
               <button
                 type="button"
-                data-testid="btn-export-import-dropdown"
-                onClick={() => setIsExportDropdownOpen((prev) => !prev)}
-                title="Xuất / Nhập Excel & PDF"
-                aria-label="Xuất / Nhập Excel & PDF"
+                data-testid="btn-open-column-visibility"
+                onClick={() => setIsColumnModalOpen(true)}
+                title={`Chọn hiển thị cột (${visibleColumnDefs.length} cột)`}
+                aria-label={`Chọn hiển thị cột (${visibleColumnDefs.length} cột)`}
                 className={ICON_ACTION_BTN_CLASS}
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <Eye className="w-4 h-4 text-[#14539E]" />
               </button>
 
-              {isExportDropdownOpen && (
-                <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-50 text-xs font-medium text-slate-700">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsExportDropdownOpen(false);
-                      onExportPDF(sortedEmployees, visibleColumns);
-                    }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <FileText className="w-4 h-4 text-rose-500 shrink-0" />
-                    <span>Xuất PDF (Theo cột hiển thị)</span>
-                  </button>
+              {/* Icon-only Dropdown: Xuất / Nhập Excel & PDF */}
+              <div className="relative" ref={exportDropdownRef}>
+                <button
+                  type="button"
+                  data-testid="btn-export-import-dropdown"
+                  onClick={() => setIsExportDropdownOpen((prev) => !prev)}
+                  title="Xuất / Nhập Excel & PDF"
+                  aria-label="Xuất / Nhập Excel & PDF"
+                  className={ICON_ACTION_BTN_CLASS}
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsExportDropdownOpen(false);
-                      onExportPDFSignList(sortedEmployees);
-                    }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <ClipboardCheck className="w-4 h-4 text-[#14539E] shrink-0" />
-                    <span>Xuất PDF Danh sách (Ký nhận)</span>
-                  </button>
+                {isExportDropdownOpen && (
+                  <div className="absolute right-0 mt-1.5 w-60 bg-white rounded-xl border border-slate-200 shadow-xl py-1.5 z-50 text-xs font-medium text-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsExportDropdownOpen(false);
+                        onExportPDF(sortedEmployees, visibleColumns);
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <FileText className="w-4 h-4 text-rose-500 shrink-0" />
+                      <span>Xuất PDF (Theo cột hiển thị)</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsExportDropdownOpen(false);
-                      onExportExcel(sortedEmployees, visibleColumns);
-                    }}
-                    className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Xuất Excel</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsExportDropdownOpen(false);
+                        onExportPDFSignList(sortedEmployees);
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <ClipboardCheck className="w-4 h-4 text-[#14539E] shrink-0" />
+                      <span>Xuất PDF Danh sách (Ký nhận)</span>
+                    </button>
 
-                  {isAdmin && (
-                    <>
-                      <div className="my-1 border-t border-slate-100" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsExportDropdownOpen(false);
-                          onDownloadTemplate();
-                        }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
-                      >
-                        <Download className="w-4 h-4 text-sky-600 shrink-0" />
-                        <span>Tải file mẫu Excel</span>
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsExportDropdownOpen(false);
+                        onExportExcel(sortedEmployees, visibleColumns);
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Xuất Excel</span>
+                    </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsExportDropdownOpen(false);
-                          fileInputRef.current?.click();
-                        }}
-                        className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
-                      >
-                        <Upload className="w-4 h-4 text-indigo-600 shrink-0" />
-                        <span>Nhập từ Excel</span>
-                      </button>
-                    </>
-                  )}
-                </div>
+                    {isAdmin && (
+                      <>
+                        <div className="my-1 border-t border-slate-100" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsExportDropdownOpen(false);
+                            onDownloadTemplate();
+                          }}
+                          className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
+                        >
+                          <Download className="w-4 h-4 text-sky-600 shrink-0" />
+                          <span>Tải file mẫu Excel</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsExportDropdownOpen(false);
+                            fileInputRef.current?.click();
+                          }}
+                          className="w-full text-left px-3.5 py-2 hover:bg-blue-50 hover:text-[#14539E] flex items-center gap-2.5 cursor-pointer transition-colors"
+                        >
+                          <Upload className="w-4 h-4 text-indigo-600 shrink-0" />
+                          <span>Nhập từ Excel</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  data-testid="btn-add-employee"
+                  onClick={onOpenAddEmployee}
+                  title="Thêm nhân sự mới"
+                  className={PRIMARY_ADD_BTN_CLASS}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Thêm</span>
+                </button>
               )}
-            </div>
-
-            {isAdmin && (
-              <button
-                type="button"
-                data-testid="btn-add-employee"
-                onClick={onOpenAddEmployee}
-                title="Thêm nhân sự mới"
-                className={PRIMARY_ADD_BTN_CLASS}
+            </>
+          ) : (
+            <div className="flex items-center gap-3 shrink-0">
+              <div
+                data-testid="org-chart-stats"
+                className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600 tabular-nums whitespace-nowrap"
               >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Thêm</span>
-              </button>
-            )}
-          </>
-        }
-        bodyClassName="flex-1 min-h-0 overflow-y-auto overflow-x-auto relative"
-        footerProps={{
-          dataTestId: 'employees-table-footer',
-          totalItems: sortedEmployees.length,
-          currentPage: paginationMeta.currentPage,
-          pageSize,
-          onPageChange: setPage,
-          onPageSizeChange: (size) => {
-            setPageSize(size);
-            setPage(1);
-          },
-          itemLabel: 'nhân sự',
-          summaryItems: (
-            <div className="flex flex-wrap items-center gap-3 w-full justify-between">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono tabular-nums text-slate-700">
-                  Tổng số nhân sự:{' '}
-                  <strong className="text-[#14539E]">
-                    {formatNumberVN(sortedEmployees.length)}
-                  </strong>
+                <Users className="w-3.5 h-3.5 text-[#14539E] shrink-0" />
+                <span>
+                  <strong className="font-bold text-slate-900">
+                    {formatNumberVN(activeWorkingEmployeesCount)}
+                  </strong>{' '}
+                  nhân sự đang làm việc
                 </span>
-                <span className="text-slate-300">|</span>
-                <span className="font-mono tabular-nums text-emerald-700">
-                  Đang làm việc / Thử việc:{' '}
-                  <strong>{formatNumberVN(activeEmployeesInViewCount)}</strong>
+                <span aria-hidden="true" className="text-slate-300">
+                  •
+                </span>
+                <span>
+                  <strong className="font-bold text-slate-900">
+                    {formatNumberVN(groups.length)}
+                  </strong>{' '}
+                  nhóm
                 </span>
               </div>
-              <span className="text-[11px] text-slate-500 font-normal">
-                Đang hiển thị {visibleColumnDefs.length} cột thông tin
-              </span>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  data-testid="btn-add-employee"
+                  onClick={onOpenAddEmployee}
+                  title="Thêm nhân sự mới"
+                  className={PRIMARY_ADD_BTN_CLASS}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Thêm</span>
+                </button>
+              )}
             </div>
-          ),
-        }}
-      >
-        <table
-          data-testid="employees-table"
-          className="w-full table-auto text-left border-collapse"
+          )
+        }
+      />
+
+      {viewMode === 'org_chart' ? (
+        <div
+          data-testid="employees-org-chart-container"
+          className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden flex flex-col"
         >
+          <OrgChartView
+            activeCompany={activeCompany}
+            groups={groups}
+            employees={employees}
+            records={records}
+            isAdmin={isAdmin}
+            hideStatsBadge
+            onUpdateGroupHeadcount={
+              onUpdateGroupHeadcount || (async () => undefined)
+            }
+            onAddGroup={onAddGroup || (async () => undefined)}
+            onOpenAddEmployeeForGroup={
+              onOpenAddEmployeeForGroup || (() => onOpenAddEmployee())
+            }
+            onOpenEditEmployee={onOpenEditEmployee}
+            onDeleteEmployee={isAdmin ? onDeleteSingle : undefined}
+            onCheckEmployeeActivity={onCheckEmployeeActivity}
+            onQuickMarkResigned={onQuickMarkResigned}
+            onInspectAttachment={onInspectAttachment}
+          />
+        </div>
+      ) : (
+        <DataTableCardShell
+          bodyClassName="flex-1 min-h-0 overflow-y-auto overflow-x-auto relative"
+          footerProps={{
+            dataTestId: 'employees-table-footer',
+            totalItems: sortedEmployees.length,
+            currentPage: paginationMeta.currentPage,
+            pageSize,
+            onPageChange: setPage,
+            onPageSizeChange: (size) => {
+              setPageSize(size);
+              setPage(1);
+            },
+            itemLabel: 'nhân sự',
+            summaryItems: (
+              <div className="flex flex-wrap items-center gap-3 w-full justify-between">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono tabular-nums text-slate-700">
+                    Tổng số nhân sự:{' '}
+                    <strong className="text-[#14539E]">
+                      {formatNumberVN(sortedEmployees.length)}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="font-mono tabular-nums text-emerald-700">
+                    Đang làm việc / Thử việc:{' '}
+                    <strong>{formatNumberVN(activeEmployeesInViewCount)}</strong>
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-500 font-normal">
+                  Đang hiển thị {visibleColumnDefs.length} cột thông tin
+                </span>
+              </div>
+            ),
+          }}
+        >
+          <table
+            data-testid="employees-table"
+            className="w-full table-auto text-left border-collapse"
+          >
             <thead>
               <tr className="sticky top-0 z-30 bg-slate-50 text-slate-600 text-[11px] font-semibold tracking-wider uppercase select-none border-b border-slate-200">
                 {/* 1. STT (Cố định) */}
@@ -870,7 +1024,8 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
               )}
             </tbody>
           </table>
-      </DataTableCardShell>
+        </DataTableCardShell>
+      )}
 
       {/* Modal "Chọn hiển thị" */}
       <EmployeeColumnVisibilityModal

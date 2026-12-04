@@ -56,12 +56,22 @@ test('getBreadcrumbForState maps every top-level module and ST sub-tab to Trang 
   });
   assert.deepEqual(getBreadcrumbForState('org_chart'), {
     parent: 'Trang chủ',
+    middle: 'Danh sách nhân sự',
     current: 'Sơ đồ tổ chức',
   });
-  assert.deepEqual(getBreadcrumbForState('employees'), {
+  assert.deepEqual(getBreadcrumbForState('employees', 'overview', 'overview', 'list'), {
     parent: 'Trang chủ',
+    middle: 'Nhân sự',
     current: 'Danh sách nhân sự',
   });
+  assert.deepEqual(
+    getBreadcrumbForState('employees', 'overview', 'overview', 'org_chart'),
+    {
+      parent: 'Trang chủ',
+      middle: 'Danh sách nhân sự',
+      current: 'Sơ đồ tổ chức',
+    }
+  );
   assert.deepEqual(getBreadcrumbForState('leave_logs'), {
     parent: 'Trang chủ',
     current: 'Đơn nghỉ',
@@ -123,9 +133,10 @@ test('formatTopBarDate, formatTopBarTimeWithSeconds, and formatTopBarDateTime fo
 
 test('getBreadcrumbNavigation returns parent target and sibling tabs', () => {
   const hrNav = getBreadcrumbNavigation('employees');
-  assert.deepEqual(hrNav.parentTarget, { module: 'org_chart' });
-  assert.equal(hrNav.siblings.length, 6);
+  assert.deepEqual(hrNav.parentTarget, { module: 'employees' });
+  assert.equal(hrNav.siblings.length, 5);
   assert.equal(hrNav.siblings.find((s) => s.isActive)?.id, 'employees');
+  assert.equal(hrNav.siblings.some((s) => s.id === 'org_chart'), false);
 
   const stNav = getBreadcrumbNavigation('st_work', 'products_catalog');
   assert.deepEqual(stNav.parentTarget, {

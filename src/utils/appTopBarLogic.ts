@@ -10,6 +10,7 @@ export type TopBarActiveModule = BaseActiveModule | 'overtime';
 
 export interface BreadcrumbTrail {
   parent: string;
+  middle?: string | null;
   current: string | null;
 }
 
@@ -130,7 +131,8 @@ const DASHBOARD_SUBTAB_LABELS: Record<DashboardSubTab, string> = {
 export function getBreadcrumbForState(
   activeModule: TopBarActiveModule,
   stWorkSubTab: StWorkSubTab = 'overview',
-  dashboardSubTab: DashboardSubTab = 'overview'
+  dashboardSubTab: DashboardSubTab = 'overview',
+  employeesViewMode: 'list' | 'org_chart' = 'list'
 ): BreadcrumbTrail {
   switch (activeModule) {
     case 'dashboard':
@@ -139,9 +141,23 @@ export function getBreadcrumbForState(
         current: DASHBOARD_SUBTAB_LABELS[dashboardSubTab] || 'Tổng quan hệ thống',
       };
     case 'org_chart':
-      return { parent: 'Trang chủ', current: 'Sơ đồ tổ chức' };
+      return {
+        parent: 'Trang chủ',
+        middle: 'Danh sách nhân sự',
+        current: 'Sơ đồ tổ chức',
+      };
     case 'employees':
-      return { parent: 'Trang chủ', current: 'Danh sách nhân sự' };
+      return employeesViewMode === 'org_chart'
+        ? {
+            parent: 'Trang chủ',
+            middle: 'Danh sách nhân sự',
+            current: 'Sơ đồ tổ chức',
+          }
+        : {
+            parent: 'Trang chủ',
+            middle: 'Nhân sự',
+            current: 'Danh sách nhân sự',
+          };
     case 'leave_logs':
       return { parent: 'Trang chủ', current: 'Đơn nghỉ' };
     case 'overtime':
@@ -227,7 +243,6 @@ const HR_SIBLING_ITEMS: Array<{
   label: string;
   module: TopBarActiveModule;
 }> = [
-  { id: 'org_chart', label: 'Sơ đồ tổ chức', module: 'org_chart' },
   { id: 'employees', label: 'Danh sách nhân sự', module: 'employees' },
   { id: 'leave_logs', label: 'Đơn nghỉ', module: 'leave_logs' },
   { id: 'overtime', label: 'Tăng ca', module: 'overtime' },
@@ -273,13 +288,15 @@ export function getBreadcrumbNavigation(
     activeModule === 'annual_report' ||
     activeModule === 'general_settings'
   ) {
+    const normalizedModule =
+      activeModule === 'org_chart' ? 'employees' : activeModule;
     return {
-      parentTarget: { module: 'org_chart' },
+      parentTarget: { module: 'employees' },
       siblings: HR_SIBLING_ITEMS.map((item) => ({
         id: item.id,
         label: item.label,
         module: item.module,
-        isActive: item.module === activeModule,
+        isActive: item.module === normalizedModule,
       })),
     };
   }

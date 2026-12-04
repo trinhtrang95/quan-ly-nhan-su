@@ -4,6 +4,7 @@ import { ActiveModule, CompanyUnit, UserAccount } from '../types/hr';
 
 interface TopBannerHeaderProps {
   activeModule: ActiveModule;
+  employeesViewMode?: 'list' | 'org_chart';
   onSelectModule: (mod: ActiveModule) => void;
   onQuickAddLeave: () => void;
   onQuickAddEmployee: () => void;
@@ -17,8 +18,8 @@ interface TopBannerHeaderProps {
 
 const MODULE_TITLES: Record<ActiveModule, string> = {
   dashboard: 'Bảng điều khiển Tổng quan',
-  org_chart: 'Sơ đồ tổ chức',
-  employees: 'Nhân sự',
+  org_chart: 'Trang chủ > Danh sách nhân sự > Sơ đồ tổ chức',
+  employees: 'Trang chủ > Nhân sự > Danh sách nhân sự',
   leave_logs: 'Nhật ký Nghỉ phép & Đi muộn',
   annual_report: 'Báo cáo tổng hợp',
   general_settings: 'Thiết lập chung',
@@ -28,6 +29,7 @@ const MODULE_TITLES: Record<ActiveModule, string> = {
 
 export const TopBannerHeader: React.FC<TopBannerHeaderProps> = ({
   activeModule,
+  employeesViewMode = 'list',
   onSelectModule,
   onQuickAddLeave,
   onQuickAddEmployee,
@@ -39,6 +41,12 @@ export const TopBannerHeader: React.FC<TopBannerHeaderProps> = ({
   onManualSync,
 }) => {
   const isAdmin = currentUser.role === 'admin';
+  const moduleSubtitle =
+    activeModule === 'employees'
+      ? employeesViewMode === 'org_chart'
+        ? 'Trang chủ > Danh sách nhân sự > Sơ đồ tổ chức'
+        : 'Trang chủ > Nhân sự > Danh sách nhân sự'
+      : MODULE_TITLES[activeModule];
 
   return (
     <header className="no-print bg-white rounded-xl border border-slate-200/80 shadow-xs px-4 py-3 md:px-6 md:py-3.5 mb-5 flex items-center justify-between gap-4">
@@ -61,7 +69,7 @@ export const TopBannerHeader: React.FC<TopBannerHeaderProps> = ({
             Hệ thống Quản lý Nhân sự &amp; Chấm công
           </h1>
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-            <span className="truncate">{MODULE_TITLES[activeModule]}</span>
+            <span className="truncate">{moduleSubtitle}</span>
             <span aria-hidden="true">·</span>
             <button
               type="button"

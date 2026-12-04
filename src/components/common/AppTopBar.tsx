@@ -27,6 +27,7 @@ import { StWorkSubTab } from '../../utils/stWorkLogic';
 export interface AppTopBarProps {
   activeModule: TopBarActiveModule;
   dashboardSubTab?: DashboardSubTab;
+  employeesViewMode?: 'list' | 'org_chart';
   stWorkSubTab: StWorkSubTab;
   currentUser: UserAccount;
   employees?: Employee[];
@@ -34,7 +35,8 @@ export interface AppTopBarProps {
   onNavigate?: (
     module: TopBarActiveModule,
     stWorkSubTab?: StWorkSubTab,
-    dashboardSubTab?: DashboardSubTab
+    dashboardSubTab?: DashboardSubTab,
+    employeesViewMode?: 'list' | 'org_chart'
   ) => void;
   onLogoutClick: () => void;
 }
@@ -55,6 +57,7 @@ const ACTION_ICONS: Record<
 export const AppTopBar: React.FC<AppTopBarProps> = ({
   activeModule,
   dashboardSubTab = 'overview',
+  employeesViewMode = 'list',
   stWorkSubTab,
   currentUser,
   employees = [],
@@ -104,8 +107,14 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   }, [openMenu]);
 
   const breadcrumb = useMemo(
-    () => getBreadcrumbForState(activeModule, stWorkSubTab, dashboardSubTab),
-    [activeModule, stWorkSubTab, dashboardSubTab]
+    () =>
+      getBreadcrumbForState(
+        activeModule,
+        stWorkSubTab,
+        dashboardSubTab,
+        employeesViewMode
+      ),
+    [activeModule, stWorkSubTab, dashboardSubTab, employeesViewMode]
   );
 
   const quickActions = useMemo(
@@ -165,6 +174,23 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
             </button>
 
             <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+
+            {breadcrumb.middle && (
+              <>
+                <button
+                  type="button"
+                  data-testid="topbar-breadcrumb-middle"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onNavigate?.('employees', undefined, undefined, 'list');
+                  }}
+                  className="inline-flex items-center text-xs font-medium text-slate-500 hover:text-[#14539E] px-1.5 py-1 rounded-md hover:bg-slate-100/80 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
+                >
+                  {breadcrumb.middle}
+                </button>
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              </>
+            )}
 
             <span
               data-testid="topbar-breadcrumb-current"
