@@ -223,7 +223,7 @@ export interface WorkHoursBreakdownRow extends WorkHoursMetrics {
 export interface WorkHoursAllocationResult {
   startDate: string;
   endDate: string;
-  effectiveAdminEndDate: string; // As-of cutoff date (yesterday for ongoing period, endDate for past period, '' if no elapsed day)
+  effectiveAdminEndDate: string; // As-of cutoff date (min(endDate, todayIso) for ongoing/past period, '' if future period)
   isOngoingPeriod: boolean;
   activeThresholds: WorkHoursThresholds; // Thresholds applied to `overall` (specific group target if filtered, else dept overall)
   overall: WorkHoursMetrics;
@@ -1102,21 +1102,20 @@ export function calculateWorkHoursAllocation(params: {
     });
   });
 
-  // Determine effectiveAdminEndDate under the "As-of Yesterday" rule:
+  // Determine effectiveAdminEndDate under the "As-of Today (inclusive)" rule:
   // - Completed period (endDate < todayIso): count full period [startDate .. endDate]
-  // - Ongoing period (startDate <= todayIso <= endDate): count cumulative through yesterday (today - 1 day)
+  // - Ongoing period (startDate <= todayIso <= endDate): count cumulative through end of todayIso (min(endDate, todayIso))
   // - Future period (startDate > todayIso): 0 elapsed days (actuals = 0), full-period budget still computed
   const todayIso =
     normalizeDateIso(referenceTodayIso) ||
     new Date().toISOString().slice(0, 10);
-  const yesterdayIso = addDaysToIsoDate(todayIso, -1);
   const isOngoingPeriod = startDate <= todayIso && endDate >= todayIso;
 
   let effectiveAdminEndDate = endDate;
   if (endDate < todayIso) {
     effectiveAdminEndDate = endDate;
   } else if (isOngoingPeriod) {
-    effectiveAdminEndDate = yesterdayIso >= startDate ? yesterdayIso : '';
+    effectiveAdminEndDate = todayIso >= startDate ? todayIso : '';
   } else {
     // Future period (startDate > todayIso)
     effectiveAdminEndDate = '';

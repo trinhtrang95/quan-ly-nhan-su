@@ -62,13 +62,6 @@ export interface DepartmentKpiViewProps {
 
 const MONTH_OPTIONS = Array.from({ length: 12 }, (_, idx) => idx + 1);
 
-function formatIsoToDDMM(isoDate?: string | null): string {
-  if (!isoDate) return '';
-  const parts = isoDate.slice(0, 10).split('-');
-  if (parts.length !== 3) return isoDate;
-  return `${parts[2]}/${parts[1]}`;
-}
-
 function formatIsoToDDMMYYYY(isoDate?: string | null): string {
   if (!isoDate) return '';
   const parts = isoDate.slice(0, 10).split('-');
@@ -273,7 +266,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
     return `Năm ${selectedYear}`;
   }, [periodMode, selectedYear, selectedMonth, selectedWeek, weekOptions]);
 
-  // Work hours allocation & OT allowance budgets (As-of Yesterday for ongoing periods)
+  // Work hours allocation & OT allowance budgets (As-of Today inclusive for ongoing periods)
   const allocation = useMemo(
     () =>
       calculateWorkHoursAllocation({
@@ -356,7 +349,6 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
   const overallHasViolation =
     overall.adminAlert || overall.ot150Alert || overall.ot200Alert;
 
-  const cutoffShort = formatIsoToDDMM(effectiveAdminEndDate);
   const cutoffFull = formatIsoToDDMMYYYY(effectiveAdminEndDate);
 
   const ot150OverBudget = overall.ot150RemainingRawHours < 0;
@@ -626,8 +618,8 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
             data-testid="wh-100-note"
             className="text-[10.5px] text-slate-500 leading-snug"
           >
-            {cutoffShort
-              ? `Lũy kế đến ${cutoffShort} • Trừ KL/CĐ & bù ${formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT`
+            {cutoffFull
+              ? `Tính đến hết ${cutoffFull} • Trừ KL/CĐ & bù ${formatKpiNumberVN(overall.lateOtOffsetHours, 1)}h muộn–OT`
               : 'Chưa có ngày hoàn tất trong kỳ'}
           </div>
         </div>

@@ -524,7 +524,7 @@ test('buildKpiEvaluationRows, buildKpiAnnualMatrix, and groupKpiCategories handl
   });
 });
 
-test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing periods and calculates full-period OT allowance budgets accurately', () => {
+test('calculateWorkHoursAllocation enforces As-of Today inclusive cutoff for ongoing periods and calculates full-period OT allowance budgets accurately', () => {
   const employees: Employee[] = [
     makeEmployee({ id: 'e1', employeeCode: 'NV01', fullName: 'Nguyễn A', department: 'Bảo trì' }),
     makeEmployee({ id: 'e2', employeeCode: 'NV02', fullName: 'Trần B', department: 'ST' }),
@@ -534,8 +534,8 @@ test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing p
   // Full period standard admin hours per employee = 6 * 8h = 48h -> total = 96h
   // OT150 budget raw (30% / 65% / 1.5) = 96 * (30/65) / 1.5 = 29.5h (14.8h per emp)
   // OT200 budget raw (5% / 65% / 2.0)  = 96 * (5/65) / 2.0  = 3.7h  (1.8h per emp)
-  // referenceTodayIso = 2026-12-02 (Wednesday) -> As-of Yesterday cutoff = 2026-12-01 (Tuesday)
-  // Elapsed working days: Sat 11-28 (8h), Sun 11-29 (0h), Mon 11-30 (8h), Tue 12-01 (8h) => 24h/emp = 48h total
+  // referenceTodayIso = 2026-12-02 (Wednesday) -> As-of Today cutoff = 2026-12-02 (Wednesday inclusive)
+  // Elapsed working days: Sat 11-28 (8h), Sun 11-29 (0h), Mon 11-30 (8h), Tue 12-01 (8h), Wed 12-02 (8h) => 32h/emp = 64h total
   const overtimeForms: OvertimeFormWithItems[] = [
     // Sunday 2026-11-29 (before cutoff): 6h OT200 for e1 -> exceeds 3.7h total ceiling!
     {
@@ -605,7 +605,7 @@ test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing p
         },
       ],
     },
-    // Today 2026-12-02 (ON today, after yesterday cutoff): MUST NOT be counted in As-of Yesterday!
+    // Today 2026-12-02 (ON todayIso): MUST be included under As-of Today inclusive!
     {
       id: 'ot-today',
       form_code: 'TC-20261202',
@@ -639,6 +639,40 @@ test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing p
         },
       ],
     },
+    // Future 2026-12-03 (> todayIso): MUST be excluded!
+    {
+      id: 'ot-tomorrow',
+      form_code: 'TC-20261203',
+      department: 'ST',
+      overtime_date: '2026-12-03',
+      overtime_dates: ['2026-12-03'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 8,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-12-03T08:00:00Z',
+      updated_at: '2026-12-03T09:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'itomorrow',
+          form_id: 'ot-tomorrow',
+          overtime_date: '2026-12-03',
+          block_order: 0,
+          item_order: 0,
+          employee_id: 'e2',
+          employee_code: 'NV02',
+          employee_name: 'Trần B',
+          reason_vi: 'OT ngày mai',
+          reason_kr: '',
+          start_time: '17:00',
+          end_time: '23:00',
+          total_hours: 8,
+          deleted_at: null,
+        },
+      ],
+    },
   ];
 
   const ongoing = calculateWorkHoursAllocation({
@@ -653,19 +687,19 @@ test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing p
   });
 
   assert.equal(ongoing.isOngoingPeriod, true);
-  assert.equal(ongoing.effectiveAdminEndDate, '2026-12-01');
-  // 3 elapsed Mon-Sat days (11-28, 11-30, 12-01) * 8h * 2 emp = 48h
-  assert.equal(ongoing.overall.adminRawHours, 48);
-  assert.equal(ongoing.overall.ot150RawHours, 4); // Today's 10h excluded!
+  assert.equal(ongoing.effectiveAdminEndDate, '2026-12-02');
+  // 4 elapsed Mon-Sat days (11-28, 11-30, 12-01, 12-02) * 8h * 2 emp = 64h
+  assert.equal(ongoing.overall.adminRawHours, 64);
+  assert.equal(ongoing.overall.ot150RawHours, 14); // 4h (11-30) + 10h (12-02 today) = 14h; future 12-03 excluded!
   assert.equal(ongoing.overall.ot200RawHours, 6);
   // Full period standard admin = 6 working days * 8h * 2 emp = 96h
   assert.equal(ongoing.overall.fullPeriodStandardAdminHours, 96);
   assert.equal(ongoing.overall.ot150BudgetRawHours, 29.5);
-  assert.equal(ongoing.overall.ot150RemainingRawHours, 25.5); // 29.5 - 4 = +25.5h remaining
+  assert.equal(ongoing.overall.ot150RemainingRawHours, 15.5); // 29.5 - 14 = +15.5h remaining
   assert.equal(ongoing.overall.ot200BudgetRawHours, 3.7);
   assert.equal(ongoing.overall.ot200RemainingRawHours, -2.3); // 3.7 - 6 = -2.3h over ceiling
 
-  // First day of ongoing period (startDate === todayIso): 0 actuals, full-period budget still intact
+  // First day of ongoing period (startDate === todayIso): counts Day 1 inclusive
   const dayOne = calculateWorkHoursAllocation({
     startDate: '2026-12-01',
     endDate: '2026-12-31',
@@ -677,12 +711,29 @@ test('calculateWorkHoursAllocation enforces As-of Yesterday cutoff for ongoing p
     referenceTodayIso: '2026-12-01',
   });
   assert.equal(dayOne.isOngoingPeriod, true);
-  assert.equal(dayOne.effectiveAdminEndDate, '');
-  assert.equal(dayOne.overall.totalHours, 0);
+  assert.equal(dayOne.effectiveAdminEndDate, '2026-12-01');
+  assert.equal(dayOne.overall.adminRawHours, 8);
+  assert.equal(dayOne.overall.totalHours, 8);
   // Dec 2026 has 27 Mon-Sat days * 8h = 216h standard admin
   assert.equal(dayOne.overall.fullPeriodStandardAdminHours, 216);
   assert.equal(dayOne.overall.ot150BudgetRawHours, 66.5);
   assert.equal(dayOne.overall.ot200BudgetRawHours, 8.3);
+
+  // Future period (startDate > todayIso): 0 elapsed days, full-period budget still intact
+  const futurePeriod = calculateWorkHoursAllocation({
+    startDate: '2026-12-10',
+    endDate: '2026-12-31',
+    employees: [employees[0]],
+    holidays: [],
+    leaveRecords: [],
+    overtimeForms: [],
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    referenceTodayIso: '2026-12-02',
+  });
+  assert.equal(futurePeriod.isOngoingPeriod, false);
+  assert.equal(futurePeriod.effectiveAdminEndDate, '');
+  assert.equal(futurePeriod.overall.totalHours, 0);
+  assert.ok(futurePeriod.overall.fullPeriodStandardAdminHours > 0);
 });
 
 test('evaluateGroupThresholdsBalance, autoBalanceGroupThresholds, and per-group calculateWorkHoursAllocation enforce group targets and department balance', () => {
