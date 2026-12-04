@@ -2130,6 +2130,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         lines={lines}
         customers={customers}
         existingProductCodes={existingProductCodes}
+        productsWithStatus={productsWithStatus}
         onClose={() => setIsQuickCreateOpen(false)}
         onCreated={(product, status) => {
           onProductAndStatusCreated?.(product, status);

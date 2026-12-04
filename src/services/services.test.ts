@@ -474,3 +474,137 @@ test('batchImportStProducts upserts unique lines & customers across inserts and 
   assert.equal(result.syncedCustomers.length, 2);
 });
 
+test('batchCreateAndUpsertFromPaste inserts missing products and batch-upserts A1 statuses with chosen date target', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{ path: string; method: string; body: unknown }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const parsed =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({
+      path,
+      method: (options.method || 'GET').toUpperCase(),
+      body: parsed,
+    });
+
+    if (path === 'st_lines?on_conflict=name&select=*') {
+      return [{ id: 'l-1', name: 'M', sort_order: 0 }] as unknown as T;
+    }
+    if (path === 'st_customers?on_conflict=short_name&select=*') {
+      return [{ id: 'c-1', short_name: 'DONGYANG', full_name: 'DONGYANG' }] as unknown as T;
+    }
+    if (path === 'st_products?select=*') {
+      return [
+        {
+          id: 'p-new-99',
+          line_name: 'M',
+          customer_short_name: 'DONGYANG',
+          product_code: 'NEW-99',
+          product_name: 'New Pasted Prod',
+          specification: 'Spec 99',
+          image_url: null,
+          created_at: '2026-12-04T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    if (path.startsWith('st_new_product_status?product_id=in.')) {
+      return [] as unknown as T;
+    }
+    if (path.startsWith('st_new_product_status')) {
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      return arr.map((item, idx) => ({
+        id: item.id || `st-new-${idx + 1}`,
+        ...item,
+        updated_at: '2026-12-04T00:00:00Z',
+      })) as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const res = await stWorkService.batchCreateAndUpsertFromPaste({
+    dateTargetField: 'process_erp_date',
+    rows: [
+      {
+        productCode: 'EX-1',
+        productName: 'Existing Prod',
+        specification: 'Spec 1',
+        lineName: 'S',
+        customerShortName: 'POWERNET',
+        existingProductId: 'p-existing-1',
+        existingStatus: {
+          id: 'st-existing-1',
+          product_id: 'p-existing-1',
+          has_process_erp: false,
+          process_erp_date: null,
+          has_stage_win: true,
+          stage_win_date: '2026-11-10',
+          has_stage_cut: false,
+          stage_cut_date: null,
+          has_stage_sol: false,
+          stage_sol_date: null,
+          has_stage_ass: false,
+          stage_ass_date: null,
+          has_stage_imp: false,
+          stage_imp_date: null,
+          has_stage_sol2: false,
+          stage_sol2_date: null,
+          has_stage_fin: false,
+          stage_fin_date: null,
+          has_signing: false,
+          signing_date: null,
+          has_st: false,
+          st_date: null,
+          notes: 'Existing note',
+          updated_at: '2026-11-10T00:00:00Z',
+        },
+        isoDate: '2026-12-04',
+      },
+      {
+        productCode: 'NEW-99',
+        productName: 'New Pasted Prod',
+        specification: 'Spec 99',
+        lineName: 'M',
+        customerShortName: 'DONGYANG',
+        existingProductId: null,
+        existingStatus: null,
+        isoDate: '2026-12-03',
+      },
+    ],
+  });
+
+  assert.equal(res.createdProductsCount, 1);
+  assert.equal(res.updatedStatusesCount, 2);
+  assert.equal(res.syncedLines.length, 1);
+  assert.equal(res.syncedCustomers.length, 1);
+
+  const productInsertCall = calls.find((c) => c.path === 'st_products?select=*');
+  assert.ok(productInsertCall);
+  assert.equal((productInsertCall.body as unknown[]).length, 1);
+
+  const statusUpdateCall = calls.find(
+    (c) => c.path === 'st_new_product_status?on_conflict=id&select=*'
+  );
+  assert.ok(statusUpdateCall);
+  const updateBody = statusUpdateCall.body as Record<string, unknown>[];
+  assert.equal(updateBody[0].id, 'st-existing-1');
+  assert.equal(updateBody[0].has_process, true);
+  assert.equal(updateBody[0].process_created_at, '2026-12-04');
+
+  const statusInsertCall = calls.find(
+    (c) => c.path === 'st_new_product_status?select=*'
+  );
+  assert.ok(statusInsertCall);
+  const insertBody = statusInsertCall.body as Record<string, unknown>[];
+  assert.equal(insertBody[0].product_id, 'p-new-99');
+  assert.equal(insertBody[0].has_process, true);
+  assert.equal(insertBody[0].process_created_at, '2026-12-03');
+});
+
+

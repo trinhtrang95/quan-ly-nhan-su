@@ -1687,6 +1687,147 @@ export async function batchUpsertStNewProductStatuses(
   return savedAll;
 }
 
+export interface PasteNewProductBatchRow {
+  productCode: string;
+  productName: string;
+  specification: string;
+  lineName: string;
+  customerShortName: string;
+  existingProductId: string | null;
+  existingStatus: StNewProductStatus | null;
+  isoDate: string;
+}
+
+export interface BatchPasteNewProductsResult {
+  createdProductsCount: number;
+  updatedStatusesCount: number;
+  insertedProducts: StProduct[];
+  savedStatuses: StNewProductStatus[];
+  syncedLines: StLine[];
+  syncedCustomers: StCustomer[];
+}
+
+export async function batchCreateAndUpsertFromPaste(input: {
+  rows: PasteNewProductBatchRow[];
+  dateTargetField: 'process_erp_date' | 'price_applied_at';
+}): Promise<BatchPasteNewProductsResult> {
+  if (!input.rows || input.rows.length === 0) {
+    return {
+      createdProductsCount: 0,
+      updatedStatusesCount: 0,
+      insertedProducts: [],
+      savedStatuses: [],
+      syncedLines: [],
+      syncedCustomers: [],
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const newProductRows = input.rows.filter((r) => !r.existingProductId);
+
+  // 1. Tự động đồng bộ Line & Khách hàng cho các mã mới trước khi insert st_products
+  const { syncedLines, syncedCustomers } =
+    newProductRows.length > 0
+      ? await syncLinesAndCustomersFromProducts(
+          newProductRows.map((r) => ({
+            line_name: r.lineName,
+            customer_short_name: r.customerShortName,
+          }))
+        )
+      : { syncedLines: [] as StLine[], syncedCustomers: [] as StCustomer[] };
+
+  // 2. Insert các mã chưa có trong st_products
+  const insertedProducts: StProduct[] = [];
+  const createdIdByCode = new Map<string, string>();
+
+  for (const chunk of chunkArray(newProductRows, 50)) {
+    const payload = chunk.map((r) => ({
+      line_name: r.lineName.trim(),
+      customer_short_name: r.customerShortName.trim(),
+      product_code: r.productCode.trim(),
+      product_name: r.productName.trim(),
+      specification: r.specification.trim(),
+      image_url: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    }));
+
+    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+      'st_products?select=*',
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(payload),
+      }
+    );
+
+    const createdChunk = Array.isArray(rows)
+      ? rows.map(normalizeStProductRow)
+      : [];
+    insertedProducts.push(...createdChunk);
+    createdChunk.forEach((prod) => {
+      if (prod.id && prod.product_code) {
+        createdIdByCode.set(prod.product_code.trim().toLowerCase(), prod.id);
+      }
+    });
+  }
+
+  // 3. Batch upsert toàn bộ Y mã A1 vào st_new_product_status
+  const statusInputs: UpsertStNewProductStatusInput[] = [];
+  for (const row of input.rows) {
+    const productId =
+      row.existingProductId ||
+      createdIdByCode.get(row.productCode.trim().toLowerCase()) ||
+      '';
+    if (!productId) continue;
+
+    const ex = row.existingStatus;
+    const isStTarget = input.dateTargetField === 'price_applied_at';
+
+    statusInputs.push({
+      id: ex?.id || null,
+      product_id: productId,
+      has_process_erp: true,
+      process_erp_date: isStTarget
+        ? ex?.process_erp_date || null
+        : row.isoDate,
+      has_stage_win: Boolean(ex?.has_stage_win),
+      stage_win_date: ex?.stage_win_date || null,
+      has_stage_cut: Boolean(ex?.has_stage_cut),
+      stage_cut_date: ex?.stage_cut_date || null,
+      has_stage_sol: Boolean(ex?.has_stage_sol),
+      stage_sol_date: ex?.stage_sol_date || null,
+      has_stage_ass: Boolean(ex?.has_stage_ass),
+      stage_ass_date: ex?.stage_ass_date || null,
+      has_stage_imp: Boolean(ex?.has_stage_imp),
+      stage_imp_date: ex?.stage_imp_date || null,
+      has_stage_sol2: Boolean(ex?.has_stage_sol2),
+      stage_sol2_date: ex?.stage_sol2_date || null,
+      has_stage_fin: Boolean(ex?.has_stage_fin),
+      stage_fin_date: ex?.stage_fin_date || null,
+      has_signing: Boolean(ex?.has_signing),
+      signing_date: ex?.signing_date || null,
+      has_st: isStTarget ? true : Boolean(ex?.has_st),
+      st_date: isStTarget ? row.isoDate : ex?.st_date || null,
+      unit_price: ex?.unit_price ?? null,
+      currency: ex?.currency || 'VND',
+      quote_date: ex?.quote_date || null,
+      notes: ex?.notes || null,
+    });
+  }
+
+  const savedStatuses = await batchUpsertStNewProductStatuses(statusInputs);
+
+  return {
+    createdProductsCount: insertedProducts.length,
+    updatedStatusesCount: savedStatuses.length,
+    insertedProducts,
+    savedStatuses,
+    syncedLines,
+    syncedCustomers,
+  };
+}
+
 // ==========================================
 // 5. ST CHANGE REQUESTS (`st_change_requests`)
 // ==========================================

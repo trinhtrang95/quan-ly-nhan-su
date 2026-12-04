@@ -1,14 +1,34 @@
-import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, FileSpreadsheet, Loader2, Package, Plus, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ClipboardPaste,
+  FileSpreadsheet,
+  Loader2,
+  Package,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
+  formatNumberVN,
+  formatStDateVN,
   getLocalIsoDateToday,
   StCustomer,
   StLine,
   StNewProductStatus,
   StProduct,
+  StProductWithStatus,
 } from '../../utils/stWorkLogic';
 import {
+  parsePastedNewProductLines,
+  PasteDateTargetField,
+} from '../../utils/stNewProductPasteLogic';
+import {
+  batchCreateAndUpsertFromPaste,
   createStCustomer,
   createStLine,
   createStProductWithInitialStatus,
@@ -20,6 +40,7 @@ export interface StNewProductQuickCreateModalProps {
   lines: StLine[];
   customers: StCustomer[];
   existingProductCodes: Set<string>;
+  productsWithStatus?: StProductWithStatus[];
   onClose: () => void;
   onCreated: (product: StProduct, status: StNewProductStatus) => void;
   onLinesAndCustomersSynced?: (payload: {
@@ -31,6 +52,8 @@ export interface StNewProductQuickCreateModalProps {
   onShowToast?: (message: string) => void;
 }
 
+type QuickCreateModalMode = 'single' | 'paste';
+
 export const StNewProductQuickCreateModal: React.FC<
   StNewProductQuickCreateModalProps
 > = ({
@@ -38,6 +61,7 @@ export const StNewProductQuickCreateModal: React.FC<
   lines,
   customers,
   existingProductCodes,
+  productsWithStatus = [],
   onClose,
   onCreated,
   onLinesAndCustomersSynced,
@@ -45,6 +69,7 @@ export const StNewProductQuickCreateModal: React.FC<
   onOpenImport,
   onShowToast,
 }) => {
+  const [mode, setMode] = useState<QuickCreateModalMode>('single');
   // Section 1: st_products fields
   const [lineName, setLineName] = useState<string>('');
   const [customerShort, setCustomerShort] = useState<string>('');
@@ -60,6 +85,14 @@ export const StNewProductQuickCreateModal: React.FC<
     getLocalIsoDateToday()
   );
   const [notes, setNotes] = useState<string>('');
+
+  // Batch paste mode state
+  const [pasteText, setPasteText] = useState<string>('');
+  const [pasteDateTarget, setPasteDateTarget] =
+    useState<PasteDateTargetField>('process_erp_date');
+  const [pasteRowEdits, setPasteRowEdits] = useState<
+    Record<number, { productName?: string; specification?: string }>
+  >({});
 
   // Form submission & validation
   const [formError, setFormError] = useState<string | null>(null);
@@ -79,6 +112,7 @@ export const StNewProductQuickCreateModal: React.FC<
 
   useEffect(() => {
     if (!isOpen) return;
+    setMode('single');
     setLineName((prev) => prev || lines[0]?.name || '');
     setCustomerShort((prev) => prev || customers[0]?.short_name || '');
     setProductCode('');
@@ -88,13 +122,26 @@ export const StNewProductQuickCreateModal: React.FC<
     setHasProcessErp(true);
     setProcessErpDate(getLocalIsoDateToday());
     setNotes('');
+    setPasteText('');
+    setPasteDateTarget('process_erp_date');
+    setPasteRowEdits({});
     setFormError(null);
   }, [isOpen, lines, customers]);
 
-  if (!isOpen) return null;
-
   const effectiveLine = lineName || lines[0]?.name || '';
   const effectiveCustomer = customerShort || customers[0]?.short_name || '';
+
+  const parsedPaste = useMemo(
+    () =>
+      parsePastedNewProductLines(pasteText, {
+        existingItems: productsWithStatus,
+        defaultLineName: effectiveLine,
+        defaultCustomerShortName: effectiveCustomer,
+      }),
+    [pasteText, productsWithStatus, effectiveLine, effectiveCustomer]
+  );
+
+  if (!isOpen) return null;
 
   const handleUploadImage = async (file: File) => {
     setIsUploadingImg(true);
@@ -165,9 +212,91 @@ export const StNewProductQuickCreateModal: React.FC<
     }
   };
 
+  const handleBatchPasteSubmit = async () => {
+    if (isSaving) return;
+
+    const validRows = parsedPaste.rows.filter((r) => r.status === 'valid_a1');
+    if (validRows.length === 0) {
+      setFormError(
+        'Chưa có dòng phiên bản A1 hợp lệ nào để lưu. Vui lòng dán dữ liệu từ Excel/ERP.'
+      );
+      return;
+    }
+
+    const needsDefaults = validRows.some((r) => !r.existsInCatalog);
+    if (needsDefaults && !effectiveLine) {
+      setFormError('Vui lòng chọn hoặc thêm Line mặc định cho mã hàng mới.');
+      return;
+    }
+    if (needsDefaults && !effectiveCustomer) {
+      setFormError('Vui lòng chọn hoặc thêm Khách hàng mặc định cho mã hàng mới.');
+      return;
+    }
+
+    const payloadRows = validRows.map((row) => {
+      const edit = pasteRowEdits[row.rowNumber];
+      const finalName = !row.existsInCatalog
+        ? (edit?.productName ?? row.productName).trim() || row.productCode
+        : row.productName;
+      const finalSpec = !row.existsInCatalog
+        ? (edit?.specification ?? row.specification).trim()
+        : row.specification;
+      return {
+        productCode: row.productCode,
+        productName: finalName,
+        specification: finalSpec,
+        lineName: row.existsInCatalog ? row.lineName : effectiveLine,
+        customerShortName: row.existsInCatalog
+          ? row.customerShortName
+          : effectiveCustomer,
+        existingProductId: row.existingProduct ? row.existingProduct.id : null,
+        existingStatus: row.existingStatus,
+        isoDate: row.isoDate || getLocalIsoDateToday(),
+      };
+    });
+
+    setFormError(null);
+    setIsSaving(true);
+    try {
+      const result = await batchCreateAndUpsertFromPaste({
+        rows: payloadRows,
+        dateTargetField: pasteDateTarget,
+      });
+
+      onLinesAndCustomersSynced?.({
+        lines: result.syncedLines,
+        customers: result.syncedCustomers,
+      });
+      await onRefresh();
+      onShowToast?.(
+        `Đã lưu ${formatNumberVN(
+          result.updatedStatusesCount
+        )} mã đơn giá mới (A1)${
+          result.createdProductsCount > 0
+            ? ` — thêm mới ${formatNumberVN(
+                result.createdProductsCount
+              )} mã vào Danh mục sản phẩm`
+            : ''
+        }.`
+      );
+      onClose();
+    } catch (err) {
+      const msg = getFriendlyErrorMessage(err);
+      setFormError(msg);
+      onShowToast?.(msg);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving) return;
+
+    if (mode === 'paste') {
+      await handleBatchPasteSubmit();
+      return;
+    }
 
     const cleanCode = productCode.trim();
     const cleanName = productName.trim();
@@ -244,21 +373,31 @@ export const StNewProductQuickCreateModal: React.FC<
         <form
           data-testid="st-quick-create-modal"
           onSubmit={handleSubmit}
-          className="w-full max-w-2xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+          className={`w-full ${
+            mode === 'paste' ? 'max-w-6xl' : 'max-w-2xl'
+          } bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh] transition-[max-width] duration-150`}
         >
           {/* Header */}
           <div className="px-4 py-3 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50/80 shrink-0">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-200 text-[#14539E] inline-flex items-center justify-center shrink-0">
-                  <Plus className="w-4 h-4" />
+                  {mode === 'paste' ? (
+                    <ClipboardPaste className="w-4 h-4" />
+                  ) : (
+                    <Plus className="w-4 h-4" />
+                  )}
                 </span>
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold text-[#14539E]">
-                    Thêm mã hàng mới
+                    {mode === 'paste'
+                      ? 'Thêm mã hàng mới — Dán văn bản hàng loạt (Excel / ERP)'
+                      : 'Thêm mã hàng mới'}
                   </h2>
                   <p className="text-[11px] text-slate-500">
-                    Lưu đồng thời vào Danh mục sản phẩm và bảng tiến độ Đơn giá mới
+                    {mode === 'paste'
+                      ? 'Tự động lọc phiên bản A1 đưa vào Đơn giá mới, bỏ qua A2+ và tự động đồng bộ mã mới vào Danh mục sản phẩm'
+                      : 'Lưu đồng thời vào Danh mục sản phẩm và bảng tiến độ Đơn giá mới'}
                   </p>
                 </div>
               </div>
@@ -284,6 +423,9 @@ export const StNewProductQuickCreateModal: React.FC<
                 {formError}
               </div>
             )}
+
+            {mode === 'single' ? (
+              <>
 
             {/* Section 1: Thông tin danh mục sản phẩm (st_products) */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-3">
@@ -522,11 +664,400 @@ export const StNewProductQuickCreateModal: React.FC<
                 />
               </div>
             </div>
+              </>
+            ) : (
+              /* Batch Paste Mode */
+              <div data-testid="st-quick-create-paste-panel" className="space-y-3.5">
+                {/* 1. Ô nhập liệu lớn (textarea) */}
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label
+                      htmlFor="st-paste-textarea"
+                      className="font-semibold text-slate-800"
+                    >
+                      Dán dữ liệu copy từ Excel / ERP (4 cột cách nhau bằng Tab)
+                    </label>
+                    {pasteText && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPasteText('');
+                          setPasteRowEdits({});
+                          setFormError(null);
+                        }}
+                        className="text-[11px] font-medium text-slate-500 hover:text-rose-600 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Xóa nội dung</span>
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    id="st-paste-textarea"
+                    data-testid="st-paste-textarea"
+                    rows={5}
+                    value={pasteText}
+                    onChange={(e) => {
+                      setPasteText(e.target.value);
+                      setPasteRowEdits({});
+                      if (formError) setFormError(null);
+                    }}
+                    placeholder={
+                      'Định dạng: [Mã hàng]  [Tên hàng / Quy cách]  [Phiên bản (A1, A2...)]  [Ngày (DD-MM-YYYY)]\nVí dụ:\n1421190-A01\tL55S8_FVD_COIL EED1412V\tA1\t04-12-2026\nDY-2045-B02\tDY24 CHOKE 220UH\tA2\t04-12-2026'
+                    }
+                    className="w-full px-3 py-2 font-mono text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] resize-y leading-relaxed"
+                  />
+                </div>
+
+                {/* 2. Tùy chọn mặc định & Ánh xạ cột 4 */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                  {/* Line mặc định */}
+                  <div className="lg:col-span-3">
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Line mặc định (mã mới)
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <select
+                        data-testid="st-paste-default-line"
+                        value={effectiveLine}
+                        onChange={(e) => setLineName(e.target.value)}
+                        aria-label="Line mặc định cho mã hàng mới"
+                        className="flex-1 min-w-0 h-8 px-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                      >
+                        {lines.length === 0 ? (
+                          <option value="">-- Chưa có Line --</option>
+                        ) : (
+                          lines.map((l) => (
+                            <option key={l.id} value={l.name}>
+                              {l.name}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setQuickLineOpen(true)}
+                        title="Thêm nhanh Line mới"
+                        aria-label="Thêm nhanh Line mới"
+                        className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Khách hàng mặc định */}
+                  <div className="lg:col-span-3">
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Khách hàng mặc định (mã mới)
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <select
+                        data-testid="st-paste-default-customer"
+                        value={effectiveCustomer}
+                        onChange={(e) => setCustomerShort(e.target.value)}
+                        aria-label="Khách hàng mặc định cho mã hàng mới"
+                        className="flex-1 min-w-0 h-8 px-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                      >
+                        {customers.length === 0 ? (
+                          <option value="">-- Chưa có KH --</option>
+                        ) : (
+                          customers.map((c) => (
+                            <option key={c.id} value={c.short_name}>
+                              {c.short_name}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => setQuickCustOpen(true)}
+                        title="Thêm nhanh Khách hàng mới"
+                        aria-label="Thêm nhanh Khách hàng mới"
+                        className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Ánh xạ Cột 4 (Ngày) */}
+                  <div className="lg:col-span-6">
+                    <span className="block font-semibold text-slate-700 mb-1.5">
+                      Ánh xạ Cột 4 (Ngày) vào cột tiến độ:
+                    </span>
+                    <div className="flex flex-wrap items-center gap-3 h-8">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 font-medium">
+                        <input
+                          type="radio"
+                          name="st-paste-date-target"
+                          value="process_erp_date"
+                          data-testid="st-paste-target-erp"
+                          checked={pasteDateTarget === 'process_erp_date'}
+                          onChange={() => setPasteDateTarget('process_erp_date')}
+                          className="accent-[#14539E] cursor-pointer"
+                        />
+                        <span>Ngày tạo QT (Quy trình ERP)</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 font-medium">
+                        <input
+                          type="radio"
+                          name="st-paste-date-target"
+                          value="price_applied_at"
+                          data-testid="st-paste-target-st"
+                          checked={pasteDateTarget === 'price_applied_at'}
+                          onChange={() => setPasteDateTarget('price_applied_at')}
+                          className="accent-[#14539E] cursor-pointer"
+                        />
+                        <span>Ngày áp dụng ST</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Bảng xem trước thông minh (Auto-Filter A1 Preview) */}
+                {parsedPaste.rows.length > 0 && (
+                  <div className="space-y-2">
+                    <div
+                      data-testid="st-paste-summary"
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-blue-50/70 border border-blue-200/80 text-[11.5px]"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 font-medium text-slate-700">
+                        <span>
+                          Tổng dán:{' '}
+                          <strong className="text-slate-900">
+                            {formatNumberVN(parsedPaste.summary.totalRows)} dòng
+                          </strong>
+                        </span>
+                        <span className="text-slate-400">•</span>
+                        <span>
+                          Hợp lệ (A1):{' '}
+                          <strong className="text-emerald-700">
+                            {formatNumberVN(parsedPaste.summary.validA1Count)} mã
+                          </strong>
+                        </span>
+                        <span className="text-slate-400">•</span>
+                        <span>
+                          Tự động bỏ qua (A2+):{' '}
+                          <strong className="text-amber-700">
+                            {formatNumberVN(parsedPaste.summary.skippedVersionCount)} dòng
+                          </strong>
+                        </span>
+                        {parsedPaste.summary.invalidCount > 0 && (
+                          <>
+                            <span className="text-slate-400">•</span>
+                            <span className="text-rose-700 inline-flex items-center gap-1 font-semibold">
+                              <AlertTriangle className="w-3 h-3" />
+                              Lỗi: {formatNumberVN(parsedPaste.summary.invalidCount)} dòng
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                        <span>
+                          Mã mới: <strong className="text-slate-700">{parsedPaste.summary.newCatalogCount}</strong>
+                        </span>
+                        <span className="text-slate-400">•</span>
+                        <span>
+                          Đã có DM: <strong className="text-slate-700">{parsedPaste.summary.existingCatalogCount}</strong>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                      <div className="max-h-[260px] overflow-auto">
+                        <table
+                          data-testid="st-paste-preview-table"
+                          className="w-full min-w-[820px] border-collapse text-left text-[11.5px]"
+                        >
+                          <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase border-b border-slate-200">
+                            <tr>
+                              <th className="px-2 py-2 w-10 text-center border-r border-slate-200">
+                                #
+                              </th>
+                              <th className="px-2.5 py-2 w-36 border-r border-slate-200">
+                                Mã hàng (Cột 1)
+                              </th>
+                              <th className="px-2 py-2 w-24 border-r border-slate-200">
+                                Line / KH
+                              </th>
+                              <th className="px-2.5 py-2 min-w-[190px] border-r border-slate-200">
+                                Tên hàng
+                              </th>
+                              <th className="px-2.5 py-2 min-w-[170px] border-r border-slate-200">
+                                Quy cách
+                              </th>
+                              <th className="px-2 py-2 w-14 text-center border-r border-slate-200">
+                                PB
+                              </th>
+                              <th className="px-2 py-2 w-24 text-center border-r border-slate-200">
+                                Ngày
+                              </th>
+                              <th className="px-2.5 py-2 min-w-[175px]">
+                                Trạng thái lọc
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {parsedPaste.rows.map((row) => {
+                              const isValidA1 = row.status === 'valid_a1';
+                              const isSkipped = row.status === 'skipped_version';
+                              const edit = pasteRowEdits[row.rowNumber];
+                              const displayName = edit?.productName ?? row.productName;
+                              const displaySpec = edit?.specification ?? row.specification;
+
+                              return (
+                                <tr
+                                  key={row.rowNumber}
+                                  data-testid={`st-paste-row-${row.rowNumber}`}
+                                  className={
+                                    isValidA1
+                                      ? 'bg-white hover:bg-blue-50/30'
+                                      : isSkipped
+                                      ? 'bg-amber-50/45 text-slate-500'
+                                      : 'bg-rose-50/55 text-rose-800'
+                                  }
+                                >
+                                  <td className="px-2 py-2 text-center font-mono text-slate-500 border-r border-slate-100">
+                                    {row.rowNumber}
+                                  </td>
+                                  <td className="px-2.5 py-2 border-r border-slate-100">
+                                    <div className="flex flex-col gap-0.5">
+                                      <span
+                                        className={`font-mono font-bold ${
+                                          isValidA1 ? 'text-slate-900' : 'text-slate-500'
+                                        }`}
+                                      >
+                                        {row.productCode || '—'}
+                                      </span>
+                                      {row.productCode && (isValidA1 || row.existsInCatalog) && (
+                                        <span
+                                          className={`inline-flex self-start px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                            row.existsInCatalog
+                                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                              : 'bg-blue-50 text-[#14539E] border border-blue-200'
+                                          }`}
+                                        >
+                                          {row.existsInCatalog
+                                            ? 'Đã có trong DM'
+                                            : 'Mã mới'}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="px-2 py-2 border-r border-slate-100 text-[11px] whitespace-nowrap">
+                                    {isValidA1 || row.existsInCatalog ? (
+                                      <>
+                                        <div className="font-semibold text-slate-700">
+                                          {row.lineName || '—'}
+                                        </div>
+                                        <div className="text-slate-500">
+                                          {row.customerShortName || '—'}
+                                        </div>
+                                      </>
+                                    ) : (
+                                      <span className="text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                  <td className="px-2 py-1.5 border-r border-slate-100">
+                                    {isValidA1 && !row.existsInCatalog ? (
+                                      <input
+                                        type="text"
+                                        aria-label={`Tên hàng dòng ${row.rowNumber}`}
+                                        value={displayName}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPasteRowEdits((prev) => ({
+                                            ...prev,
+                                            [row.rowNumber]: {
+                                              ...prev[row.rowNumber],
+                                              productName: val,
+                                            },
+                                          }));
+                                        }}
+                                        className="w-full h-7 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14539E]"
+                                      />
+                                    ) : (
+                                      <span className="text-slate-700">
+                                        {displayName || '—'}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-2 py-1.5 border-r border-slate-100">
+                                    {isValidA1 && !row.existsInCatalog ? (
+                                      <input
+                                        type="text"
+                                        aria-label={`Quy cách dòng ${row.rowNumber}`}
+                                        value={displaySpec}
+                                        onChange={(e) => {
+                                          const val = e.target.value;
+                                          setPasteRowEdits((prev) => ({
+                                            ...prev,
+                                            [row.rowNumber]: {
+                                              ...prev[row.rowNumber],
+                                              specification: val,
+                                            },
+                                          }));
+                                        }}
+                                        className="w-full h-7 px-2 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-[#14539E]"
+                                      />
+                                    ) : (
+                                      <span className="text-slate-600">
+                                        {displaySpec || '—'}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-2 py-2 text-center border-r border-slate-100 font-mono">
+                                    <span
+                                      className={`inline-block px-1.5 py-0.5 rounded text-[10.5px] font-bold ${
+                                        isValidA1
+                                          ? 'bg-emerald-100 text-emerald-800'
+                                          : isSkipped
+                                          ? 'bg-amber-100 text-amber-800'
+                                          : 'bg-rose-100 text-rose-700'
+                                      }`}
+                                    >
+                                      {row.versionRaw || '—'}
+                                    </span>
+                                  </td>
+                                  <td className="px-2 py-2 text-center font-mono text-[11px] border-r border-slate-100 whitespace-nowrap">
+                                    {row.isoDate
+                                      ? formatStDateVN(row.isoDate)
+                                      : row.dateRaw || '—'}
+                                  </td>
+                                  <td className="px-2.5 py-2 text-[11px]">
+                                    {isValidA1 ? (
+                                      <span className="text-emerald-700 font-semibold">
+                                        {row.existsInCatalog
+                                          ? 'Hợp lệ (A1) • Cập nhật tiến độ'
+                                          : 'Hợp lệ (A1) • Tạo mới & tiến độ'}
+                                      </span>
+                                    ) : isSkipped ? (
+                                      <span className="text-amber-800 font-medium">
+                                        {row.skipOrErrorReason}
+                                      </span>
+                                    ) : (
+                                      <span className="text-rose-700 font-medium">
+                                        {row.skipOrErrorReason}
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Footer */}
           <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
-            <div>
+            <div className="flex items-center gap-2 flex-wrap">
               {onOpenImport && (
                 <button
                   type="button"
@@ -542,6 +1073,32 @@ export const StNewProductQuickCreateModal: React.FC<
                   <span>Nhập từ file</span>
                 </button>
               )}
+              <button
+                type="button"
+                disabled={isSaving}
+                data-testid="st-quick-create-paste-toggle-btn"
+                onClick={() => {
+                  setFormError(null);
+                  setMode((prev) => (prev === 'single' ? 'paste' : 'single'));
+                }}
+                className={`h-9 px-3 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 ${
+                  mode === 'paste'
+                    ? 'border-[#14539E] bg-[#14539E] text-white'
+                    : 'border-[#14539E]/35 bg-white hover:bg-[#14539E] text-[#14539E] hover:text-white'
+                }`}
+              >
+                {mode === 'paste' ? (
+                  <>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Nhập từng mã</span>
+                  </>
+                ) : (
+                  <>
+                    <ClipboardPaste className="w-3.5 h-3.5" />
+                    <span>Dán văn bản (Paste)</span>
+                  </>
+                )}
+              </button>
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -552,19 +1109,37 @@ export const StNewProductQuickCreateModal: React.FC<
               >
                 Hủy
               </button>
-              <button
-                type="submit"
-                disabled={isSaving}
-                data-testid="st-quick-create-save-btn"
-                className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                {isSaving ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Check className="w-3.5 h-3.5" />
-                )}
-                <span>Lưu mã hàng mới</span>
-              </button>
+              {mode === 'paste' ? (
+                <button
+                  type="submit"
+                  disabled={isSaving || parsedPaste.summary.validA1Count === 0}
+                  data-testid="st-paste-save-btn"
+                  className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    Lưu {formatNumberVN(parsedPaste.summary.validA1Count)} mã đơn giá mới (A1)
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={isSaving}
+                  data-testid="st-quick-create-save-btn"
+                  className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>Lưu mã hàng mới</span>
+                </button>
+              )}
             </div>
           </div>
         </form>
