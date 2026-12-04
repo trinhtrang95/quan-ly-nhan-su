@@ -25,9 +25,11 @@ import {
   Palette,
   Layers,
   Sparkles,
+  HardDrive,
 } from 'lucide-react';
 import { CompanyOrgStructureTab } from './settings/CompanyOrgStructureTab';
 import { AiSettingsTab } from './settings/AiSettingsTab';
+import { R2StorageSettingsTab } from './settings/R2StorageSettingsTab';
 import { StGeneralSetupTab } from './stWork/StGeneralSetupTab';
 import {
   ViewModeSwitcherBar,
@@ -75,6 +77,7 @@ export type SettingsSubTab =
   | 'accounts'
   | 'backup'
   | 'ai_settings'
+  | 'r2_storage'
   | 'st_lines'
   | 'st_customers';
 
@@ -126,6 +129,7 @@ const SUB_TABS: {
   { id: 'accounts', label: 'Tài khoản & Phân quyền', icon: UsersRound },
   { id: 'backup', label: 'Quản trị & Sao lưu Dữ liệu', icon: Database },
   { id: 'ai_settings', label: 'Cài đặt AI', icon: Sparkles },
+  { id: 'r2_storage', label: 'Lưu trữ ảnh R2', icon: HardDrive },
 ];
 
 const ST_SETTINGS_TABS: {
@@ -524,7 +528,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       {/* Scrollable Settings Content */}
       <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
         {/* Thẻ Cấu hình Ứng dụng Desktop / Mobile (PWA), Màu giao diện & Công cụ Đồng bộ Cloud */}
-        {activeSubTab !== 'ai_settings' && (
+        {activeSubTab !== 'ai_settings' && activeSubTab !== 'r2_storage' && (
           <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4">
           <div className="space-y-3">
           {/* KHỐI "GIAO DIỆN & HIỂN THỊ" (APPEARANCE: MÀU GIAO DIỆN + MẬT ĐỘ DỮ LIỆU) */}
@@ -1764,6 +1768,10 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
 
       {activeSubTab === 'ai_settings' && (
         <AiSettingsTab onShowToast={onShowToast} />
+      )}
+
+      {activeSubTab === 'r2_storage' && (
+        <R2StorageSettingsTab onShowToast={onShowToast} />
       )}
 
       {activeSubTab === 'st_lines' && (

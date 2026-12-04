@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ClipboardCheck,
+  ImagePlus,
   Loader2,
   Pencil,
   X,
@@ -18,7 +19,12 @@ import {
   StChangeRequestStatus,
   StProduct,
 } from '../../utils/stWorkLogic';
-import { updateStChangeRequest } from '../../services/stWorkService';
+import { uploadImageToCloudflareR2 } from '../../services/externalImageStorage';
+import {
+  updateStChangeRequest,
+  updateStChangeRequestAttachment,
+} from '../../services/stWorkService';
+import { ChangeRequestImageDropzone } from './ChangeRequestImageDropzone';
 
 export function formatStChangeRequestError(err: unknown): string {
   if (err instanceof Error && err.message.trim()) {
@@ -211,6 +217,7 @@ export const StChangeRequestStatusModal: React.FC<
         processed_at: processedAt.trim() || null,
         applied_version: appliedVersion.trim() || null,
         notes: notes.trim() || null,
+        attachment_url: request.attachment_url ?? null,
       });
       await onSaved();
       onShowToast?.('Đã cập nhật tình trạng xử lý phiếu yêu cầu.');
@@ -462,11 +469,20 @@ export const StChangeRequestEditModal: React.FC<
   const [processedAt, setProcessedAt] = useState('');
   const [appliedVersion, setAppliedVersion] = useState('');
   const [notes, setNotes] = useState('');
+  const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [uploadStatusText, setUploadStatusText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const lastRequestIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!request) return;
+    if (!request) {
+      lastRequestIdRef.current = null;
+      return;
+    }
+    if (lastRequestIdRef.current === request.id) return;
+    lastRequestIdRef.current = request.id;
     setRequestCode(request.request_code || '');
     setReceivedAt(request.received_at || getLocalIsoDateToday());
     setDepartment(request.department || departmentOptions[0] || '');
@@ -479,6 +495,9 @@ export const StChangeRequestEditModal: React.FC<
     setProcessedAt(request.processed_at || '');
     setAppliedVersion(request.applied_version || '');
     setNotes(request.notes || '');
+    setAttachmentUrl(request.attachment_url ?? null);
+    setAttachmentFile(null);
+    setUploadStatusText('');
     setErrorMsg('');
   }, [request, departmentOptions]);
 
@@ -505,6 +524,16 @@ export const StChangeRequestEditModal: React.FC<
     setIsSaving(true);
     setErrorMsg('');
     try {
+      let nextAttachmentUrl = attachmentUrl;
+      if (attachmentFile) {
+        setUploadStatusText('Đang nén & tải ảnh lên Cloudflare R2...');
+        const uploaded = await uploadImageToCloudflareR2(attachmentFile, {
+          folder: 'st-change-requests',
+        });
+        nextAttachmentUrl = uploaded.url;
+      }
+
+      setUploadStatusText('Đang lưu thay đổi...');
       await updateStChangeRequest(request.id, {
         request_code: requestCode.trim() || null,
         received_at: receivedAt || getLocalIsoDateToday(),
@@ -518,6 +547,7 @@ export const StChangeRequestEditModal: React.FC<
         processed_at: processedAt.trim() || null,
         applied_version: appliedVersion.trim() || null,
         notes: notes.trim() || null,
+        attachment_url: nextAttachmentUrl ?? null,
       });
       await onSaved();
       onShowToast?.('Đã lưu chỉnh sửa hạng mục phiếu yêu cầu.');
@@ -528,6 +558,7 @@ export const StChangeRequestEditModal: React.FC<
       onShowToast?.(msg);
     } finally {
       setIsSaving(false);
+      setUploadStatusText('');
     }
   };
 
@@ -748,6 +779,20 @@ export const StChangeRequestEditModal: React.FC<
             />
           </div>
 
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+            <ChangeRequestImageDropzone
+              pendingFile={attachmentFile}
+              existingUrl={attachmentUrl}
+              disabled={isSaving}
+              isActive={Boolean(request)}
+              compact
+              dataTestIdPrefix="st-cr-edit-image"
+              onFileSelect={(file) => setAttachmentFile(file)}
+              onClearExisting={() => setAttachmentUrl(null)}
+              onError={(msg) => setErrorMsg(msg)}
+            />
+          </div>
+
           {errorMsg && (
             <div
               role="alert"
@@ -775,7 +820,150 @@ export const StChangeRequestEditModal: React.FC<
             className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>Lưu thay đổi</span>
+            <span>{isSaving && uploadStatusText ? uploadStatusText : 'Lưu thay đổi'}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+// ==========================================
+// Quick Attach Image Modal (for dimmed table button)
+// ==========================================
+
+export interface StChangeRequestQuickAttachModalProps {
+  request: StChangeRequest | null;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+  onShowToast?: (message: string) => void;
+}
+
+export const StChangeRequestQuickAttachModal: React.FC<
+  StChangeRequestQuickAttachModalProps
+> = ({ request, onClose, onSaved, onShowToast }) => {
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    if (!request) return;
+    setAttachmentFile(null);
+    setErrorMsg('');
+  }, [request]);
+
+  if (!request) return null;
+
+  const handleUploadAndAttach = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!attachmentFile) {
+      setErrorMsg('Vui lòng dán (Ctrl+V), kéo thả hoặc chọn ảnh phiếu yêu cầu.');
+      return;
+    }
+    setIsUploading(true);
+    setErrorMsg('');
+    try {
+      const uploaded = await uploadImageToCloudflareR2(attachmentFile, {
+        folder: 'st-change-requests',
+      });
+      await updateStChangeRequestAttachment(request.id, uploaded.url);
+      await onSaved();
+      onShowToast?.('Đã nén & gán ảnh phiếu yêu cầu lên Cloudflare R2.');
+      onClose();
+    } catch (err) {
+      const msg = formatStChangeRequestError(err);
+      setErrorMsg(msg);
+      onShowToast?.(msg);
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Gán nhanh ảnh phiếu yêu cầu"
+      data-testid="st-cr-quick-attach-modal"
+      className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+    >
+      <form
+        onSubmit={(e) => void handleUploadAndAttach(e)}
+        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
+      >
+        <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-lg bg-[#14539E]/10 text-[#14539E] flex items-center justify-center shrink-0">
+              <ImagePlus className="w-4 h-4" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-bold text-slate-900 truncate">
+                Gán ảnh phiếu yêu cầu
+              </h3>
+              <p className="text-[11px] text-slate-500 font-mono truncate">
+                {request.request_code || 'Phiếu YC'} ·{' '}
+                {request.product_code || '—'} · {formatStDateVN(request.received_at)}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng cửa sổ gán ảnh"
+            className="w-8 h-8 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100 inline-flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-3 text-xs">
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 leading-relaxed">
+            <strong className="text-slate-600">Nội dung YC:</strong>{' '}
+            {request.content}
+          </div>
+
+          <ChangeRequestImageDropzone
+            pendingFile={attachmentFile}
+            existingUrl={request.attachment_url ?? null}
+            disabled={isUploading}
+            isActive={Boolean(request)}
+            dataTestIdPrefix="st-cr-quick-attach-image"
+            onFileSelect={(file) => setAttachmentFile(file)}
+            onError={(msg) => setErrorMsg(msg)}
+          />
+
+          {errorMsg && (
+            <div
+              role="alert"
+              data-testid="st-cr-quick-attach-error"
+              className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={isUploading}
+            onClick={onClose}
+            className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={isUploading || !attachmentFile}
+            data-testid="st-cr-quick-attach-save-btn"
+            className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            {isUploading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            <span>
+              {isUploading ? 'Đang tải lên R2...' : 'Tải lên & Gán ảnh'}
+            </span>
           </button>
         </div>
       </form>

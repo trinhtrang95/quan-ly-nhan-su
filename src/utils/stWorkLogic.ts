@@ -297,6 +297,7 @@ export interface StChangeRequest {
   processed_at: string | null;
   applied_version: string | null;
   notes: string | null;
+  attachment_url?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -1413,6 +1414,21 @@ export function normalizeChangeRequestProcessStage(raw: unknown): string | null 
   return stageMap[upper] || upper;
 }
 
+function normalizePublicAttachmentUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeStChangeRequestRow(
   row: Record<string, unknown>
 ): StChangeRequest {
@@ -1446,6 +1462,7 @@ export function normalizeStChangeRequestRow(
         ? row.applied_version.trim()
         : null,
     notes: typeof row.notes === 'string' && row.notes.trim() ? row.notes.trim() : null,
+    attachment_url: normalizePublicAttachmentUrl(row.attachment_url),
     created_at:
       typeof row.created_at === 'string' && row.created_at ? row.created_at : nowIso,
     updated_at:

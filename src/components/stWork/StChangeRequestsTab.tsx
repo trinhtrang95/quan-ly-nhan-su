@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
+  Image as ImageIcon,
   Loader2,
   Pencil,
   Plus,
@@ -35,11 +36,14 @@ import {
   mergeCompanyDepartmentOptions,
   mergeGroupOptions,
 } from '../../services/stWorkService';
+import { isValidPublicImageUrl } from '../../services/externalImageStorage';
+import { LightboxModal } from '../LightboxModal';
 import { StChangeRequestCreateModal } from './StChangeRequestCreateModal';
 import { StChangeRequestImportModal } from './StChangeRequestImportModal';
 import {
   formatStChangeRequestError,
   StChangeRequestEditModal,
+  StChangeRequestQuickAttachModal,
   StChangeRequestStatusModal,
 } from './StChangeRequestModals';
 import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
@@ -97,6 +101,13 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
     useState<StChangeRequest | null>(null);
   const [editModalTarget, setEditModalTarget] =
     useState<StChangeRequest | null>(null);
+  const [quickAttachTarget, setQuickAttachTarget] =
+    useState<StChangeRequest | null>(null);
+  const [previewImageTarget, setPreviewImageTarget] = useState<{
+    url: string;
+    title: string;
+    subtitle: string;
+  } | null>(null);
 
   // Row delete confirmation & error banner
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -602,7 +613,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                 <th className="px-1.5 py-2 w-[110px] border-r border-b border-slate-200 whitespace-nowrap">
                   GHI CHÚ
                 </th>
-                <th className="px-1 py-2 w-[82px] text-center border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1 py-2 w-[108px] text-center border-b border-slate-200 whitespace-nowrap">
                   THAO TÁC
                 </th>
               </tr>
@@ -738,6 +749,51 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                         </div>
                       ) : (
                         <div className="inline-flex items-center justify-center gap-1">
+                          {(() => {
+                            const hasAttachment = isValidPublicImageUrl(
+                              req.attachment_url
+                            );
+                            return (
+                              <button
+                                type="button"
+                                data-testid={`st-cr-action-image-${req.id}`}
+                                onClick={() => {
+                                  if (hasAttachment && req.attachment_url) {
+                                    setPreviewImageTarget({
+                                      url: req.attachment_url,
+                                      title: `Phiếu yêu cầu ${
+                                        req.request_code ||
+                                        req.product_code ||
+                                        ''
+                                      }`.trim(),
+                                      subtitle: `${req.department || '—'} · ${formatStDateVN(
+                                        req.received_at
+                                      )} · ${req.product_code || 'ALL MODEL'}`,
+                                    });
+                                  } else {
+                                    setQuickAttachTarget(req);
+                                  }
+                                }}
+                                title={
+                                  hasAttachment
+                                    ? 'Xem ảnh phiếu yêu cầu'
+                                    : 'Chưa có ảnh — bấm để gán nhanh ảnh phiếu'
+                                }
+                                aria-label={
+                                  hasAttachment
+                                    ? 'Xem ảnh phiếu yêu cầu'
+                                    : 'Gán nhanh ảnh phiếu yêu cầu'
+                                }
+                                className={`w-6 h-6 rounded-md border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                                  hasAttachment
+                                    ? 'border-[#14539E]/40 bg-blue-50/70 text-[#14539E] hover:bg-[#14539E] hover:text-white'
+                                    : 'border-slate-200 bg-white text-slate-500 opacity-30 hover:opacity-80 hover:border-[#14539E] hover:text-[#14539E]'
+                                }`}
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })()}
                           <button
                             type="button"
                             data-testid={`st-cr-action-status-${req.id}`}
@@ -822,6 +878,22 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
         onClose={() => setEditModalTarget(null)}
         onSaved={onRefresh}
         onShowToast={onShowToast}
+      />
+
+      {/* Quick Attach Image Modal */}
+      <StChangeRequestQuickAttachModal
+        request={quickAttachTarget}
+        onClose={() => setQuickAttachTarget(null)}
+        onSaved={onRefresh}
+        onShowToast={onShowToast}
+      />
+
+      {/* Lightbox Image Preview Modal */}
+      <LightboxModal
+        imageUrl={previewImageTarget?.url || null}
+        title={previewImageTarget?.title || 'Ảnh phiếu yêu cầu'}
+        subtitle={previewImageTarget?.subtitle}
+        onClose={() => setPreviewImageTarget(null)}
       />
     </div>
   );

@@ -1,4 +1,5 @@
 import { getOvertimeSupabaseClient, overtimeSupabase } from './supabaseClient';
+import { sanitizePublicImageUrl } from './externalImageStorage';
 import {
   encodeStepsIntoNotes,
   extractEncodedStepsFromNotes,
@@ -1518,6 +1519,7 @@ export interface StChangeRequestWriteInput {
   processed_at?: string | null;
   applied_version?: string | null;
   notes?: string | null;
+  attachment_url?: string | null;
 }
 
 function buildChangeRequestPayload(
@@ -1529,7 +1531,7 @@ function buildChangeRequestPayload(
   if (!cleanDept || !cleanContent) {
     throw new Error('Vui lòng chọn Bộ phận YC và nhập Nội dung yêu cầu thay đổi.');
   }
-  return {
+  const payload: Record<string, unknown> = {
     request_code: input.request_code?.trim() || null,
     department: cleanDept,
     assigned_group: input.assigned_group?.trim() || 'ST',
@@ -1544,6 +1546,12 @@ function buildChangeRequestPayload(
     notes: input.notes?.trim() || null,
     updated_at: nowIso,
   };
+  if (input.attachment_url !== undefined) {
+    payload.attachment_url = input.attachment_url
+      ? sanitizePublicImageUrl(input.attachment_url)
+      : null;
+  }
+  return payload;
 }
 
 export async function createStChangeRequest(
@@ -1610,6 +1618,35 @@ export async function updateStChangeRequest(
   );
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không tìm thấy Phiếu yêu cầu cần cập nhật.');
+  }
+  return normalizeStChangeRequestRow(rows[0]);
+}
+
+export async function updateStChangeRequestAttachment(
+  id: string,
+  attachmentUrl: string | null
+): Promise<StChangeRequest> {
+  if (!id) {
+    throw new Error('Thiếu mã bản ghi (id) để cập nhật ảnh phiếu yêu cầu.');
+  }
+  const cleanUrl = attachmentUrl ? sanitizePublicImageUrl(attachmentUrl) : null;
+  if (attachmentUrl && !cleanUrl) {
+    throw new Error('Đường dẫn ảnh phiếu yêu cầu không hợp lệ.');
+  }
+  const nowIso = new Date().toISOString();
+  const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+    `st_change_requests?id=eq.${encodeURIComponent(id)}&select=*`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        attachment_url: cleanUrl,
+        updated_at: nowIso,
+      }),
+    }
+  );
+  if (!Array.isArray(rows) || !rows[0]) {
+    throw new Error('Không tìm thấy Phiếu yêu cầu cần gán ảnh.');
   }
   return normalizeStChangeRequestRow(rows[0]);
 }

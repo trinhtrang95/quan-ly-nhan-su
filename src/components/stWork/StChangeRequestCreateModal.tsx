@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -19,7 +19,9 @@ import {
   StProduct,
 } from '../../utils/stWorkLogic';
 import { createCompanyDepartment } from '../../utils/companyDepartmentsService';
+import { uploadImageToCloudflareR2 } from '../../services/externalImageStorage';
 import { batchCreateStChangeRequests } from '../../services/stWorkService';
+import { ChangeRequestImageDropzone } from './ChangeRequestImageDropzone';
 import {
   formatStChangeRequestError,
   ProductCodeCombobox,
@@ -83,11 +85,19 @@ export const StChangeRequestCreateModal: React.FC<
   const [newDeptName, setNewDeptName] = useState('');
   const [isAddingDept, setIsAddingDept] = useState(false);
 
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadStatusText, setUploadStatusText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     const today = getLocalIsoDateToday();
     setReceivedAt(today);
     setRequestCode(generateNextRequestCode(existingRequests, today));
@@ -100,6 +110,8 @@ export const StChangeRequestCreateModal: React.FC<
     );
     setAssignedGroup(groupOptions.includes('ST') ? 'ST' : groupOptions[0] || 'ST');
     setItems([createEmptyDraftItem()]);
+    setAttachmentFile(null);
+    setUploadStatusText('');
     setShowAddDept(false);
     setNewDeptName('');
     setErrorMsg('');
@@ -199,6 +211,16 @@ export const StChangeRequestCreateModal: React.FC<
     setIsSubmitting(true);
     setErrorMsg('');
     try {
+      let attachmentUrl: string | null = null;
+      if (attachmentFile) {
+        setUploadStatusText('Đang nén & tải ảnh lên Cloudflare R2...');
+        const uploaded = await uploadImageToCloudflareR2(attachmentFile, {
+          folder: 'st-change-requests',
+        });
+        attachmentUrl = uploaded.url;
+      }
+
+      setUploadStatusText('Đang lưu phiếu yêu cầu...');
       await batchCreateStChangeRequests(
         items.map((it) => ({
           request_code: effectiveCode,
@@ -213,6 +235,7 @@ export const StChangeRequestCreateModal: React.FC<
           processed_at: null,
           applied_version: null,
           notes: it.notes.trim() || null,
+          attachment_url: attachmentUrl,
         }))
       );
       await onCreated();
@@ -226,6 +249,7 @@ export const StChangeRequestCreateModal: React.FC<
       onShowToast?.(msg);
     } finally {
       setIsSubmitting(false);
+      setUploadStatusText('');
     }
   };
 
@@ -386,6 +410,19 @@ export const StChangeRequestCreateModal: React.FC<
                   ))}
                 </select>
               </div>
+            </div>
+
+            <div className="pt-1">
+              <ChangeRequestImageDropzone
+                pendingFile={attachmentFile}
+                existingUrl={null}
+                disabled={isSubmitting}
+                isActive={isOpen}
+                compact
+                dataTestIdPrefix="st-cr-create-image"
+                onFileSelect={(file) => setAttachmentFile(file)}
+                onError={(msg) => setErrorMsg(msg)}
+              />
             </div>
           </section>
 
@@ -596,7 +633,9 @@ export const StChangeRequestCreateModal: React.FC<
             >
               {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>
-                Lưu phiếu ({formatNumberVN(items.length)} hạng mục)
+                {isSubmitting && uploadStatusText
+                  ? uploadStatusText
+                  : `Lưu phiếu (${formatNumberVN(items.length)} hạng mục)`}
               </span>
             </button>
           </div>

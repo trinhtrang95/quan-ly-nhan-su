@@ -3,6 +3,7 @@ import {
   formatKpiNumberVN,
   KpiPeriodMode,
   WorkHoursAllocationResult,
+  WorkHoursBreakdownRow,
   WorkHoursThresholds,
 } from './departmentKpiLogic';
 
@@ -15,7 +16,25 @@ export interface DepartmentKpiExportParams {
   departmentFilter: string;
   thresholds: WorkHoursThresholds;
   allocation: WorkHoursAllocationResult;
+  chartPngBase64?: string;
 }
+
+export interface ExcelChartBoxLayout {
+  width: number;
+  height: number;
+  colTotalPx: number;
+  rowTotalPx: number;
+  marginPx: number;
+  tlCol: number;
+  tlRow: number;
+}
+
+const CHART_MARGIN_PX = 4;
+const EMU_PER_PIXEL_AT_96_DPI = 9525;
+const CHART_RETINA_SCALE = 2;
+const CHART_COLOR_ADMIN = '#14539E';
+const CHART_COLOR_OT150 = '#F59E0B';
+const CHART_COLOR_OT200 = '#E11D48';
 
 const BRAND_NAVY_ARGB = 'FF0B4F9F';
 const TOTAL_ROW_FILL_ARGB = 'FFE8F1FA';
@@ -133,6 +152,307 @@ function buildSubtitleText(params: DepartmentKpiExportParams): string {
     ? formatIsoToDDMMYYYY(allocation.effectiveAdminEndDate)
     : 'Chưa có ngày hoàn tất';
   return `Nhóm: ${groupText}  •  Kỳ: ${rangeText}  •  Tính đến hết: ${cutoffText}  •  Tổng nhân sự: ${allocation.overall.employeeCount}`;
+}
+
+export function excelColWidthToPixels(charWidth?: number): number {
+  const w = Number.isFinite(charWidth) && (charWidth ?? 0) > 0 ? (charWidth as number) : 8.43;
+  return Math.floor(w * 7 + 5);
+}
+
+export function excelRowHeightToPixels(points?: number): number {
+  const pt = Number.isFinite(points) && (points ?? 0) > 0 ? (points as number) : 15;
+  return (pt * 96) / 72;
+}
+
+export function computeSummaryChartBox(
+  worksheet: ExcelJS.Worksheet,
+  marginPx = CHART_MARGIN_PX
+): ExcelChartBoxLayout {
+  let colTotalPx = 0;
+  for (let c = 5; c <= 9; c += 1) {
+    colTotalPx += excelColWidthToPixels(worksheet.getColumn(c).width);
+  }
+
+  let rowTotalPt = 0;
+  for (let r = 4; r <= 9; r += 1) {
+    const h = worksheet.getRow(r).height;
+    rowTotalPt += Number.isFinite(h) && (h ?? 0) > 0 ? (h as number) : 15;
+  }
+  const rowTotalPx = Math.round(excelRowHeightToPixels(rowTotalPt));
+
+  const width = Math.max(200, colTotalPx - marginPx * 2);
+  const height = Math.max(120, rowTotalPx - marginPx * 2);
+
+  // ExcelJS Anchor converts fractional col/row offsets using (width*10000) / (height*10000) EMU
+  const colEWidth = worksheet.getColumn(5).width || 15;
+  const row4Height = worksheet.getRow(4).height || 22;
+  const marginEmu = marginPx * EMU_PER_PIXEL_AT_96_DPI;
+
+  return {
+    width,
+    height,
+    colTotalPx,
+    rowTotalPx,
+    marginPx,
+    tlCol: 4 + (marginEmu + 0.5) / (colEWidth * 10000),
+    tlRow: 3 + (marginEmu + 0.5) / (row4Height * 10000),
+  };
+}
+
+export function resolveChartSegmentLabel(
+  segWidthPx: number,
+  pct: number,
+  hours: number
+): string | null {
+  if (!Number.isFinite(pct) || pct <= 0 || segWidthPx < 32) {
+    return null;
+  }
+  const pctStr = `${formatKpiNumberVN(pct, 1)}%`;
+  if (segWidthPx >= 75) {
+    return `${pctStr} (${formatKpiNumberVN(hours, 1)}h)`;
+  }
+  return pctStr;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function truncateCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  const ellipsis = '…';
+  let trimmed = text;
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}${ellipsis}`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return `${trimmed}${ellipsis}`;
+}
+
+export function renderDepartmentKpiChartPngBase64(
+  byDepartment: WorkHoursBreakdownRow[],
+  box: Pick<ExcelChartBoxLayout, 'width' | 'height'>
+): string | null {
+  if (typeof document === 'undefined') return null;
+
+  const { width, height } = box;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(width * CHART_RETINA_SCALE);
+  canvas.height = Math.round(height * CHART_RETINA_SCALE);
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.scale(CHART_RETINA_SCALE, CHART_RETINA_SCALE);
+
+  const fontFamily = 'Arial, "Segoe UI", system-ui, -apple-system, sans-serif';
+
+  // White card background with crisp subtle border
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRectPath(ctx, 0.5, 0.5, width - 1, height - 1, 6);
+  ctx.fill();
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const padX = 12;
+  const padTop = 9;
+  const headerBottomY = padTop + 20;
+
+  // Title (top-left)
+  ctx.font = `700 10px ${fontFamily}`;
+  ctx.fillStyle = '#0B4F9F';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('PHÂN BỔ TỶ LỆ QUỸ GIỜ THEO NHÓM', padX, padTop + 9);
+
+  // Legend (top-right)
+  const legendItems = [
+    { label: 'Hành chính', color: CHART_COLOR_ADMIN },
+    { label: 'TC 150%', color: CHART_COLOR_OT150 },
+    { label: 'TC 200%', color: CHART_COLOR_OT200 },
+  ];
+  ctx.font = `600 9.5px ${fontFamily}`;
+  const squareSize = 8;
+  const squareLabelGap = 4;
+  const itemGap = 11;
+
+  const itemWidths = legendItems.map(
+    (item) => squareSize + squareLabelGap + ctx.measureText(item.label).width
+  );
+  const totalLegendWidth =
+    itemWidths.reduce((sum, w) => sum + w, 0) + itemGap * (legendItems.length - 1);
+
+  let legendX = width - padX - totalLegendWidth;
+  const legendCenterY = padTop + 9;
+
+  legendItems.forEach((item, idx) => {
+    ctx.fillStyle = item.color;
+    drawRoundedRectPath(ctx, legendX, legendCenterY - squareSize / 2, squareSize, squareSize, 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#334155';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(item.label, legendX + squareSize + squareLabelGap, legendCenterY);
+
+    legendX += itemWidths[idx] + itemGap;
+  });
+
+  // Hairline divider under header
+  ctx.beginPath();
+  ctx.moveTo(padX, headerBottomY);
+  ctx.lineTo(width - padX, headerBottomY);
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const rowsTop = headerBottomY + 5;
+  const rowsBottom = height - 7;
+  const availH = Math.max(40, rowsBottom - rowsTop);
+
+  if (byDepartment.length === 0) {
+    ctx.font = `400 11px ${fontFamily}`;
+    ctx.fillStyle = '#94A3B8';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Chưa có dữ liệu tỷ lệ theo nhóm', width / 2, rowsTop + availH / 2);
+    return canvas.toDataURL('image/png');
+  }
+
+  const count = byDepartment.length;
+  const rowPitch = Math.min(28, availH / count);
+  const barH = Math.max(12, Math.min(20, Math.floor(rowPitch * 0.74)));
+  const blockH = rowPitch * count;
+  const startY = rowsTop + (availH - blockH) / 2;
+
+  const labelColW = 104;
+  const labelBarGap = 10;
+  const barX = padX + labelColW + labelBarGap;
+  const barW = Math.max(120, width - padX - barX);
+
+  byDepartment.forEach((dept, idx) => {
+    const rowCenterY = startY + idx * rowPitch + rowPitch / 2;
+    const barY = Math.round(rowCenterY - barH / 2);
+
+    // Group label (right-aligned for clean axis alignment against bar)
+    ctx.font = `700 11px ${fontFamily}`;
+    ctx.fillStyle = '#1E293B';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const labelText = truncateCanvasText(ctx, dept.label, labelColW);
+    ctx.fillText(labelText, padX + labelColW, rowCenterY);
+
+    // Bar track
+    ctx.save();
+    drawRoundedRectPath(ctx, barX, barY, barW, barH, 4);
+    ctx.fillStyle = '#F1F5F9';
+    ctx.fill();
+    ctx.clip();
+
+    if (dept.totalHours > 0) {
+      const r100 = dept.adminHours > 0 ? dept.adminHours / dept.totalHours : 0;
+      const r150 = dept.ot150Hours > 0 ? dept.ot150Hours / dept.totalHours : 0;
+      const r200 = dept.ot200Hours > 0 ? dept.ot200Hours / dept.totalHours : 0;
+
+      const w100 = r100 * barW;
+      const w150 = r200 === 0 && r150 > 0 ? Math.max(0, barW - w100) : r150 * barW;
+      const w200 = r200 > 0 ? Math.max(0, barW - w100 - w150) : 0;
+
+      const segments = [
+        {
+          w: w100,
+          color: CHART_COLOR_ADMIN,
+          pct: dept.adminPct,
+          hours: dept.adminHours,
+        },
+        {
+          w: w150,
+          color: CHART_COLOR_OT150,
+          pct: dept.ot150Pct,
+          hours: dept.ot150Hours,
+        },
+        {
+          w: w200,
+          color: CHART_COLOR_OT200,
+          pct: dept.ot200Pct,
+          hours: dept.ot200Hours,
+        },
+      ].filter((seg) => seg.w > 0.05);
+
+      let cursorX = barX;
+      segments.forEach((seg, segIdx) => {
+        ctx.fillStyle = seg.color;
+        ctx.fillRect(cursorX, barY, seg.w + 0.5, barH);
+
+        if (segIdx > 0) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+          ctx.fillRect(cursorX, barY, 1, barH);
+        }
+
+        const primaryLabel = resolveChartSegmentLabel(seg.w, seg.pct, seg.hours);
+        if (primaryLabel) {
+          const fontSize = barH <= 14 ? 8.5 : 9.5;
+          ctx.font = `700 ${fontSize}px ${fontFamily}`;
+          let textToDraw: string | null = primaryLabel;
+
+          // If full "59,2% (384h)" is wider than narrow ~75px segment, safely fall back to short "59,2%"
+          if (ctx.measureText(textToDraw).width > seg.w - 6) {
+            const shortLabel = `${formatKpiNumberVN(seg.pct, 1)}%`;
+            textToDraw =
+              ctx.measureText(shortLabel).width <= seg.w - 4 ? shortLabel : null;
+          }
+
+          if (textToDraw) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(textToDraw, cursorX + seg.w / 2, rowCenterY + 0.5);
+          }
+        }
+
+        cursorX += seg.w;
+      });
+    } else {
+      ctx.font = `400 9.5px ${fontFamily}`;
+      ctx.fillStyle = '#94A3B8';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Chưa phát sinh giờ', barX + barW / 2, rowCenterY);
+    }
+
+    ctx.restore();
+
+    if (dept.totalHours <= 0) {
+      drawRoundedRectPath(ctx, barX + 0.5, barY + 0.5, barW - 1, barH - 1, 4);
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  });
+
+  return canvas.toDataURL('image/png');
 }
 
 export async function buildDepartmentKpiWorkbook(
@@ -511,6 +831,25 @@ export async function buildDepartmentKpiWorkbook(
   summaryColWidths.forEach((w, idx) => {
     summarySheet.getColumn(idx + 1).width = w;
   });
+
+  // Nhúng biểu đồ thanh chồng ngang 100% (2x Retina) vào vùng trống E4:I9 bên phải Bảng A
+  const chartBox = computeSummaryChartBox(summarySheet);
+  const chartBase64 =
+    params.chartPngBase64 ?? renderDepartmentKpiChartPngBase64(byDepartment, chartBox);
+  if (chartBase64) {
+    const cleanBase64 = chartBase64.includes(',')
+      ? chartBase64.slice(chartBase64.indexOf(',') + 1)
+      : chartBase64;
+    const imageId = workbook.addImage({
+      base64: cleanBase64,
+      extension: 'png',
+    });
+    summarySheet.addImage(imageId, {
+      tl: { col: chartBox.tlCol, row: chartBox.tlRow },
+      ext: { width: chartBox.width, height: chartBox.height },
+      editAs: 'oneCell',
+    });
+  }
 
   // =========================================================================
   // SHEET 2: Chi_Tiet_Nhan_Su (Bố cục chuẩn 9 cột chi tiết từng nhân sự)

@@ -205,3 +205,60 @@ test('batchCreateStChangeRequests sends request_code, assigned_group, process_st
   assert.equal(created[1].status, 'Đã thay đổi');
   assert.equal(created[1].applied_version, 'A22');
 });
+
+test('batchCreateStChangeRequests and updateStChangeRequestAttachment store only valid public image URLs', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  let capturedBodies: unknown[] = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    _path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const parsed =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    capturedBodies.push(parsed);
+    if (Array.isArray(parsed)) {
+      return parsed.map((row, i) => ({
+        id: `cr-att-${i + 1}`,
+        ...row,
+      })) as unknown as T;
+    }
+    return [{ id: 'cr-att-1', ...(parsed as Record<string, unknown>) }] as unknown as T;
+  }) as typeof originalRequest;
+
+  const created = await stWorkService.batchCreateStChangeRequests([
+    {
+      request_code: 'YC-20261204-01',
+      department: 'Sản xuất',
+      content: 'Cập nhật định mức',
+      received_at: '2026-12-04',
+      product_code: '49013-029',
+      specification: 'EE4716',
+      status: 'Đang kiểm tra',
+      attachment_url: 'https://pub-demo.r2.dev/slips/yc-01.jpg',
+    },
+  ]);
+
+  assert.equal(created[0].attachment_url, 'https://pub-demo.r2.dev/slips/yc-01.jpg');
+
+  const updated = await stWorkService.updateStChangeRequestAttachment(
+    'cr-att-1',
+    'https://pub-demo.r2.dev/slips/yc-01-updated.webp'
+  );
+  assert.equal(
+    updated.attachment_url,
+    'https://pub-demo.r2.dev/slips/yc-01-updated.webp'
+  );
+  assert.equal(capturedBodies.length, 2);
+
+  await assert.rejects(() =>
+    stWorkService.updateStChangeRequestAttachment(
+      'cr-att-1',
+      'data:image/png;base64,AAA'
+    )
+  );
+});

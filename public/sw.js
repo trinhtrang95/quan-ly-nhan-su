@@ -18,9 +18,10 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
 
-  // Never cache Supabase REST/Storage/Auth calls or non-GET requests
+  // Never intercept cross-origin requests (e.g. R2 CDN images, Supabase, external fonts) or non-GET calls
   if (
     req.method !== 'GET' ||
+    url.origin !== self.location.origin ||
     url.hostname.includes('supabase.co') ||
     url.pathname.includes('/rest/v1/') ||
     url.pathname.includes('/storage/v1/')

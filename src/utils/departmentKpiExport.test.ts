@@ -4,6 +4,8 @@ import ExcelJS from 'exceljs';
 import {
   buildDepartmentKpiExportFileName,
   buildDepartmentKpiWorkbook,
+  computeSummaryChartBox,
+  resolveChartSegmentLabel,
 } from './departmentKpiExport';
 import {
   DEFAULT_WORK_HOURS_THRESHOLDS,
@@ -401,4 +403,56 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
   assert.equal(typeof ps1.getRow(6).getCell(3).value, 'number');
   assert.equal(ps1.getRow(9).getCell(3).formula, 'SUM(C6:C8)');
   assert.equal(ps1.getRow(15).getCell(9).numFmt, '#,##0.##');
+});
+
+test('resolveChartSegmentLabel applies >=75px full text, 32-74px pct-only, and <32px/0% hidden rules', () => {
+  assert.equal(resolveChartSegmentLabel(75, 59.2, 384), '59,2% (384h)');
+  assert.equal(resolveChartSegmentLabel(140, 70.6, 1564.5), '70,6% (1.564,5h)');
+  assert.equal(resolveChartSegmentLabel(74.9, 22.3, 120), '22,3%');
+  assert.equal(resolveChartSegmentLabel(32, 22.3, 120), '22,3%');
+  assert.equal(resolveChartSegmentLabel(31.9, 22.3, 120), null);
+  assert.equal(resolveChartSegmentLabel(120, 0, 0), null);
+});
+
+test('buildDepartmentKpiWorkbook embeds chart PNG inside E4:I9 with 4px margin and preserves round-trip', async () => {
+  const allocation = makeSampleAllocation();
+  const sample1x1PngBase64 =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+  const workbook = await buildDepartmentKpiWorkbook({
+    periodMode: 'week',
+    periodLabel: 'Tuần 48 (28/11 – 04/12)',
+    selectedYear: 2026,
+    selectedWeek: 48,
+    departmentFilter: 'ALL',
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    allocation,
+    chartPngBase64: sample1x1PngBase64,
+  });
+
+  const s1 = workbook.getWorksheet('Tong_Hop_KPI')!;
+  const box = computeSummaryChartBox(s1);
+  // Columns E..I widths [15, 14, 15, 14, 18] => 110+103+110+103+131 = 557px; minus 8px = 549px
+  assert.equal(box.colTotalPx, 557);
+  assert.equal(box.width, 549);
+  // Rows 4..9 heights [22, 34, 32, 32, 32, 32] = 184pt => 245px; minus 8px = 237px
+  assert.equal(box.rowTotalPx, 245);
+  assert.equal(box.height, 237);
+
+  const images = s1.getImages();
+  assert.equal(images.length, 1);
+  const img = images[0];
+  assert.equal(img.range.tl.nativeCol, 4); // Column E (0-based)
+  assert.equal(img.range.tl.nativeRow, 3); // Row 4 (0-based)
+  assert.equal(img.range.tl.nativeColOff, 4 * 9525);
+  assert.equal(img.range.tl.nativeRowOff, 4 * 9525);
+  assert.equal((img.range as unknown as { ext: { width: number; height: number } }).ext.width, 549);
+  assert.equal((img.range as unknown as { ext: { width: number; height: number } }).ext.height, 237);
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  const parsed = new ExcelJS.Workbook();
+  await parsed.xlsx.load(buffer);
+  const ps1 = parsed.getWorksheet('Tong_Hop_KPI')!;
+  assert.equal(ps1.getImages().length, 1);
+  assert.equal(ps1.getRow(6).getCell(3).value, 1564.5);
 });
