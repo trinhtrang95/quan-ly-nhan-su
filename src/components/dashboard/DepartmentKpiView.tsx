@@ -327,11 +327,17 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
       await exportDepartmentKpiToExcel({
         periodMode,
         periodLabel,
+        selectedYear,
+        selectedMonth,
+        selectedWeek,
         departmentFilter,
         thresholds: allocation.activeThresholds,
         allocation,
       });
       onShowToast?.(`Đã xuất tệp Excel KPI Bộ phận (${periodLabel}).`);
+    } catch (error) {
+      console.error('Export Department KPI failed:', error);
+      onShowToast?.('Không thể xuất file Excel KPI Bộ phận. Vui lòng thử lại.');
     } finally {
       setIsExporting(false);
     }
