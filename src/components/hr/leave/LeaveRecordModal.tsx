@@ -128,6 +128,8 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const wasOpenRef = useRef<boolean>(false);
+  const lastEditingIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -190,7 +192,18 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
   }, [employees, startDate, editingRecord?.employeeId]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      lastEditingIdRef.current = null;
+      return;
+    }
+    const currentEditingId = editingRecord?.id ?? null;
+    if (wasOpenRef.current && lastEditingIdRef.current === currentEditingId) {
+      return;
+    }
+    wasOpenRef.current = true;
+    lastEditingIdRef.current = currentEditingId;
+
     setErrorMsg('');
     setIsUploadingProof(false);
     setIsComboOpen(false);
@@ -251,6 +264,7 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
       setCompressedSizeKB(null);
       setPaperStatus('Chưa có');
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isOpen,
     editingRecord,
@@ -258,8 +272,6 @@ export const LeaveRecordModal: React.FC<LeaveRecordModalProps> = ({
     defaultMonth,
     defaultYear,
     defaultDate,
-    employees,
-    sortedEmployees,
   ]);
 
   if (!isOpen) return null;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileSpreadsheet,
@@ -31,6 +31,7 @@ import {
   DEFAULT_PAGE_SIZE,
   paginateItems,
 } from '../../../utils/paginationLogic';
+import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
 
 export interface OvertimeHoursReportViewProps {
   employees: Employee[];
@@ -71,26 +72,36 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
+  const onShowToastRef = useRef(onShowToast);
+  onShowToastRef.current = onShowToast;
+
   const loadForms = useCallback(
-    async (notify = false) => {
-      setIsLoading(true);
+    async (notify = false, silent = false) => {
+      if (!silent) {
+        setIsLoading(true);
+      }
       try {
         const res = await fetchOvertimeForms();
         setForms(res.forms);
         if (notify) {
-          onShowToast?.(
+          onShowToastRef.current?.(
             `Đã làm mới dữ liệu thống kê giờ tăng ca (${formatNumberVN(res.forms.length)} phiếu).`
           );
         }
       } finally {
-        setIsLoading(false);
+        if (!silent) {
+          setIsLoading(false);
+        }
       }
     },
-    [onShowToast]
+    []
   );
 
   useEffect(() => {
-    void loadForms(false);
+    void loadForms(false, false);
+    return subscribeToSyncDomain('overtime', () => {
+      void loadForms(false, true);
+    });
   }, [loadForms]);
 
   const lockedFormsCount = useMemo(

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -35,11 +35,11 @@ import {
   resetProviderUsageCounters,
   resolveClientViteGeminiKey,
   saveAiSettings,
-  subscribeToAiSettingsRealtime,
   SUPABASE_AI_SETTINGS_SQL,
   TRANSLATION_PROVIDER_PRIORITY,
   VISION_PROVIDER_PRIORITY,
 } from '../../services/aiSettingsService';
+import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { formatNumberVN } from '../../utils/errorAndSecurityService';
 
 interface AiSettingsTabProps {
@@ -98,41 +98,47 @@ export const AiSettingsTab: React.FC<AiSettingsTabProps> = ({ onShowToast }) => 
   const [isHelpModalOpen, setIsHelpModalOpen] = useState<boolean>(false);
   const [sqlCopied, setSqlCopied] = useState<boolean>(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+  const hasUnsavedChangesRef = useRef<boolean>(false);
+  hasUnsavedChangesRef.current = hasUnsavedChanges;
 
   const clientViteKeyPresent = useMemo(
     () => Boolean(resolveClientViteGeminiKey()),
     []
   );
 
-  const loadSettings = async () => {
-    setIsLoading(true);
+  const loadSettings = useCallback(async (silent = false) => {
+    if (!silent) {
+      setIsLoading(true);
+    }
     try {
       const [fetched, serverStatus] = await Promise.all([
         fetchAiSettings(),
         fetchServerAiStatus(true),
       ]);
+      if (silent && hasUnsavedChangesRef.current) {
+        return;
+      }
       setSettings(fetched.settings);
       setStorageSource(fetched.source);
       setSchemaNeedsMigration(fetched.schemaNeedsMigration);
       setHasServerGeminiKey(serverStatus);
-      setHasUnsavedChanges(false);
+      if (!silent) {
+        setHasUnsavedChanges(false);
+      }
     } finally {
-      setIsLoading(false);
+      if (!silent) {
+        setIsLoading(false);
+      }
     }
-  };
+  }, []);
 
   useEffect(() => {
-    void loadSettings();
-    const unsubscribe = subscribeToAiSettingsRealtime((updated) => {
-      setSettings((prev) => {
-        // Avoid wiping unsaved key edits if user is typing right now
-        if (hasUnsavedChanges) return prev;
-        return updated;
-      });
+    void loadSettings(false);
+    return subscribeToSyncDomain('ai_settings', () => {
+      if (hasUnsavedChangesRef.current) return;
+      void loadSettings(true);
     });
-    return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadSettings]);
 
   const updateProviderField = <K extends keyof AiProviderConfig>(
     providerId: AiProviderId,

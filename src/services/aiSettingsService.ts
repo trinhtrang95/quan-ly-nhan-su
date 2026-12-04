@@ -911,9 +911,10 @@ export async function fetchAiSettings(): Promise<{
       };
     }
 
-    const fallbackLocal = readLocalAiSettings();
+    const defaults = createDefaultAiSettings();
+    writeLocalAiSettings(defaults);
     return {
-      settings: fallbackLocal,
+      settings: defaults,
       source: 'supabase',
       schemaNeedsMigration: false,
     };

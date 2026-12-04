@@ -15,14 +15,13 @@ import {
   sortAttendanceSymbols,
 } from '../utils/attendanceSymbolsLogic';
 import {
-  applyRealtimeAttendanceSymbolPayload,
   AttendanceSymbolUpsertInput,
   deleteAttendanceSymbol,
   fetchAttendanceSymbols,
   readLocalAttendanceSymbols,
-  subscribeToAttendanceSymbolsRealtime,
   upsertAttendanceSymbol,
 } from '../services/settingsService';
+import { subscribeToSyncDomain } from '../hooks/useGlobalRealtimeSync';
 import { LeaveRecord } from '../types/hr';
 
 export interface AttendanceSymbolsContextValue {
@@ -98,13 +97,9 @@ export const AttendanceSymbolsProvider: React.FC<{
   useEffect(() => {
     void refreshSymbols(false);
 
-    const unsubscribe = subscribeToAttendanceSymbolsRealtime((event) => {
-      setSymbols((prev) => applyRealtimeAttendanceSymbolPayload(prev, event));
+    return subscribeToSyncDomain('attendance_symbols', () => {
+      void refreshSymbols(true);
     });
-
-    return () => {
-      unsubscribe();
-    };
   }, [refreshSymbols]);
 
   const saveSymbol = useCallback(

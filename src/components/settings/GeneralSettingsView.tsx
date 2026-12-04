@@ -24,25 +24,20 @@ import {
 } from '../../utils/workScheduleLogic';
 import {
   addManualCompanyHoliday,
-  applyRealtimeHolidayPayload,
-  applyRealtimeWorkShiftPayload,
   deleteCompanyHoliday,
   deleteWorkShift,
   fetchCompanyHolidays,
   fetchOvertimeSettings,
   fetchWorkShifts,
   loadHolidayPlanForYear,
-  mapSupabaseRowToOvertimeSettings,
   replaceGeneratedCompanyHolidays,
   saveHolidayPlanForYear,
   saveOvertimeSettings,
   saveWorkShift,
   setDefaultWorkShift,
-  subscribeToCompanyHolidaysRealtime,
-  subscribeToOvertimeSettingsRealtime,
-  subscribeToWorkShiftsRealtime,
   SUPABASE_GENERAL_SETTINGS_SQL,
 } from '../../services/settingsService';
+import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { CompanyHolidaysTab } from './CompanyHolidaysTab';
 import { OvertimeSettingsTab } from './OvertimeSettingsTab';
 import { WorkShiftsTab } from './WorkShiftsTab';
@@ -157,36 +152,6 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
     setPlan(loadHolidayPlanForYear(selectedYear, activeCompanyId));
   }, [selectedYear, activeCompanyId]);
 
-  // Initial load + Supabase Realtime subscription for work_shifts
-  useEffect(() => {
-    void loadShifts(false);
-
-    const unsubscribe = subscribeToWorkShiftsRealtime((event) => {
-      setShifts((prev) =>
-        applyRealtimeWorkShiftPayload(prev, event, activeCompanyId)
-      );
-    });
-
-    return () => {
-      unsubscribe();
-    };
-  }, [loadShifts, activeCompanyId]);
-
-  // Load holidays for selectedYear + Supabase Realtime subscription for company_holidays
-  useEffect(() => {
-    void loadHolidays(selectedYear, false);
-
-    const unsubscribe = subscribeToCompanyHolidaysRealtime((event) => {
-      setHolidays((prev) =>
-        applyRealtimeHolidayPayload(prev, event, selectedYear, activeCompanyId)
-      );
-    });
-
-    return () => {
-      unsubscribe();
-    };
-  }, [loadHolidays, selectedYear, activeCompanyId]);
-
   const loadOvertimeSettings = useCallback(async (silent = false) => {
     if (!silent) setIsLoadingOvertimeSettings(true);
     try {
@@ -200,23 +165,18 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
     }
   }, []);
 
+  // Initial load + centralized work_schedule silent sync
   useEffect(() => {
+    void loadShifts(false);
+    void loadHolidays(selectedYear, false);
     void loadOvertimeSettings(false);
 
-    const unsubscribe = subscribeToOvertimeSettingsRealtime((event) => {
-      if (event.eventType !== 'DELETE' && event.newRow) {
-        const rowId =
-          typeof event.newRow.id === 'string' ? event.newRow.id : 'default';
-        if (rowId === 'default') {
-          setOvertimeSettings(mapSupabaseRowToOvertimeSettings(event.newRow));
-        }
-      }
+    return subscribeToSyncDomain('work_schedule', () => {
+      void loadShifts(true);
+      void loadHolidays(selectedYear, true);
+      void loadOvertimeSettings(true);
     });
-
-    return () => {
-      unsubscribe();
-    };
-  }, [loadOvertimeSettings]);
+  }, [loadShifts, loadHolidays, loadOvertimeSettings, selectedYear]);
 
   const defaultShift = useMemo(
     () =>

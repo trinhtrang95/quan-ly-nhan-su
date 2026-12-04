@@ -22,6 +22,8 @@ export {
   deleteLeaveLogFromSupabase,
   EMP_SHORT_NAMES_STORAGE_KEY,
   fetchDepartmentsAndEmployeesFromSupabase,
+  fetchHrOrgSnapshotFromSupabase,
+  fetchLeaveLogsFromSupabase,
   flattenOvertimeBlocksToRecords,
   getEmployeeShortNameFromStorage,
   insertOvertimeRecords,

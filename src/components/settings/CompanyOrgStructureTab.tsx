@@ -23,9 +23,9 @@ import {
   createCompanyDepartment,
   deleteCompanyDepartment,
   fetchCompanyDepartments,
-  subscribeToCompanyDepartmentsRealtime,
   updateCompanyDepartment,
 } from '../../services/settingsService';
+import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 
 const GROUP_COLORS = [
@@ -91,8 +91,10 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
         if (active) setLoadingDepts(false);
       });
 
-    const unsub = subscribeToCompanyDepartmentsRealtime((latest) => {
-      if (active) setCompanyDepartments(latest);
+    const unsub = subscribeToSyncDomain('company_departments', () => {
+      void fetchCompanyDepartments().then((list) => {
+        if (active) setCompanyDepartments(list);
+      });
     });
     return () => {
       active = false;

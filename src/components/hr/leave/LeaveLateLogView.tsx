@@ -58,11 +58,8 @@ import {
   resolveDefaultShiftStartTime,
   shiftCalendarMonth,
 } from '../../../utils/leaveCalendarLogic';
-import {
-  applyRealtimeWorkShiftPayload,
-  fetchWorkShifts,
-  subscribeToWorkShiftsRealtime,
-} from '../../../services/settingsService';
+import { fetchWorkShifts } from '../../../services/settingsService';
+import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
 import { WorkShift } from '../../../utils/workScheduleLogic';
 import { LeaveCalendarView } from './LeaveCalendarView';
 import { LeaveExcelImportModal } from './LeaveExcelImportModal';
@@ -204,8 +201,8 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
     };
     void loadShifts();
 
-    const unsubscribe = subscribeToWorkShiftsRealtime((event) => {
-      setWorkShifts((prev) => applyRealtimeWorkShiftPayload(prev, event));
+    const unsubscribe = subscribeToSyncDomain('work_schedule', () => {
+      void loadShifts();
     });
 
     return () => {

@@ -11,14 +11,7 @@ import {
 import { CompanyDepartment, DepartmentGroup } from '../../types/hr';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
-  applyRealtimeStRow,
   mergeProductsWithStatus,
-  normalizeStChangeRequestRow,
-  normalizeStCustomerQuoteRow,
-  normalizeStCustomerRow,
-  normalizeStLineRow,
-  normalizeStNewProductStatusRow,
-  normalizeStProductRow,
   StChangeRequest,
   StCustomer,
   StCustomerQuote,
@@ -31,9 +24,8 @@ import {
   DEFAULT_COMPANY_DEPARTMENTS,
   fetchAllStWorkData,
   fetchCompanyDepartments,
-  subscribeToCompanyDepartmentsRealtime,
-  subscribeToStWorkRealtime,
 } from '../../services/stWorkService';
+import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { StChangeRequestsTab } from './StChangeRequestsTab';
 import { StCustomerQuotesTab } from './StCustomerQuotesTab';
 import { StNewProductsTab } from './StNewProductsTab';
@@ -82,7 +74,6 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const refreshTimerRef = useRef<number | null>(null);
 
   const loadSnapshot = useCallback(async (silent: boolean = false) => {
     if (!silent) setIsLoading(true);
@@ -99,7 +90,9 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     } catch (err) {
       setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      setIsLoading(false);
+      if (!silent) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -109,81 +102,23 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     void fetchCompanyDepartments().then((list) => {
       if (active) setCompanyDepartments(list);
     });
-    const unsubDepts = subscribeToCompanyDepartmentsRealtime((latest) => {
-      if (active) setCompanyDepartments(latest);
-    });
+
+    const unsub = subscribeToSyncDomain(
+      ['st_work', 'company_departments'],
+      ({ domain }) => {
+        if (domain === 'st_work') {
+          void loadSnapshot(true);
+        } else if (domain === 'company_departments') {
+          void fetchCompanyDepartments().then((list) => {
+            if (active) setCompanyDepartments(list);
+          });
+        }
+      }
+    );
+
     return () => {
       active = false;
-      unsubDepts();
-    };
-  }, [loadSnapshot]);
-
-  // Realtime sync across all 6 ST tables (zero localStorage)
-  useEffect(() => {
-    const unsubscribe = subscribeToStWorkRealtime((table, event) => {
-      switch (table) {
-        case 'st_lines':
-          setLines((prev) =>
-            applyRealtimeStRow(
-              prev,
-              event,
-              normalizeStLineRow,
-              (a, b) => a.sort_order - b.sort_order
-            )
-          );
-          break;
-        case 'st_customers':
-          setCustomers((prev) =>
-            applyRealtimeStRow(
-              prev,
-              event,
-              normalizeStCustomerRow,
-              (a, b) => a.short_name.localeCompare(b.short_name)
-            )
-          );
-          break;
-        case 'st_products':
-          setProducts((prev) =>
-            applyRealtimeStRow(prev, event, normalizeStProductRow, (a, b) =>
-              b.created_at.localeCompare(a.created_at)
-            )
-          );
-          break;
-        case 'st_new_product_status':
-          setNewProductStatuses((prev) =>
-            applyRealtimeStRow(prev, event, normalizeStNewProductStatusRow)
-          );
-          break;
-        case 'st_change_requests':
-          setChangeRequests((prev) =>
-            applyRealtimeStRow(
-              prev,
-              event,
-              normalizeStChangeRequestRow,
-              (a, b) => b.received_at.localeCompare(a.received_at)
-            )
-          );
-          break;
-        case 'st_customer_quotes':
-          setCustomerQuotes((prev) =>
-            applyRealtimeStRow(prev, event, normalizeStCustomerQuoteRow)
-          );
-          break;
-      }
-
-      if (refreshTimerRef.current) {
-        window.clearTimeout(refreshTimerRef.current);
-      }
-      refreshTimerRef.current = window.setTimeout(() => {
-        void loadSnapshot(true);
-      }, 650);
-    });
-
-    return () => {
-      if (refreshTimerRef.current) {
-        window.clearTimeout(refreshTimerRef.current);
-      }
-      unsubscribe();
+      unsub();
     };
   }, [loadSnapshot]);
 
@@ -194,9 +129,8 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
       } else {
         setInternalTab(tab);
       }
-      void loadSnapshot(true);
     },
-    [onSubTabChange, loadSnapshot]
+    [onSubTabChange]
   );
 
   const productsWithStatus = useMemo(

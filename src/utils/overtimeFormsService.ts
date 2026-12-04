@@ -5178,14 +5178,7 @@ export async function fetchActiveLeaveRecordsForOvertimeCheck(
   );
 
   try {
-    let queryRes = await client
-      .from('leave_logs')
-      .select('*')
-      .is('deleted_at', null);
-
-    if (queryRes.error && isUndefinedColumnError(queryRes.error)) {
-      queryRes = await client.from('leave_logs').select('*');
-    }
+    const queryRes = await client.from('leave_logs').select('*');
 
     if (queryRes.error) {
       throw queryRes.error;

@@ -11,10 +11,7 @@ import {
 } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
-  applyRealtimeStRow,
   formatNumberVN,
-  normalizeStCustomerRow,
-  normalizeStLineRow,
   StCustomer,
   StLine,
   StSetupSubTab,
@@ -26,10 +23,10 @@ import {
   deleteStLine,
   fetchStCustomers,
   fetchStLines,
-  subscribeToStWorkRealtime,
   updateStCustomer,
   updateStLine,
 } from '../../services/stWorkService';
+import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import {
   DataTableCardShell,
   PRIMARY_ADD_BTN_CLASS,
@@ -110,31 +107,9 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     if (isControlled) return;
     void loadStandaloneData();
 
-    const unsubscribe = subscribeToStWorkRealtime((table, event) => {
-      if (table === 'st_lines') {
-        setInternalLines((prev) =>
-          applyRealtimeStRow(
-            prev,
-            event,
-            normalizeStLineRow,
-            (a, b) => a.sort_order - b.sort_order
-          )
-        );
-      } else if (table === 'st_customers') {
-        setInternalCustomers((prev) =>
-          applyRealtimeStRow(
-            prev,
-            event,
-            normalizeStCustomerRow,
-            (a, b) => a.short_name.localeCompare(b.short_name)
-          )
-        );
-      }
+    return subscribeToSyncDomain('st_work', () => {
+      void loadStandaloneData();
     });
-
-    return () => {
-      unsubscribe();
-    };
   }, [isControlled, loadStandaloneData]);
 
   const refreshData = async () => {

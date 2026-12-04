@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -78,9 +78,15 @@ export const KpiThresholdSettingsModal: React.FC<KpiThresholdSettingsModalProps>
   );
   const [groupDrafts, setGroupDrafts] = useState<Record<string, DraftThresholdInputs>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setOverallDraft(toDraftStrings(overallThresholds));
     const initialGroups: Record<string, DraftThresholdInputs> = {};
     for (const item of groupHeadcounts) {

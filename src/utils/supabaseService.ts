@@ -1219,7 +1219,8 @@ export async function seedInitialDataToSupabase(
  * Strictly treats Supabase as the Single Source of Truth.
  */
 export async function loadOrSeedSupabaseData(
-  _localInitializedFlag: boolean = true
+  _localInitializedFlag: boolean = true,
+  options?: { force?: boolean }
 ): Promise<{
   companies: CompanyUnit[];
   departments: DepartmentGroup[];
@@ -1230,9 +1231,9 @@ export async function loadOrSeedSupabaseData(
   isInitialized: boolean;
   connected: boolean;
 }> {
-  if (initPromise) return initPromise;
+  if (initPromise && !options?.force) return initPromise;
 
-  initPromise = (async () => {
+  const currentPromise = (async () => {
     try {
       const [compRows, deptRows, posRows, userRows, empRows, logRows] =
         await Promise.all([
@@ -1351,11 +1352,16 @@ export async function loadOrSeedSupabaseData(
         connected: false,
       };
     } finally {
-      initPromise = null;
+      if (!options?.force) {
+        initPromise = null;
+      }
     }
   })();
 
-  return initPromise;
+  if (!options?.force) {
+    initPromise = currentPromise;
+  }
+  return currentPromise;
 }
 
 /* ============================================================================
@@ -1558,6 +1564,66 @@ export async function fetchDepartmentsAndEmployeesFromSupabase(): Promise<{
     departments: (deptRows || []).map((r, i) => mapSupabaseRowToDepartment(r, i)),
     employees: (empRows || []).map(mapSupabaseRowToEmployee),
   };
+}
+
+export async function fetchHrOrgSnapshotFromSupabase(): Promise<{
+  companies: CompanyUnit[];
+  departments: DepartmentGroup[];
+  positions: PositionItem[];
+  accounts: UserAccount[];
+  employees: Employee[];
+}> {
+  const [compRows, deptRows, posRows, userRows, empRows] = await Promise.all([
+    supabaseRestFetch<SupabaseCompanyRow[]>(
+      'companies?select=*&order=created_at.asc'
+    ),
+    supabaseRestFetch<SupabaseDepartmentRow[]>(
+      'departments?select=*&order=created_at.asc'
+    ),
+    supabaseRestFetch<SupabasePositionRow[]>(
+      'positions?select=*&order=created_at.asc'
+    ),
+    supabaseRestFetch<SupabaseAppUserRow[]>(
+      'app_users?select=*&order=created_at.asc'
+    ),
+    supabaseRestFetch<SupabaseEmployeeRow[]>(
+      'employees?select=*&order=employee_code.asc'
+    ),
+  ]);
+
+  return {
+    companies: (compRows || []).map(mapSupabaseRowToCompany),
+    departments: (deptRows || []).map((r, i) => mapSupabaseRowToDepartment(r, i)),
+    positions:
+      posRows && posRows.length > 0
+        ? posRows.map(mapSupabaseRowToPosition)
+        : INITIAL_POSITIONS,
+    accounts:
+      userRows && userRows.length > 0
+        ? userRows.map(mapSupabaseRowToAppUser)
+        : INITIAL_USER_ACCOUNTS,
+    employees: (empRows || []).map(mapSupabaseRowToEmployee),
+  };
+}
+
+export async function fetchLeaveLogsFromSupabase(
+  employeesList: Employee[] = []
+): Promise<LeaveRecord[]> {
+  let logRows: SupabaseLeaveLogRow[] = [];
+  try {
+    logRows =
+      (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
+        'leave_logs?select=*&order=start_date.desc'
+      )) || [];
+  } catch {
+    logRows =
+      (await supabaseRestFetch<SupabaseLeaveLogRow[]>('leave_logs?select=*')) ||
+      [];
+  }
+  const empMap = new Map<string, Employee>(
+    employeesList.map((e) => [e.id, e])
+  );
+  return logRows.map((row) => mapSupabaseRowToLeaveRecord(row, empMap));
 }
 
 export async function reorderDepartmentsInSupabase(

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
 import {
   ActiveModule as BaseActiveModule,
@@ -47,9 +47,9 @@ import {
   createLeaveLogInSupabase,
   deleteEmployeesFromSupabase,
   deleteLeaveLogFromSupabase,
-  fetchDepartmentsAndEmployeesFromSupabase,
+  fetchHrOrgSnapshotFromSupabase,
+  fetchLeaveLogsFromSupabase,
   loadOrSeedSupabaseData,
-  subscribeToOrgChartRealtime,
   syncLocalLeaveLogsToSupabase,
   updateEmployeeInSupabase,
   updateEmployeeShortNameInSupabase,
@@ -117,6 +117,7 @@ import {
 } from './utils/errorAndSecurityService';
 import { AttendanceSymbolsProvider } from './contexts/AttendanceSymbolsContext';
 import { AI_NOTIFICATION_EVENT } from './services/aiSettingsService';
+import { useGlobalRealtimeSync } from './hooks/useGlobalRealtimeSync';
 
 const DATA_VERSION = 'v2_cloud_strict';
 
@@ -206,7 +207,13 @@ function AppContent() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isProcessingData, setIsProcessingData] = useState<boolean>(false);
 
-  // Lazy Mount State để giải quyết khựng ~1 giây khi chuyển vào Tăng ca, Báo cáo & KPI Bộ phận
+  // Lazy Mount State để giải quyết khựng ~1 giây khi chuyển tab (Keep-Alive 0ms)
+  const [hasMountedEmployees, setHasMountedEmployees] = useState<boolean>(
+    initialRoute.module === 'employees' || initialRoute.module === 'org_chart'
+  );
+  const [hasMountedLeaveLogs, setHasMountedLeaveLogs] = useState<boolean>(
+    initialRoute.module === 'leave_logs'
+  );
   const [hasMountedDepartmentKpi, setHasMountedDepartmentKpi] = useState<boolean>(
     initialRoute.module === 'dashboard' &&
       initialRoute.dashboardSubTab === 'department_kpi'
@@ -229,6 +236,12 @@ function AppContent() {
     useState<StWorkQuickActionRequest | null>(null);
 
   useEffect(() => {
+    if (activeModule === 'employees' || activeModule === 'org_chart') {
+      setHasMountedEmployees(true);
+    }
+    if (activeModule === 'leave_logs') {
+      setHasMountedLeaveLogs(true);
+    }
     if (activeModule === 'dashboard' && dashboardSubTab === 'department_kpi') {
       setHasMountedDepartmentKpi(true);
     }
@@ -513,12 +526,12 @@ function AppContent() {
   // Toast feedback
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? null : prev));
     }, 3500);
-  };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -552,226 +565,251 @@ function AppContent() {
     }
   }, []);
 
+  const employeesRef = useRef<Employee[]>(employees);
+  employeesRef.current = employees;
+  const markSyncedNowRef = useRef<() => void>(() => {});
+
+  const sortDepartmentsAuthoritative = useCallback(
+    (rawDepts: DepartmentGroup[]): DepartmentGroup[] => {
+      const hasSavedSortOrder = rawDepts.some(
+        (d) => d.sortOrder !== undefined
+      );
+      const sortedDepts = [...rawDepts].sort((a, b) => {
+        if (
+          a.sortOrder !== undefined &&
+          b.sortOrder !== undefined &&
+          a.sortOrder !== b.sortOrder
+        ) {
+          return a.sortOrder - b.sortOrder;
+        }
+        const rA = getDepartmentPriorityRank(a.name);
+        const rB = getDepartmentPriorityRank(b.name);
+        if (rA !== rB) return rA - rB;
+        return (a.name || '').localeCompare(b.name || '', 'vi', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      });
+      if (hasSavedSortOrder) {
+        setCustomDepartmentPriorityOrder(sortedDepts.map((d) => d.name));
+      }
+      return sortedDepts;
+    },
+    []
+  );
+
   // Sync all tables (`companies`, `departments`, `positions`, `app_users`, `employees`, `leave_logs`) from Supabase
   // Supabase is the Single Source of Truth: always overwrites state and localStorage, never auto-pushes stale local data on load
-  const syncFromSupabase = async (silent = false) => {
-    setIsSyncing(true);
-    try {
-      const result = await loadOrSeedSupabaseData(localInitialized);
-      localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
-      localStorage.setItem(STORAGE_KEYS.DATA_VERSION, DATA_VERSION);
-
-      if (result.connected) {
-        const nextPositions =
-          result.positions && result.positions.length > 0
-            ? result.positions
-            : INITIAL_POSITIONS;
-
-        setCompanyUnits(result.companies);
-        setActiveCompanyId((prevId) => {
-          const found = result.companies.find((c) => c.id === prevId);
-          const chosen = found || result.companies[0];
-          if (chosen?.defaultLeaveQuota) {
-            setDefaultAnnualLeaveQuota(chosen.defaultLeaveQuota);
-          }
-          return chosen ? chosen.id : prevId;
-        });
-        const hasSavedSortOrder = result.departments.some(
-          (d) => d.sortOrder !== undefined
-        );
-        const sortedDepts = [...result.departments].sort((a, b) => {
-          if (
-            a.sortOrder !== undefined &&
-            b.sortOrder !== undefined &&
-            a.sortOrder !== b.sortOrder
-          ) {
-            return a.sortOrder - b.sortOrder;
-          }
-          const rA = getDepartmentPriorityRank(a.name);
-          const rB = getDepartmentPriorityRank(b.name);
-          if (rA !== rB) return rA - rB;
-          return (a.name || '').localeCompare(b.name || '', 'vi', {
-            numeric: true,
-            sensitivity: 'base',
-          });
-        });
-        if (hasSavedSortOrder) {
-          setCustomDepartmentPriorityOrder(sortedDepts.map((d) => d.name));
-        }
-
-        setGroups(sortedDepts);
-        setPositions(nextPositions);
-        setAccounts(result.accounts);
-        setEmployees(result.employees);
-        setRecords(result.records);
-
-        // Strictly overwrite localStorage with authoritative Supabase data
-        try {
-          localStorage.setItem(
-            STORAGE_KEYS.COMPANIES,
-            JSON.stringify(result.companies)
-          );
-          localStorage.setItem(
-            STORAGE_KEYS.GROUPS,
-            JSON.stringify(result.departments)
-          );
-          localStorage.setItem(
-            STORAGE_KEYS.POSITIONS,
-            JSON.stringify(nextPositions)
-          );
-          localStorage.setItem(
-            STORAGE_KEYS.ACCOUNTS,
-            JSON.stringify(result.accounts)
-          );
-          localStorage.setItem(
-            STORAGE_KEYS.EMPLOYEES,
-            JSON.stringify(result.employees)
-          );
-          localStorage.setItem(
-            STORAGE_KEYS.RECORDS,
-            JSON.stringify(result.records)
-          );
-        } catch {
-          // Ignore storage quota errors
-        }
-
-        setIsCloudConnected(true);
-        if (!silent) {
-          showToast(
-            `Đã đồng bộ chuẩn từ Supabase: ${result.companies.length} đơn vị, ${result.departments.length} bộ phận, ${result.employees.length} nhân sự & ${result.records.length} bản ghi phép.`
-          );
-        }
-      } else {
-        setIsCloudConnected(false);
+  const syncFromSupabase = useCallback(
+    async (
+      silent = false,
+      options?: { force?: boolean; showSpinner?: boolean }
+    ) => {
+      const showSpinner = options?.showSpinner ?? !silent;
+      if (showSpinner) {
+        setIsSyncing(true);
       }
-    } catch {
-      setIsCloudConnected(false);
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  useEffect(() => {
-    syncFromSupabase(true);
-  }, []);
-
-  // Supabase Realtime sync for `departments`, `employees`, `companies`
-  useEffect(() => {
-    let active = true;
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const refreshOrgData = async () => {
       try {
-        const { departments: freshDepts, employees: freshEmps } =
-          await fetchDepartmentsAndEmployeesFromSupabase();
-        if (!active) return;
-
-        const hasSavedSortOrder = freshDepts.some(
-          (d) => d.sortOrder !== undefined
-        );
-        const sortedDepts = [...freshDepts].sort((a, b) => {
-          if (
-            a.sortOrder !== undefined &&
-            b.sortOrder !== undefined &&
-            a.sortOrder !== b.sortOrder
-          ) {
-            return a.sortOrder - b.sortOrder;
-          }
-          const rA = getDepartmentPriorityRank(a.name);
-          const rB = getDepartmentPriorityRank(b.name);
-          if (rA !== rB) return rA - rB;
-          return (a.name || '').localeCompare(b.name || '', 'vi', {
-            numeric: true,
-            sensitivity: 'base',
-          });
+        const result = await loadOrSeedSupabaseData(localInitialized, {
+          force: options?.force,
         });
-        if (hasSavedSortOrder) {
-          setCustomDepartmentPriorityOrder(sortedDepts.map((d) => d.name));
+        localStorage.setItem(STORAGE_KEYS.INITIALIZED, 'true');
+        localStorage.setItem(STORAGE_KEYS.DATA_VERSION, DATA_VERSION);
+
+        if (result.connected) {
+          const nextPositions =
+            result.positions && result.positions.length > 0
+              ? result.positions
+              : INITIAL_POSITIONS;
+          const sortedDepts = sortDepartmentsAuthoritative(result.departments);
+
+          setCompanyUnits(result.companies);
+          setActiveCompanyId((prevId) => {
+            const found = result.companies.find((c) => c.id === prevId);
+            const chosen = found || result.companies[0];
+            if (chosen?.defaultLeaveQuota) {
+              setDefaultAnnualLeaveQuota(chosen.defaultLeaveQuota);
+            }
+            return chosen ? chosen.id : prevId;
+          });
+
+          setGroups(sortedDepts);
+          setPositions(nextPositions);
+          setAccounts(result.accounts);
+          setEmployees(result.employees);
+          setRecords(result.records);
+
+          // Strictly overwrite localStorage with authoritative Supabase data
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.COMPANIES,
+              JSON.stringify(result.companies)
+            );
+            localStorage.setItem(
+              STORAGE_KEYS.GROUPS,
+              JSON.stringify(sortedDepts)
+            );
+            localStorage.setItem(
+              STORAGE_KEYS.POSITIONS,
+              JSON.stringify(nextPositions)
+            );
+            localStorage.setItem(
+              STORAGE_KEYS.ACCOUNTS,
+              JSON.stringify(result.accounts)
+            );
+            localStorage.setItem(
+              STORAGE_KEYS.EMPLOYEES,
+              JSON.stringify(result.employees)
+            );
+            localStorage.setItem(
+              STORAGE_KEYS.RECORDS,
+              JSON.stringify(result.records)
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+
+          setIsCloudConnected(true);
+          markSyncedNowRef.current();
+          if (!silent) {
+            showToast(
+              `Đã đồng bộ chuẩn từ Supabase: ${result.companies.length} đơn vị, ${result.departments.length} bộ phận, ${result.employees.length} nhân sự & ${result.records.length} bản ghi phép.`
+            );
+          }
+        } else {
+          setIsCloudConnected(false);
         }
-
-        setGroups(sortedDepts);
-        setEmployees(freshEmps);
-        setIsCloudConnected(true);
       } catch {
-        // Keep current local state if network fails
+        setIsCloudConnected(false);
+      } finally {
+        if (showSpinner) {
+          setIsSyncing(false);
+        }
       }
-    };
+    },
+    [localInitialized, sortDepartmentsAuthoritative]
+  );
 
-    const unsubscribe = subscribeToOrgChartRealtime(() => {
-      if (!active) return;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        void refreshOrgData();
-      }, 250);
-    });
+  useEffect(() => {
+    void syncFromSupabase(true, { showSpinner: false });
+  }, [syncFromSupabase]);
 
-    return () => {
-      active = false;
-      if (debounceTimer) clearTimeout(debounceTimer);
-      unsubscribe();
-    };
+  const refreshHrOrgSilent = useCallback(async () => {
+    try {
+      const snap = await fetchHrOrgSnapshotFromSupabase();
+      const sortedDepts = sortDepartmentsAuthoritative(snap.departments);
+      setCompanyUnits(snap.companies);
+      setActiveCompanyId((prevId) => {
+        const found = snap.companies.find((c) => c.id === prevId);
+        const chosen = found || snap.companies[0];
+        if (chosen?.defaultLeaveQuota) {
+          setDefaultAnnualLeaveQuota(chosen.defaultLeaveQuota);
+        }
+        return chosen ? chosen.id : prevId;
+      });
+      setGroups(sortedDepts);
+      setPositions(snap.positions);
+      setAccounts(snap.accounts);
+      setEmployees(snap.employees);
+      setIsCloudConnected(true);
+    } catch {
+      // Silent background sync: preserve current state on transient failure
+    }
+  }, [sortDepartmentsAuthoritative]);
+
+  const refreshLeaveLogsSilent = useCallback(async () => {
+    try {
+      const freshRecords = await fetchLeaveLogsFromSupabase(
+        employeesRef.current
+      );
+      setRecords(freshRecords);
+      setIsCloudConnected(true);
+    } catch {
+      // Silent background sync: preserve current state on transient failure
+    }
   }, []);
+
+  // Single centralized Supabase Realtime channel ('global-app-sync') + >15s visibilitychange revalidation
+  const { markSyncedNow } = useGlobalRealtimeSync({
+    enabled: true,
+    onSyncHrOrg: refreshHrOrgSilent,
+    onSyncLeaveLogs: refreshLeaveLogsSilent,
+    onVisibilityRevalidate: () =>
+      syncFromSupabase(true, { force: true, showSpinner: false }),
+    onConnectionChange: setIsCloudConnected,
+  });
+  markSyncedNowRef.current = markSyncedNow;
 
   const isAdmin = currentUser?.role === 'admin';
-  const activeCompany =
-    companyUnits.find((c) => c.id === activeCompanyId) ||
-    companyUnits[0] ||
-    INITIAL_COMPANY_UNITS[0];
+  const activeCompany = useMemo(
+    () =>
+      companyUnits.find((c) => c.id === activeCompanyId) ||
+      companyUnits[0] ||
+      INITIAL_COMPANY_UNITS[0],
+    [companyUnits, activeCompanyId]
+  );
 
-  const companyGroups = [
-    ...(companyUnits.length <= 1
-      ? groups
-      : groups.filter((g) => !g.companyId || g.companyId === activeCompany.id)),
-  ].sort((a, b) => {
-    if (
-      a.sortOrder !== undefined &&
-      b.sortOrder !== undefined &&
-      a.sortOrder !== b.sortOrder
-    ) {
-      return a.sortOrder - b.sortOrder;
+  const companyGroups = useMemo(
+    () =>
+      [
+        ...(companyUnits.length <= 1
+          ? groups
+          : groups.filter(
+              (g) => !g.companyId || g.companyId === activeCompany.id
+            )),
+      ].sort((a, b) => {
+        if (
+          a.sortOrder !== undefined &&
+          b.sortOrder !== undefined &&
+          a.sortOrder !== b.sortOrder
+        ) {
+          return a.sortOrder - b.sortOrder;
+        }
+        const rA = getDepartmentPriorityRank(a.name);
+        const rB = getDepartmentPriorityRank(b.name);
+        if (rA !== rB) return rA - rB;
+        return (a.name || '').localeCompare(b.name || '', 'vi', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      }),
+    [companyUnits.length, groups, activeCompany.id]
+  );
+
+  const companyEmployees = useMemo(() => {
+    const registeredGroupMap = new Map<string, string>();
+    for (const g of companyGroups) {
+      if (g.name) {
+        registeredGroupMap.set(g.name.trim().toLowerCase(), g.name.trim());
+      }
     }
-    const rA = getDepartmentPriorityRank(a.name);
-    const rB = getDepartmentPriorityRank(b.name);
-    if (rA !== rB) return rA - rB;
-    return (a.name || '').localeCompare(b.name || '', 'vi', {
-      numeric: true,
-      sensitivity: 'base',
+
+    return (
+      companyUnits.length <= 1
+        ? employees
+        : employees.filter(
+            (e) => !e.companyId || e.companyId === activeCompany.id
+          )
+    ).map((emp) => {
+      const rawDept = (emp.department || '').trim();
+      if (!rawDept) return { ...emp, department: '' };
+      if (companyGroups.length === 0) return { ...emp, department: rawDept };
+      const matched = registeredGroupMap.get(rawDept.toLowerCase());
+      if (matched) return { ...emp, department: matched };
+      if (getDepartmentPriorityRank(rawDept) < 100) {
+        return { ...emp, department: rawDept };
+      }
+      return { ...emp, department: '' };
     });
-  });
+  }, [companyUnits.length, employees, activeCompany.id, companyGroups]);
 
-  const registeredGroupMap = new Map<string, string>();
-  for (const g of companyGroups) {
-    if (g.name) {
-      registeredGroupMap.set(g.name.trim().toLowerCase(), g.name.trim());
-    }
-  }
+  const companyRecords = useMemo(() => {
+    if (companyUnits.length <= 1) return records;
+    const companyEmployeeIds = new Set(companyEmployees.map((e) => e.id));
+    return records.filter((r) => companyEmployeeIds.has(r.employeeId));
+  }, [companyUnits.length, records, companyEmployees]);
 
-  // Filter employees by active company and normalize department
-  const companyEmployees = (
-    companyUnits.length <= 1
-      ? employees
-      : employees.filter(
-          (e) => !e.companyId || e.companyId === activeCompany.id
-        )
-  ).map((emp) => {
-    const rawDept = (emp.department || '').trim();
-    if (!rawDept) return { ...emp, department: '' };
-    if (companyGroups.length === 0) return { ...emp, department: rawDept };
-    const matched = registeredGroupMap.get(rawDept.toLowerCase());
-    if (matched) return { ...emp, department: matched };
-    if (getDepartmentPriorityRank(rawDept) < 100) {
-      return { ...emp, department: rawDept };
-    }
-    return { ...emp, department: '' };
-  });
-
-  const companyEmployeeIds = new Set(companyEmployees.map((e) => e.id));
-  const companyRecords =
-    companyUnits.length <= 1
-      ? records
-      : records.filter((r) => companyEmployeeIds.has(r.employeeId));
-
-  const companyPositions: PositionItem[] = (() => {
+  const companyPositions: PositionItem[] = useMemo(() => {
     const filtered =
       companyUnits.length <= 1
         ? positions
@@ -795,7 +833,7 @@ function AppContent() {
         sensitivity: 'base',
       });
     });
-  })();
+  }, [companyUnits.length, positions, activeCompany.id]);
 
   // Strictly use groups registered in Settings
   const effectiveGroups: DepartmentGroup[] = companyGroups;
@@ -2035,139 +2073,155 @@ function AppContent() {
               </div>
             )}
 
-            {(activeModule === 'employees' || activeModule === 'org_chart') && (
-              <EmployeeDirectoryView
-                activeCompany={activeCompany}
-                employees={companyEmployees}
-                records={companyRecords}
-                groups={companyGroups}
-                selectedIds={selectedEmpIds}
-                isAdmin={isAdmin}
-                currentUsername={currentUser.username}
-                viewMode={employeesViewMode}
-                onViewModeChange={(mode) => setEmployeesViewMode(mode)}
-                importErrorMsg={importErrorMsg}
-                onClearImportError={() => setImportErrorMsg(null)}
-                onToggleSelect={handleToggleSelectEmployee}
-                onToggleSelectAll={handleToggleSelectAllEmployees}
-                onDeleteSelected={handleDeleteSelectedEmployees}
-                onDeleteSingle={handleDeleteSingleEmployee}
-                onCheckEmployeeActivity={handleCheckEmployeeActivity}
-                onQuickMarkResigned={isAdmin ? handleQuickMarkResigned : undefined}
-                onUpdateGroupHeadcount={handleUpdateGroupHeadcount}
-                onAddGroup={handleAddGroup}
-                onOpenAddEmployee={() => {
-                  if (!isAdmin) return;
-                  setEditingEmployee(null);
-                  setEmpModalDefaultDept(undefined);
-                  setIsEmpModalOpen(true);
-                }}
-                onOpenAddEmployeeForGroup={(departmentName) => {
-                  if (!isAdmin) return;
-                  setEditingEmployee(null);
-                  setEmpModalDefaultDept(departmentName);
-                  setIsEmpModalOpen(true);
-                }}
-                onOpenEditEmployee={(emp) => {
-                  if (!isAdmin) return;
-                  setEditingEmployee(emp);
-                  setEmpModalDefaultDept(undefined);
-                  setIsEmpModalOpen(true);
-                }}
-                onExportPDF={(filteredList, visibleCols) =>
-                  setPrintModalState({
-                    isOpen: true,
-                    reportType: 'employees',
-                    employees: filteredList,
-                    visibleColumns: visibleCols,
-                    matrixRows: [],
-                    year: realCurrentYear,
-                    viewMode: 'all',
-                  })
+            {hasMountedEmployees && (
+              <div
+                className={
+                  activeModule === 'employees' || activeModule === 'org_chart'
+                    ? 'flex-1 h-full min-h-0 flex flex-col overflow-hidden'
+                    : 'hidden'
                 }
-                onExportPDFSignList={(filteredList) =>
-                  setPrintModalState({
-                    isOpen: true,
-                    reportType: 'employees_sign',
-                    employees: filteredList,
-                    matrixRows: [],
-                    year: realCurrentYear,
-                    viewMode: 'all',
-                  })
-                }
-                onExportExcel={(filteredList, visibleCols) => {
-                  exportEmployeesToExcel(
-                    filteredList,
-                    companyGroups,
-                    visibleCols
-                  );
-                  showToast(
-                    `Đã xuất tệp Excel danh sách ${filteredList.length} nhân sự.`
-                  );
-                }}
-                onDownloadTemplate={() => {
-                  downloadEmployeeTemplateExcel(companyGroups);
-                  showToast('Đã tải xuống tệp mẫu Excel nhập danh sách nhân sự.');
-                }}
-                onImportExcelFile={handleImportExcelFile}
-                onInspectAttachment={(url, title) =>
-                  setLightboxImage({ url, title })
-                }
-              />
+              >
+                <EmployeeDirectoryView
+                  activeCompany={activeCompany}
+                  employees={companyEmployees}
+                  records={companyRecords}
+                  groups={companyGroups}
+                  selectedIds={selectedEmpIds}
+                  isAdmin={isAdmin}
+                  currentUsername={currentUser.username}
+                  viewMode={employeesViewMode}
+                  onViewModeChange={(mode) => setEmployeesViewMode(mode)}
+                  importErrorMsg={importErrorMsg}
+                  onClearImportError={() => setImportErrorMsg(null)}
+                  onToggleSelect={handleToggleSelectEmployee}
+                  onToggleSelectAll={handleToggleSelectAllEmployees}
+                  onDeleteSelected={handleDeleteSelectedEmployees}
+                  onDeleteSingle={handleDeleteSingleEmployee}
+                  onCheckEmployeeActivity={handleCheckEmployeeActivity}
+                  onQuickMarkResigned={isAdmin ? handleQuickMarkResigned : undefined}
+                  onUpdateGroupHeadcount={handleUpdateGroupHeadcount}
+                  onAddGroup={handleAddGroup}
+                  onOpenAddEmployee={() => {
+                    if (!isAdmin) return;
+                    setEditingEmployee(null);
+                    setEmpModalDefaultDept(undefined);
+                    setIsEmpModalOpen(true);
+                  }}
+                  onOpenAddEmployeeForGroup={(departmentName) => {
+                    if (!isAdmin) return;
+                    setEditingEmployee(null);
+                    setEmpModalDefaultDept(departmentName);
+                    setIsEmpModalOpen(true);
+                  }}
+                  onOpenEditEmployee={(emp) => {
+                    if (!isAdmin) return;
+                    setEditingEmployee(emp);
+                    setEmpModalDefaultDept(undefined);
+                    setIsEmpModalOpen(true);
+                  }}
+                  onExportPDF={(filteredList, visibleCols) =>
+                    setPrintModalState({
+                      isOpen: true,
+                      reportType: 'employees',
+                      employees: filteredList,
+                      visibleColumns: visibleCols,
+                      matrixRows: [],
+                      year: realCurrentYear,
+                      viewMode: 'all',
+                    })
+                  }
+                  onExportPDFSignList={(filteredList) =>
+                    setPrintModalState({
+                      isOpen: true,
+                      reportType: 'employees_sign',
+                      employees: filteredList,
+                      matrixRows: [],
+                      year: realCurrentYear,
+                      viewMode: 'all',
+                    })
+                  }
+                  onExportExcel={(filteredList, visibleCols) => {
+                    exportEmployeesToExcel(
+                      filteredList,
+                      companyGroups,
+                      visibleCols
+                    );
+                    showToast(
+                      `Đã xuất tệp Excel danh sách ${filteredList.length} nhân sự.`
+                    );
+                  }}
+                  onDownloadTemplate={() => {
+                    downloadEmployeeTemplateExcel(companyGroups);
+                    showToast('Đã tải xuống tệp mẫu Excel nhập danh sách nhân sự.');
+                  }}
+                  onImportExcelFile={handleImportExcelFile}
+                  onInspectAttachment={(url, title) =>
+                    setLightboxImage({ url, title })
+                  }
+                />
+              </div>
             )}
 
-            {activeModule === 'leave_logs' && (
-              <LeaveLateLogView
-                records={companyRecords}
-                employees={companyEmployees}
-                groups={effectiveGroups}
-                activeCompanyId={activeCompany.id}
-                currentUser={currentUser}
-                isAdmin={isAdmin}
-                initialTypeFilter={leaveInitialTypeFilter}
-                onUpdateEmployeeShortName={handleUpdateEmployeeShortName}
-                onOpenAddRecord={() => {
-                  setEditingRecord(null);
-                  setLeaveDefaultEmpId(undefined);
-                  setLeaveDefaultMonth(undefined);
-                  setLeaveDefaultYear(undefined);
-                  setLeaveDefaultDate(undefined);
-                  setIsLeaveModalOpen(true);
-                }}
-                onOpenAddRecordForDate={(dateStr) => {
-                  setEditingRecord(null);
-                  setLeaveDefaultEmpId(undefined);
-                  setLeaveDefaultMonth(undefined);
-                  setLeaveDefaultYear(undefined);
-                  setLeaveDefaultDate(dateStr);
-                  setIsLeaveModalOpen(true);
-                }}
-                onOpenBulkRecord={() => {
-                  setIsBulkLeaveModalOpen(true);
-                }}
-                onBulkImportRecords={handleImportExcelLeaveRecords}
-                onOpenEditRecord={(rec) => {
-                  if (!isAdmin) return;
-                  setLeaveDefaultDate(undefined);
-                  setEditingRecord(rec);
-                  setIsLeaveModalOpen(true);
-                }}
-                onQuickUpdateRecord={(rec, patch) => {
-                  const { id, ...rest } = rec;
-                  handleSaveLeaveRecord({ ...rest, ...patch }, id);
-                }}
-                onDeleteRecord={handleDeleteLeaveRecord}
-                onInspectAttachment={(url, title) =>
-                  setLightboxImage({ url, title })
+            {hasMountedLeaveLogs && (
+              <div
+                className={
+                  activeModule === 'leave_logs'
+                    ? 'flex-1 h-full min-h-0 flex flex-col overflow-hidden'
+                    : 'hidden'
                 }
-                onExportExcel={(filteredList) => {
-                  exportLeaveRecordsToExcel(filteredList, companyEmployees);
-                  showToast(
-                    `Đã xuất tệp Excel nhật ký (${filteredList.length} bản ghi).`
-                  );
-                }}
-                onShowToast={showToast}
-              />
+              >
+                <LeaveLateLogView
+                  records={companyRecords}
+                  employees={companyEmployees}
+                  groups={effectiveGroups}
+                  activeCompanyId={activeCompany.id}
+                  currentUser={currentUser}
+                  isAdmin={isAdmin}
+                  initialTypeFilter={leaveInitialTypeFilter}
+                  onUpdateEmployeeShortName={handleUpdateEmployeeShortName}
+                  onOpenAddRecord={() => {
+                    setEditingRecord(null);
+                    setLeaveDefaultEmpId(undefined);
+                    setLeaveDefaultMonth(undefined);
+                    setLeaveDefaultYear(undefined);
+                    setLeaveDefaultDate(undefined);
+                    setIsLeaveModalOpen(true);
+                  }}
+                  onOpenAddRecordForDate={(dateStr) => {
+                    setEditingRecord(null);
+                    setLeaveDefaultEmpId(undefined);
+                    setLeaveDefaultMonth(undefined);
+                    setLeaveDefaultYear(undefined);
+                    setLeaveDefaultDate(dateStr);
+                    setIsLeaveModalOpen(true);
+                  }}
+                  onOpenBulkRecord={() => {
+                    setIsBulkLeaveModalOpen(true);
+                  }}
+                  onBulkImportRecords={handleImportExcelLeaveRecords}
+                  onOpenEditRecord={(rec) => {
+                    if (!isAdmin) return;
+                    setLeaveDefaultDate(undefined);
+                    setEditingRecord(rec);
+                    setIsLeaveModalOpen(true);
+                  }}
+                  onQuickUpdateRecord={(rec, patch) => {
+                    const { id, ...rest } = rec;
+                    handleSaveLeaveRecord({ ...rest, ...patch }, id);
+                  }}
+                  onDeleteRecord={handleDeleteLeaveRecord}
+                  onInspectAttachment={(url, title) =>
+                    setLightboxImage({ url, title })
+                  }
+                  onExportExcel={(filteredList) => {
+                    exportLeaveRecordsToExcel(filteredList, companyEmployees);
+                    showToast(
+                      `Đã xuất tệp Excel nhật ký (${filteredList.length} bản ghi).`
+                    );
+                  }}
+                  onShowToast={showToast}
+                />
+              </div>
             )}
 
             {/* Dùng Lazy Mount và class hidden thay vì && để tránh khựng */}

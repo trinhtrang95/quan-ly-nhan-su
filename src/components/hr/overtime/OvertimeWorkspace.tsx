@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -15,7 +15,6 @@ import {
 } from '../../../utils/errorAndSecurityService';
 import { formatDateToFormStyle } from '../../../utils/overtimeExportService';
 import {
-  applyRealtimeGlossaryPayload,
   batchReplaceOvertimeFormsFromExcel,
   createOrOpenOvertimeShell,
   DEFAULT_OVERTIME_DEPARTMENT,
@@ -43,7 +42,6 @@ import {
   softDeleteOvertimeForms,
   sortOvertimeBlocksByStandardOrder,
   sortParticipantsByReasonScope,
-  subscribeToOvertimeGlossaryRealtime,
   unlockOvertimeForm,
   updateOvertimeFormInHistory,
 } from '../../../services/hrService';
@@ -59,17 +57,11 @@ import {
   WorkShift,
 } from '../../../utils/workScheduleLogic';
 import {
-  applyRealtimeHolidayPayload,
-  applyRealtimeWorkShiftPayload,
   fetchAllCompanyHolidays,
   fetchOvertimeSettings,
   fetchWorkShifts,
-  mapSupabaseRowToOvertimeSettings,
-  subscribeToCompanyHolidaysRealtime,
-  subscribeToOvertimeSettingsRealtime,
-  subscribeToWorkShiftsRealtime,
-  SupabaseOvertimeSettingsRow,
 } from '../../../services/settingsService';
+import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
 import {
   CreateOvertimeForm,
   CreateOvertimeFormPayload,
@@ -167,8 +159,11 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
   const handleSelectTab = useCallback(
     (nextTab: OvertimeTabId) => {
       setActiveTab(nextTab);
-      if (nextTab === 'create' || nextTab === 'glossary') {
-        void loadGlossary({ silent: glossaryEntries.length > 0 });
+      if (
+        (nextTab === 'create' || nextTab === 'glossary') &&
+        glossaryEntries.length === 0
+      ) {
+        void loadGlossary({ silent: true });
       }
     },
     [loadGlossary, glossaryEntries.length]
@@ -192,12 +187,17 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
     return Array.from(names);
   }, [groups, employees]);
 
+  const employeesRef = useRef<Employee[]>(employees);
+  employeesRef.current = employees;
+
   const loadLeaveRecords = useCallback(async () => {
-    const res = await fetchActiveLeaveRecordsForOvertimeCheck(employees);
+    const res = await fetchActiveLeaveRecordsForOvertimeCheck(
+      employeesRef.current
+    );
     if (res.source === 'supabase') {
       setSupabaseLeaveRecords(res.records);
     }
-  }, [employees]);
+  }, []);
 
   const effectiveLeaveRecords = useMemo<OvertimeLeaveCheckEntry[]>(() => {
     if (supabaseLeaveRecords !== null) {
@@ -228,55 +228,26 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
     void loadGlossary();
     void loadScheduleData();
 
-    let refreshTimer: number | null = null;
-    const unsubscribeGlossaryRealtime = subscribeToOvertimeGlossaryRealtime(
-      (event) => {
-        setGlossaryEntries((prev) => applyRealtimeGlossaryPayload(prev, event));
-        if (refreshTimer !== null) {
-          window.clearTimeout(refreshTimer);
+    return subscribeToSyncDomain(
+      ['overtime', 'leave_logs', 'overtime_glossary', 'work_schedule'],
+      ({ domain }) => {
+        if (domain === 'overtime') {
+          void loadForms({ silent: true });
+          return;
         }
-        refreshTimer = window.setTimeout(() => {
-          refreshTimer = null;
+        if (domain === 'leave_logs') {
+          void loadLeaveRecords();
+          return;
+        }
+        if (domain === 'overtime_glossary') {
           void loadGlossary({ silent: true });
-        }, 250);
-      }
-    );
-
-    const unsubscribeWorkShiftsRealtime = subscribeToWorkShiftsRealtime(
-      (event) => {
-        setWorkShifts((prev) => applyRealtimeWorkShiftPayload(prev, event));
-      }
-    );
-
-    const unsubscribeHolidaysRealtime = subscribeToCompanyHolidaysRealtime(
-      (event) => {
-        setCompanyHolidays((prev) => applyRealtimeHolidayPayload(prev, event));
-      }
-    );
-
-    const unsubscribeOvertimeSettingsRealtime = subscribeToOvertimeSettingsRealtime(
-      (event) => {
-        if (event.eventType === 'DELETE') {
-          setOvertimeSettings({ ...DEFAULT_OVERTIME_SETTINGS });
-        } else if (event.newRow) {
-          setOvertimeSettings(
-            mapSupabaseRowToOvertimeSettings(
-              event.newRow as Partial<SupabaseOvertimeSettingsRow>
-            )
-          );
+          return;
+        }
+        if (domain === 'work_schedule') {
+          void loadScheduleData();
         }
       }
     );
-
-    return () => {
-      if (refreshTimer !== null) {
-        window.clearTimeout(refreshTimer);
-      }
-      unsubscribeGlossaryRealtime();
-      unsubscribeWorkShiftsRealtime();
-      unsubscribeHolidaysRealtime();
-      unsubscribeOvertimeSettingsRealtime();
-    };
   }, [loadForms, loadLeaveRecords, loadGlossary, loadScheduleData]);
 
   const upsertFormInState = useCallback((nextForm: OvertimeFormWithItems) => {

@@ -377,9 +377,12 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
     };
   }, [isGlossaryControlled, glossaryRefreshKey]);
 
+  const employeesRef = useRef<Employee[]>(employees);
+  employeesRef.current = employees;
+
   useEffect(() => {
     let active = true;
-    void fetchActiveLeaveRecordsForOvertimeCheck(employees).then((res) => {
+    void fetchActiveLeaveRecordsForOvertimeCheck(employeesRef.current).then((res) => {
       if (active && res.source === 'supabase') {
         setLiveLeaveRecords(res.records);
       }
@@ -387,7 +390,7 @@ export const CreateOvertimeForm: React.FC<CreateOvertimeFormProps> = ({
     return () => {
       active = false;
     };
-  }, [blockOvertimeDate, employees, propLeaveRecords]);
+  }, [blockOvertimeDate]);
 
   useEffect(() => {
     if (editingForm) {

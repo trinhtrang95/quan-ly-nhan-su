@@ -258,7 +258,7 @@ export async function fetchDepartmentGroupThresholds(): Promise<{
       };
     }
 
-    let overallThresholds = { ...localOverall };
+    let overallThresholds = { ...DEFAULT_WORK_HOURS_THRESHOLDS };
     const groupThresholds: GroupThresholdsMap = {};
 
     for (const row of rows) {

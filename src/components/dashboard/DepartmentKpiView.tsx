@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -33,22 +33,19 @@ import {
   loadLocalGroupThresholds,
   loadWorkHoursThresholds,
   saveDepartmentAndGroupThresholds,
-  subscribeToDepartmentKpiRealtime,
 } from '../../utils/departmentKpiSupabase';
 import { exportDepartmentKpiToExcel } from '../../utils/departmentKpiExport';
 import {
   fetchOvertimeForms,
   getLocalTodayIsoDate,
   OvertimeFormWithItems,
-  subscribeToOvertimeRealtime,
 } from '../../utils/overtimeFormsService';
 import { CompanyHoliday, WorkShift } from '../../utils/workScheduleLogic';
 import {
   fetchAllCompanyHolidays,
   fetchWorkShifts,
-  subscribeToCompanyHolidaysRealtime,
-  subscribeToWorkShiftsRealtime,
 } from '../../utils/workScheduleSupabase';
+import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { DataTableCardShell } from '../common/DataTableCardShell';
 import { DepartmentEmployeeSubtable } from './DepartmentEmployeeSubtable';
 import { DepartmentKpiChartPanel } from './DepartmentKpiChartPanel';
@@ -125,9 +122,14 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
   const [detailViewMode, setDetailViewMode] = useState<'table' | 'chart'>('table');
   const [expandedDepts, setExpandedDepts] = useState<Record<string, boolean>>({});
 
+  const onShowToastRef = useRef(onShowToast);
+  onShowToastRef.current = onShowToast;
+
   const loadAllData = useCallback(
-    async (notify = false) => {
-      setIsLoading(true);
+    async (notify = false, silent = false) => {
+      if (!silent) {
+        setIsLoading(true);
+      }
       try {
         const [shiftsRes, holidaysRes, formsRes, thresholdsRes] = await Promise.all([
           fetchWorkShifts(activeCompanyId),
@@ -142,43 +144,49 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
         setGroupThresholds(thresholdsRes.groupThresholds);
 
         if (notify) {
-          onShowToast?.('Đã làm mới dữ liệu KPI Bộ phận mới nhất.');
+          onShowToastRef.current?.('Đã làm mới dữ liệu KPI Bộ phận mới nhất.');
         }
       } finally {
-        setIsLoading(false);
+        if (!silent) {
+          setIsLoading(false);
+        }
       }
     },
-    [activeCompanyId, onShowToast]
+    [activeCompanyId]
   );
 
   useEffect(() => {
-    void loadAllData(false);
+    void loadAllData(false, false);
   }, [loadAllData]);
 
-  // Realtime subscriptions across work_shifts, holidays, overtime_forms, and KPI tables
+  // Centralized global sync subscriptions for KPI thresholds, overtime forms, shifts, and holidays
   useEffect(() => {
-    const unsubKpi = subscribeToDepartmentKpiRealtime(() => {
-      void loadAllData(false);
-    });
-
-    const unsubOt = subscribeToOvertimeRealtime(() => {
-      void fetchOvertimeForms().then((res) => setOvertimeForms(res.forms));
-    });
-
-    const unsubShifts = subscribeToWorkShiftsRealtime(() => {
-      void fetchWorkShifts(activeCompanyId).then((res) => setWorkShifts(res.shifts));
-    });
-
-    const unsubHolidays = subscribeToCompanyHolidaysRealtime(() => {
-      void fetchAllCompanyHolidays().then((res) => setHolidays(res.holidays));
-    });
-
-    return () => {
-      unsubKpi();
-      unsubOt();
-      unsubShifts();
-      unsubHolidays();
-    };
+    return subscribeToSyncDomain(
+      ['department_kpi', 'overtime', 'work_schedule'],
+      ({ domain }) => {
+        if (domain === 'department_kpi') {
+          void loadAllData(false, true);
+          return;
+        }
+        if (domain === 'overtime') {
+          void fetchOvertimeForms()
+            .then((res) => setOvertimeForms(res.forms))
+            .catch(() => {});
+          return;
+        }
+        if (domain === 'work_schedule') {
+          void Promise.all([
+            fetchWorkShifts(activeCompanyId),
+            fetchAllCompanyHolidays(),
+          ])
+            .then(([shiftsRes, holidaysRes]) => {
+              setWorkShifts(shiftsRes.shifts);
+              setHolidays(holidaysRes.holidays);
+            })
+            .catch(() => {});
+        }
+      }
+    );
   }, [activeCompanyId, loadAllData]);
 
   const weekOptions = useMemo(

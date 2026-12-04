@@ -113,6 +113,8 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
     useState<EmployeeActivityHistoryResult | null>(null);
   const [isMarkingResigned, setIsMarkingResigned] = useState(false);
   const cancelDeleteBtnRef = useRef<HTMLButtonElement>(null);
+  const wasOpenRef = useRef<boolean>(false);
+  const lastEditingIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (isConfirmDeleteOpen) {
@@ -142,7 +144,18 @@ export const EmployeeModal: React.FC<EmployeeModalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      wasOpenRef.current = false;
+      lastEditingIdRef.current = null;
+      return;
+    }
+    const currentEditingId = editingEmployee?.id ?? null;
+    if (wasOpenRef.current && lastEditingIdRef.current === currentEditingId) {
+      return;
+    }
+    wasOpenRef.current = true;
+    lastEditingIdRef.current = currentEditingId;
+
     setErrorMsg('');
     setIsConfirmDeleteOpen(false);
     setIsCheckingActivity(false);
