@@ -24,6 +24,8 @@ import {
   DEFAULT_COMPANY_DEPARTMENTS,
   fetchAllStWorkData,
   fetchCompanyDepartments,
+  fetchStCustomers,
+  fetchStLines,
 } from '../../services/stWorkService';
 import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { StChangeRequestsTab } from './StChangeRequestsTab';
@@ -96,6 +98,19 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     }
   }, []);
 
+  const refreshLinesAndCustomersSilent = useCallback(async () => {
+    try {
+      const [freshLines, freshCustomers] = await Promise.all([
+        fetchStLines(),
+        fetchStCustomers(),
+      ]);
+      setLines(freshLines);
+      setCustomers(freshCustomers);
+    } catch {
+      // Non-fatal background sync
+    }
+  }, []);
+
   useEffect(() => {
     void loadSnapshot(false);
     let active = true;
@@ -105,10 +120,19 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
 
     const unsub = subscribeToSyncDomain(
       ['st_work', 'company_departments'],
-      ({ domain }) => {
-        if (domain === 'st_work') {
-          void loadSnapshot(true);
-        } else if (domain === 'company_departments') {
+      (event) => {
+        if (event.domain === 'st_work') {
+          const isLineCustomerOnly =
+            event.events.length > 0 &&
+            event.events.every(
+              (ev) => ev.table === 'st_lines' || ev.table === 'st_customers'
+            );
+          if (isLineCustomerOnly) {
+            void refreshLinesAndCustomersSilent();
+          } else {
+            void loadSnapshot(true);
+          }
+        } else if (event.domain === 'company_departments') {
           void fetchCompanyDepartments().then((list) => {
             if (active) setCompanyDepartments(list);
           });
@@ -120,7 +144,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
       active = false;
       unsub();
     };
-  }, [loadSnapshot]);
+  }, [loadSnapshot, refreshLinesAndCustomersSilent]);
 
   const handleSelectTab = useCallback(
     (tab: StWorkSubTab) => {
@@ -149,6 +173,37 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
       );
     });
   }, []);
+
+  const handleLinesAndCustomersSynced = useCallback(
+    (payload: { lines?: StLine[]; customers?: StCustomer[] }) => {
+      if (payload.lines && payload.lines.length > 0) {
+        setLines((prev) => {
+          const seen = new Set(prev.map((l) => l.name.trim().toLowerCase()));
+          const additions = payload.lines!.filter(
+            (l) => !seen.has(l.name.trim().toLowerCase())
+          );
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      }
+
+      if (payload.customers && payload.customers.length > 0) {
+        setCustomers((prev) => {
+          const seen = new Set(
+            prev.map((c) => c.short_name.trim().toLowerCase())
+          );
+          const additions = payload.customers!.filter(
+            (c) => !seen.has(c.short_name.trim().toLowerCase())
+          );
+          return additions.length > 0
+            ? [...prev, ...additions].sort((a, b) =>
+                a.short_name.localeCompare(b.short_name, 'vi')
+              )
+            : prev;
+        });
+      }
+    },
+    []
+  );
 
   const handleProductAndStatusCreated = useCallback(
     (product: StProduct, status: StNewProductStatus) => {
@@ -257,6 +312,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             customers={customers}
             products={products}
             isLoading={isLoading}
+            onLinesAndCustomersSynced={handleLinesAndCustomersSynced}
             onRefresh={() => loadSnapshot(true)}
             onShowToast={onShowToast}
           />
@@ -273,6 +329,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             }
             onStatusUpdated={handleStatusUpdated}
             onProductAndStatusCreated={handleProductAndStatusCreated}
+            onLinesAndCustomersSynced={handleLinesAndCustomersSynced}
             onRefresh={() => loadSnapshot(true)}
             onNavigateToCatalog={() => handleSelectTab('products_catalog')}
             onShowToast={onShowToast}

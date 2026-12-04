@@ -26,7 +26,10 @@ import {
   updateStCustomer,
   updateStLine,
 } from '../../services/stWorkService';
-import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
+import {
+  emitSyncDomain,
+  subscribeToSyncDomain,
+} from '../../hooks/useGlobalRealtimeSync';
 import {
   DataTableCardShell,
   PRIMARY_ADD_BTN_CLASS,
@@ -107,16 +110,34 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     if (isControlled) return;
     void loadStandaloneData();
 
-    return subscribeToSyncDomain('st_work', () => {
+    return subscribeToSyncDomain('st_work', (event) => {
+      if (event.source === 'manual') return;
       void loadStandaloneData();
     });
   }, [isControlled, loadStandaloneData]);
 
-  const refreshData = async () => {
+  const refreshData = async (changedTable?: 'st_lines' | 'st_customers') => {
     if (externalRefresh) {
       await externalRefresh();
     } else {
       await loadStandaloneData();
+      if (changedTable) {
+        const now = Date.now();
+        emitSyncDomain({
+          domain: 'st_work',
+          source: 'manual',
+          events: [
+            {
+              table: changedTable,
+              eventType: '*',
+              newRow: null,
+              oldRow: null,
+              receivedAt: now,
+            },
+          ],
+          flushedAt: now,
+        });
+      }
     }
   };
 
@@ -165,7 +186,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
         description: newLineDesc.trim() || null,
         sort_order: nextSort,
       });
-      await refreshData();
+      await refreshData('st_lines');
       setNewLineName('');
       setNewLineDesc('');
       notify('Đã thêm Line sản xuất mới.');
@@ -183,7 +204,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
         name: editLineName,
         description: editLineDesc || null,
       });
-      await refreshData();
+      await refreshData('st_lines');
       setEditingLineId(null);
       notify('Đã cập nhật thông tin Line.');
     } catch (err) {
@@ -197,7 +218,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     setSavingLineId(id);
     try {
       await deleteStLine(id);
-      await refreshData();
+      await refreshData('st_lines');
       setConfirmDeleteLineId(null);
       notify('Đã xóa Line.');
     } catch (err) {
@@ -220,7 +241,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
         full_name: newCustFull.trim() || newCustShort.trim(),
         notes: newCustNotes.trim() || null,
       });
-      await refreshData();
+      await refreshData('st_customers');
       setNewCustShort('');
       setNewCustFull('');
       setNewCustNotes('');
@@ -240,7 +261,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
         full_name: editCustFull,
         notes: editCustNotes || null,
       });
-      await refreshData();
+      await refreshData('st_customers');
       setEditingCustId(null);
       notify('Đã cập nhật thông tin khách hàng.');
     } catch (err) {
@@ -254,7 +275,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     setSavingCustId(id);
     try {
       await deleteStCustomer(id);
-      await refreshData();
+      await refreshData('st_customers');
       setConfirmDeleteCustId(null);
       notify('Đã xóa khách hàng.');
     } catch (err) {

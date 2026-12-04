@@ -40,6 +40,10 @@ export interface StProductImportModalProps {
   customers: StCustomer[];
   existingProducts: StProduct[];
   onClose: () => void;
+  onLinesAndCustomersSynced?: (payload: {
+    lines?: StLine[];
+    customers?: StCustomer[];
+  }) => void;
   onImported: () => Promise<void>;
   onShowToast?: (message: string) => void;
 }
@@ -53,6 +57,7 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
   customers,
   existingProducts,
   onClose,
+  onLinesAndCustomersSynced,
   onImported,
   onShowToast,
 }) => {
@@ -218,14 +223,31 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
         rowsToInsert,
         rowsToUpdate,
       });
+      onLinesAndCustomersSynced?.({
+        lines: result.syncedLines,
+        customers: result.syncedCustomers,
+      });
       await onImported();
       resetFileState();
       setDuplicateMode('skip');
       onClose();
+      const syncedParts: string[] = [];
+      if (result.syncedLines.length > 0) {
+        syncedParts.push(`${formatNumberVN(result.syncedLines.length)} Line`);
+      }
+      if (result.syncedCustomers.length > 0) {
+        syncedParts.push(
+          `${formatNumberVN(result.syncedCustomers.length)} Khách hàng`
+        );
+      }
+      const syncSuffix =
+        syncedParts.length > 0
+          ? ` (đồng bộ ${syncedParts.join(' & ')} mới)`
+          : '';
       onShowToast?.(
         `Đã thêm mới ${formatNumberVN(
           result.insertedCount
-        )} mã hàng, cập nhật ${formatNumberVN(result.updatedCount)} mã hàng.`
+        )} mã hàng, cập nhật ${formatNumberVN(result.updatedCount)} mã hàng${syncSuffix}.`
       );
     } catch (err) {
       onShowToast?.(getFriendlyErrorMessage(err));

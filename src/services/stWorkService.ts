@@ -318,6 +318,153 @@ export async function deleteStCustomer(id: string): Promise<void> {
 // 3. ST PRODUCTS CRUD (`st_products`) + AUTO INIT `st_new_product_status`
 // ==========================================
 
+export interface CatalogLineCustomerSource {
+  line_name?: string | null;
+  customer_short_name?: string | null;
+}
+
+export function extractUniqueLineAndCustomerNames(
+  items: ReadonlyArray<CatalogLineCustomerSource>
+): { lineNames: string[]; customerShortNames: string[] } {
+  const lineMap = new Map<string, string>();
+  const customerMap = new Map<string, string>();
+
+  for (const item of items) {
+    const cleanLine = (item.line_name || '').trim();
+    if (cleanLine) {
+      const key = cleanLine.toLowerCase();
+      if (!lineMap.has(key)) {
+        lineMap.set(key, cleanLine);
+      }
+    }
+
+    const cleanCustomer = (item.customer_short_name || '').trim();
+    if (cleanCustomer) {
+      const key = cleanCustomer.toLowerCase();
+      if (!customerMap.has(key)) {
+        customerMap.set(key, cleanCustomer);
+      }
+    }
+  }
+
+  return {
+    lineNames: Array.from(lineMap.values()),
+    customerShortNames: Array.from(customerMap.values()),
+  };
+}
+
+export async function syncLinesAndCustomersFromProducts(
+  items: ReadonlyArray<CatalogLineCustomerSource>
+): Promise<{ syncedLines: StLine[]; syncedCustomers: StCustomer[] }> {
+  const { lineNames, customerShortNames } =
+    extractUniqueLineAndCustomerNames(items);
+
+  const syncedLines: StLine[] = [];
+  const syncedCustomers: StCustomer[] = [];
+
+  for (const chunk of chunkArray(lineNames, 50)) {
+    if (chunk.length === 0) continue;
+    const payload = chunk.map((name) => ({ name, sort_order: 0 }));
+    try {
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        'st_lines?on_conflict=name&select=*',
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'resolution=ignore-duplicates,return=representation',
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (Array.isArray(rows)) {
+        syncedLines.push(...rows.map(normalizeStLineRow));
+      }
+    } catch (err) {
+      if (isOnConflictConstraintError(err)) {
+        const existing = await fetchStLines().catch(() => [] as StLine[]);
+        const existingSet = new Set(
+          existing.map((l) => l.name.trim().toLowerCase())
+        );
+        const missing = chunk.filter(
+          (name) => !existingSet.has(name.toLowerCase())
+        );
+        if (missing.length > 0) {
+          const rows = await overtimeSupabase.request<
+            Record<string, unknown>[]
+          >('st_lines?select=*', {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(
+              missing.map((name) => ({ name, sort_order: 0 }))
+            ),
+          });
+          if (Array.isArray(rows)) {
+            syncedLines.push(...rows.map(normalizeStLineRow));
+          }
+        }
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  for (const chunk of chunkArray(customerShortNames, 50)) {
+    if (chunk.length === 0) continue;
+    const payload = chunk.map((short_name) => ({
+      short_name,
+      full_name: short_name,
+    }));
+    try {
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        'st_customers?on_conflict=short_name&select=*',
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'resolution=ignore-duplicates,return=representation',
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+      if (Array.isArray(rows)) {
+        syncedCustomers.push(...rows.map(normalizeStCustomerRow));
+      }
+    } catch (err) {
+      if (isOnConflictConstraintError(err)) {
+        const existing = await fetchStCustomers().catch(
+          () => [] as StCustomer[]
+        );
+        const existingSet = new Set(
+          existing.map((c) => c.short_name.trim().toLowerCase())
+        );
+        const missing = chunk.filter(
+          (short_name) => !existingSet.has(short_name.toLowerCase())
+        );
+        if (missing.length > 0) {
+          const rows = await overtimeSupabase.request<
+            Record<string, unknown>[]
+          >('st_customers?select=*', {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(
+              missing.map((short_name) => ({
+                short_name,
+                full_name: short_name,
+              }))
+            ),
+          });
+          if (Array.isArray(rows)) {
+            syncedCustomers.push(...rows.map(normalizeStCustomerRow));
+          }
+        }
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return { syncedLines, syncedCustomers };
+}
+
 export async function createStProduct(input: {
   line_name: string;
   customer_short_name: string;
@@ -325,7 +472,12 @@ export async function createStProduct(input: {
   product_code: string;
   specification?: string;
   image_url?: string | null;
-}): Promise<{ product: StProduct; status: StNewProductStatus }> {
+}): Promise<{
+  product: StProduct;
+  status: StNewProductStatus;
+  syncedLines: StLine[];
+  syncedCustomers: StCustomer[];
+}> {
   const cleanLine = input.line_name.trim();
   const cleanCustomer = input.customer_short_name.trim();
   const cleanName = input.product_name.trim();
@@ -337,6 +489,12 @@ export async function createStProduct(input: {
       'Vui lòng nhập đầy đủ Line, Khách hàng, Tên hàng và Mã hàng.'
     );
   }
+
+  // Tự động đồng bộ Line và Khách hàng mới sang 2 bảng danh mục gốc trước khi lưu sản phẩm
+  const { syncedLines, syncedCustomers } =
+    await syncLinesAndCustomersFromProducts([
+      { line_name: cleanLine, customer_short_name: cleanCustomer },
+    ]);
 
   const nowIso = new Date().toISOString();
   const productRows = await overtimeSupabase.request<Record<string, unknown>[]>(
@@ -466,6 +624,8 @@ export async function createStProduct(input: {
 
   return {
     product: createdProduct,
+    syncedLines,
+    syncedCustomers,
     status:
       createdStatus || {
         id: '',
@@ -513,8 +673,18 @@ export async function createStProductWithInitialStatus(input: {
   has_process_erp: boolean;
   process_erp_date?: string | null;
   notes?: string | null;
-}): Promise<{ product: StProduct; status: StNewProductStatus }> {
-  const { product, status: initialStatus } = await createStProduct({
+}): Promise<{
+  product: StProduct;
+  status: StNewProductStatus;
+  syncedLines: StLine[];
+  syncedCustomers: StCustomer[];
+}> {
+  const {
+    product,
+    status: initialStatus,
+    syncedLines,
+    syncedCustomers,
+  } = await createStProduct({
     line_name: input.line_name,
     customer_short_name: input.customer_short_name,
     product_name: input.product_name,
@@ -529,7 +699,7 @@ export async function createStProductWithInitialStatus(input: {
   const cleanNotes = input.notes?.trim() || null;
 
   if (!input.has_process_erp && !cleanDate && !cleanNotes) {
-    return { product, status: initialStatus };
+    return { product, status: initialStatus, syncedLines, syncedCustomers };
   }
 
   const updatedStatus = await upsertStNewProductStatus({
@@ -542,7 +712,7 @@ export async function createStProductWithInitialStatus(input: {
     notes: cleanNotes,
   });
 
-  return { product, status: updatedStatus };
+  return { product, status: updatedStatus, syncedLines, syncedCustomers };
 }
 
 export async function updateStProduct(
@@ -567,6 +737,10 @@ export async function updateStProduct(
       'Line, Khách hàng, Tên hàng và Mã hàng không được để trống.'
     );
   }
+
+  await syncLinesAndCustomersFromProducts([
+    { line_name: cleanLine, customer_short_name: cleanCustomer },
+  ]);
 
   const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
     `st_products?id=eq.${encodeURIComponent(id)}&select=*`,
@@ -622,6 +796,8 @@ export interface BatchImportStProductsResult {
   updatedCount: number;
   insertedProducts: StProduct[];
   updatedProducts: StProduct[];
+  syncedLines: StLine[];
+  syncedCustomers: StCustomer[];
 }
 
 function chunkArray<T>(items: T[], chunkSize: number): T[][] {
@@ -639,6 +815,13 @@ export async function batchImportStProducts(input: {
   const nowIso = new Date().toISOString();
   const insertedProducts: StProduct[] = [];
   const updatedProducts: StProduct[] = [];
+
+  // 0. Tự động đồng bộ các giá trị Line & Khách hàng duy nhất trước khi lưu st_products
+  const { syncedLines, syncedCustomers } =
+    await syncLinesAndCustomersFromProducts([
+      ...input.rowsToInsert,
+      ...input.rowsToUpdate,
+    ]);
 
   // 1. Batch insert new products
   for (const chunk of chunkArray(input.rowsToInsert, 50)) {
@@ -879,6 +1062,8 @@ export async function batchImportStProducts(input: {
     updatedCount: updatedProducts.length,
     insertedProducts,
     updatedProducts,
+    syncedLines,
+    syncedCustomers,
   };
 }
 

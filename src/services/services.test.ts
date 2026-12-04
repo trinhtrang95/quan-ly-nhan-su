@@ -262,3 +262,215 @@ test('batchCreateStChangeRequests and updateStChangeRequestAttachment store only
     )
   );
 });
+
+test('extractUniqueLineAndCustomerNames normalizes, trims, and deduplicates values', () => {
+  const { lineNames, customerShortNames } =
+    stWorkService.extractUniqueLineAndCustomerNames([
+      { line_name: '  S  ', customer_short_name: ' POWERNET ' },
+      { line_name: 's', customer_short_name: 'powernet' },
+      { line_name: 'ROTOR', customer_short_name: '  ' },
+      { line_name: '', customer_short_name: 'CANON' },
+      { line_name: null, customer_short_name: 'canon ' },
+    ]);
+
+  assert.deepEqual(lineNames, ['S', 'ROTOR']);
+  assert.deepEqual(customerShortNames, ['POWERNET', 'CANON']);
+});
+
+test('createStProduct upserts st_lines and st_customers before inserting st_products', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{
+    path: string;
+    method: string;
+    prefer?: string;
+    body: unknown;
+  }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const headers = (options.headers || {}) as Record<string, string>;
+    const body =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({
+      path,
+      method: options.method || 'GET',
+      prefer: headers.Prefer,
+      body,
+    });
+
+    if (path.startsWith('st_lines?on_conflict=name')) {
+      return [{ id: 'line-1', name: 'NEW_LINE', sort_order: 0, created_at: '2026-12-04T00:00:00Z' }] as unknown as T;
+    }
+    if (path.startsWith('st_customers?on_conflict=short_name')) {
+      return [{ id: 'cust-1', short_name: 'NEW_CUST', full_name: 'NEW_CUST', created_at: '2026-12-04T00:00:00Z' }] as unknown as T;
+    }
+    if (path === 'st_products?select=*') {
+      return [{
+        id: 'prod-1',
+        line_name: 'NEW_LINE',
+        customer_short_name: 'NEW_CUST',
+        product_name: 'Motor Coil',
+        product_code: 'MC-001',
+        specification: 'SPEC-1',
+        image_url: null,
+        created_at: '2026-12-04T00:00:00Z',
+        updated_at: '2026-12-04T00:00:00Z',
+      }] as unknown as T;
+    }
+    if (path.startsWith('st_new_product_status?product_id=')) {
+      return [] as unknown as T;
+    }
+    if (path === 'st_new_product_status?select=*') {
+      return [{ id: 'status-1', product_id: 'prod-1' }] as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const result = await stWorkService.createStProduct({
+    line_name: ' NEW_LINE ',
+    customer_short_name: ' NEW_CUST ',
+    product_name: 'Motor Coil',
+    product_code: 'MC-001',
+    specification: 'SPEC-1',
+  });
+
+  assert.equal(calls[0].path, 'st_lines?on_conflict=name&select=*');
+  assert.equal(calls[0].prefer, 'resolution=ignore-duplicates,return=representation');
+  assert.deepEqual(calls[0].body, [{ name: 'NEW_LINE', sort_order: 0 }]);
+
+  assert.equal(calls[1].path, 'st_customers?on_conflict=short_name&select=*');
+  assert.equal(calls[1].prefer, 'resolution=ignore-duplicates,return=representation');
+  assert.deepEqual(calls[1].body, [
+    { short_name: 'NEW_CUST', full_name: 'NEW_CUST' },
+  ]);
+
+  assert.equal(calls[2].path, 'st_products?select=*');
+  assert.equal(result.syncedLines.length, 1);
+  assert.equal(result.syncedLines[0].name, 'NEW_LINE');
+  assert.equal(result.syncedCustomers.length, 1);
+  assert.equal(result.syncedCustomers[0].short_name, 'NEW_CUST');
+});
+
+test('batchImportStProducts upserts unique lines & customers across inserts and updates first', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{
+    path: string;
+    prefer?: string;
+    body: unknown;
+  }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const headers = (options.headers || {}) as Record<string, string>;
+    const body =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({ path, prefer: headers.Prefer, body });
+
+    if (path.startsWith('st_lines?on_conflict=name')) {
+      return [
+        { id: 'l-1', name: 'LINE_A', sort_order: 0, created_at: '2026-12-04T00:00:00Z' },
+        { id: 'l-2', name: 'LINE_B', sort_order: 0, created_at: '2026-12-04T00:00:00Z' },
+      ] as unknown as T;
+    }
+    if (path.startsWith('st_customers?on_conflict=short_name')) {
+      return [
+        { id: 'c-1', short_name: 'CUST_X', full_name: 'CUST_X', created_at: '2026-12-04T00:00:00Z' },
+        { id: 'c-2', short_name: 'CUST_Y', full_name: 'CUST_Y', created_at: '2026-12-04T00:00:00Z' },
+      ] as unknown as T;
+    }
+    if (path === 'st_products?select=*') {
+      return [
+        {
+          id: 'p-1',
+          line_name: 'LINE_A',
+          customer_short_name: 'CUST_X',
+          product_name: 'Prod 1',
+          product_code: 'P-1',
+          specification: '',
+          image_url: null,
+          created_at: '2026-12-04T00:00:00Z',
+          updated_at: '2026-12-04T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    if (path === 'st_products?on_conflict=id&select=*') {
+      return [
+        {
+          id: 'p-existing',
+          line_name: 'LINE_B',
+          customer_short_name: 'CUST_Y',
+          product_name: 'Prod 2',
+          product_code: 'P-2',
+          specification: '',
+          image_url: null,
+          created_at: '2026-12-01T00:00:00Z',
+          updated_at: '2026-12-04T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const result = await stWorkService.batchImportStProducts({
+    rowsToInsert: [
+      {
+        line_name: ' LINE_A ',
+        customer_short_name: ' CUST_X ',
+        product_code: 'P-1',
+        product_name: 'Prod 1',
+        specification: '',
+        notes: '',
+      },
+      {
+        line_name: 'line_a',
+        customer_short_name: '',
+        product_code: 'P-1B',
+        product_name: 'Prod 1B',
+        specification: '',
+        notes: '',
+      },
+    ],
+    rowsToUpdate: [
+      {
+        existing_id: 'p-existing',
+        existing_image_url: null,
+        existing_created_at: '2026-12-01T00:00:00Z',
+        line_name: ' LINE_B ',
+        customer_short_name: ' CUST_Y ',
+        product_code: 'P-2',
+        product_name: 'Prod 2',
+        specification: '',
+        notes: '',
+      },
+    ],
+  });
+
+  assert.equal(calls[0].path, 'st_lines?on_conflict=name&select=*');
+  assert.deepEqual(calls[0].body, [
+    { name: 'LINE_A', sort_order: 0 },
+    { name: 'LINE_B', sort_order: 0 },
+  ]);
+
+  assert.equal(calls[1].path, 'st_customers?on_conflict=short_name&select=*');
+  assert.deepEqual(calls[1].body, [
+    { short_name: 'CUST_X', full_name: 'CUST_X' },
+    { short_name: 'CUST_Y', full_name: 'CUST_Y' },
+  ]);
+
+  assert.equal(calls[2].path, 'st_products?select=*');
+  assert.equal(result.syncedLines.length, 2);
+  assert.equal(result.syncedCustomers.length, 2);
+});
+

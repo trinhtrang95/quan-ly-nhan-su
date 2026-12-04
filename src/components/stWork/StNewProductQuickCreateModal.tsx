@@ -22,6 +22,10 @@ export interface StNewProductQuickCreateModalProps {
   existingProductCodes: Set<string>;
   onClose: () => void;
   onCreated: (product: StProduct, status: StNewProductStatus) => void;
+  onLinesAndCustomersSynced?: (payload: {
+    lines?: StLine[];
+    customers?: StCustomer[];
+  }) => void;
   onRefresh: () => Promise<void>;
   onOpenImport?: () => void;
   onShowToast?: (message: string) => void;
@@ -36,6 +40,7 @@ export const StNewProductQuickCreateModal: React.FC<
   existingProductCodes,
   onClose,
   onCreated,
+  onLinesAndCustomersSynced,
   onRefresh,
   onOpenImport,
   onShowToast,
@@ -119,6 +124,7 @@ export const StNewProductQuickCreateModal: React.FC<
         description: quickLineDesc.trim() || null,
         sort_order: nextSort,
       });
+      onLinesAndCustomersSynced?.({ lines: [created] });
       await onRefresh();
       setLineName(created.name);
       setQuickLineName('');
@@ -145,6 +151,7 @@ export const StNewProductQuickCreateModal: React.FC<
         full_name: quickCustFull.trim() || quickCustShort.trim(),
         notes: null,
       });
+      onLinesAndCustomersSynced?.({ customers: [created] });
       await onRefresh();
       setCustomerShort(created.short_name);
       setQuickCustShort('');
@@ -202,6 +209,10 @@ export const StNewProductQuickCreateModal: React.FC<
         notes: notes.trim() || null,
       });
 
+      onLinesAndCustomersSynced?.({
+        lines: result.syncedLines,
+        customers: result.syncedCustomers,
+      });
       onCreated(result.product, result.status);
       await onRefresh();
       onShowToast?.(

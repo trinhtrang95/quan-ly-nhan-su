@@ -41,6 +41,10 @@ export interface StProductCatalogTabProps {
   customers: StCustomer[];
   products: StProduct[];
   isLoading: boolean;
+  onLinesAndCustomersSynced?: (payload: {
+    lines?: StLine[];
+    customers?: StCustomer[];
+  }) => void;
   onRefresh: () => Promise<void>;
   onShowToast?: (message: string) => void;
 }
@@ -50,6 +54,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   customers,
   products,
   isLoading,
+  onLinesAndCustomersSynced,
   onRefresh,
   onShowToast,
 }) => {
@@ -202,13 +207,17 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
 
     setIsAddingProduct(true);
     try {
-      const { product } = await createStProduct({
+      const { product, syncedLines, syncedCustomers } = await createStProduct({
         line_name: effectiveNewLine,
         customer_short_name: effectiveNewCustomer,
         product_name: newProdName.trim(),
         product_code: newProdCode.trim(),
         specification: newProdSpec.trim(),
         image_url: newProdImageUrl.trim() || null,
+      });
+      onLinesAndCustomersSynced?.({
+        lines: syncedLines,
+        customers: syncedCustomers,
       });
       await onRefresh();
       setNewProdName('');
@@ -240,6 +249,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
         description: quickLineDesc.trim() || null,
         sort_order: nextSort,
       });
+      onLinesAndCustomersSynced?.({ lines: [created] });
       await onRefresh();
       setNewProdLine(created.name);
       setQuickLineName('');
@@ -266,6 +276,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
         full_name: quickCustFull.trim() || quickCustShort.trim(),
         notes: quickCustNotes.trim() || null,
       });
+      onLinesAndCustomersSynced?.({ customers: [created] });
       await onRefresh();
       setNewProdCustomer(created.short_name);
       setQuickCustShort('');
@@ -1287,6 +1298,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
         customers={customers}
         existingProducts={products}
         onClose={() => setIsImportModalOpen(false)}
+        onLinesAndCustomersSynced={onLinesAndCustomersSynced}
         onImported={onRefresh}
         onShowToast={onShowToast}
       />

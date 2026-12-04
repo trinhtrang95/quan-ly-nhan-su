@@ -83,6 +83,10 @@ export interface StNewProductsTabProps {
     product: StProduct,
     status: StNewProductStatus
   ) => void;
+  onLinesAndCustomersSynced?: (payload: {
+    lines?: StLine[];
+    customers?: StCustomer[];
+  }) => void;
   onRefresh: () => Promise<void>;
   onNavigateToCatalog?: () => void;
   quickActionSeq?: number;
@@ -148,6 +152,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   isLoading,
   onStatusUpdated,
   onProductAndStatusCreated,
+  onLinesAndCustomersSynced,
   onRefresh,
   onNavigateToCatalog,
   quickActionSeq = 0,
@@ -2129,6 +2134,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         onCreated={(product, status) => {
           onProductAndStatusCreated?.(product, status);
         }}
+        onLinesAndCustomersSynced={onLinesAndCustomersSynced}
         onRefresh={onRefresh}
         onOpenImport={() => setIsProgressImportOpen(true)}
         onShowToast={onShowToast}
