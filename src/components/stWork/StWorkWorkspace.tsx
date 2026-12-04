@@ -1,13 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertCircle,
-  BarChart3,
-  ClipboardList,
-  FileSpreadsheet,
-  LayoutGrid,
-  Package,
-  PackageCheck,
-} from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle } from 'lucide-react';
 import { CompanyDepartment, DepartmentGroup } from '../../types/hr';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
@@ -34,10 +26,6 @@ import { StNewProductsTab } from './StNewProductsTab';
 import { StOverviewTab } from './StOverviewTab';
 import { StProductCatalogTab } from './StProductCatalogTab';
 import { StReportTab } from './StReportTab';
-import {
-  ViewModeSwitcherBar,
-  ViewModeSwitcherItem,
-} from '../common/ViewModeSwitcherBar';
 
 export interface StWorkQuickActionRequest {
   type: 'new_product' | 'change_request';
@@ -218,63 +206,10 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     [handleStatusUpdated]
   );
 
-  const stTabs: ViewModeSwitcherItem<StWorkSubTab>[] = useMemo(
-    () => [
-      {
-        id: 'overview',
-        label: 'Tổng quan ST',
-        icon: <LayoutGrid className="w-3.5 h-3.5" />,
-        testId: 'st-subtab-overview',
-      },
-      {
-        id: 'products_catalog',
-        label: 'Danh mục sản phẩm',
-        icon: <Package className="w-3.5 h-3.5" />,
-        count: products.length,
-        testId: 'st-subtab-products-catalog',
-      },
-      {
-        id: 'new_products',
-        label: 'Đơn giá mới',
-        icon: <PackageCheck className="w-3.5 h-3.5" />,
-        count: productsWithStatus.length,
-        testId: 'st-subtab-new-products',
-      },
-      {
-        id: 'change_requests',
-        label: 'Phiếu yêu cầu',
-        icon: <ClipboardList className="w-3.5 h-3.5" />,
-        count: changeRequests.length,
-        testId: 'st-subtab-change-requests',
-      },
-      {
-        id: 'customer_quotes',
-        label: 'Báo giá khách hàng',
-        icon: <FileSpreadsheet className="w-3.5 h-3.5" />,
-        count: customerQuotes.length,
-        testId: 'st-subtab-customer-quotes',
-      },
-      {
-        id: 'reports',
-        label: 'Báo cáo ST',
-        icon: <BarChart3 className="w-3.5 h-3.5" />,
-        testId: 'st-subtab-reports',
-      },
-    ],
-    [products.length, productsWithStatus.length, changeRequests.length, customerQuotes.length]
-  );
-
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col bg-slate-50 overflow-hidden">
       {/* Main Sub-Tab Body */}
       <div className="flex-1 min-h-0 flex flex-col p-3 overflow-hidden">
-        <ViewModeSwitcherBar
-          items={stTabs}
-          activeId={activeTab}
-          onChange={handleSelectTab}
-          ariaLabel="Phân hệ Quản lý công việc ST"
-          dataTestId="st-work-subtabs-bar"
-        />
 
         {loadError && (
           <div className="mb-2.5 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2 shrink-0">

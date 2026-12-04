@@ -34,6 +34,7 @@ import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
 import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
+  PRIMARY_ADD_BTN_CLASS,
 } from '../common/DataTableCardShell';
 
 export interface StProductCatalogTabProps {
@@ -65,13 +66,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
-  // Registration bar state
+  // Create product modal state
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [newProdLine, setNewProdLine] = useState<string>('');
   const [newProdCustomer, setNewProdCustomer] = useState<string>('');
   const [newProdName, setNewProdName] = useState<string>('');
   const [newProdCode, setNewProdCode] = useState<string>('');
   const [newProdSpec, setNewProdSpec] = useState<string>('');
   const [newProdImageUrl, setNewProdImageUrl] = useState<string>('');
+  const [createModalError, setCreateModalError] = useState<string>('');
   const [isUploadingNewImg, setIsUploadingNewImg] = useState<boolean>(false);
   const [isAddingProduct, setIsAddingProduct] = useState<boolean>(false);
 
@@ -191,20 +194,49 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
     }
   };
 
-  const handleAddProduct = async () => {
+  const resetCreateForm = () => {
+    setNewProdLine('');
+    setNewProdCustomer('');
+    setNewProdCode('');
+    setNewProdName('');
+    setNewProdSpec('');
+    setNewProdImageUrl('');
+    setCreateModalError('');
+  };
+
+  const handleOpenCreateModal = () => {
+    resetCreateForm();
+    setIsCreateModalOpen(true);
+  };
+
+  const handleCloseCreateModal = () => {
+    if (isAddingProduct) return;
+    resetCreateForm();
+    setIsCreateModalOpen(false);
+  };
+
+  const handleAddProduct = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!effectiveNewLine) {
-      onShowToast?.('Vui lòng chọn hoặc nhấn "+" để thêm Line sản xuất.');
+      const msg = 'Vui lòng chọn hoặc nhấn "+" để thêm Line sản xuất.';
+      setCreateModalError(msg);
+      onShowToast?.(msg);
       return;
     }
     if (!effectiveNewCustomer) {
-      onShowToast?.('Vui lòng chọn hoặc nhấn "+" để thêm Khách hàng.');
+      const msg = 'Vui lòng chọn hoặc nhấn "+" để thêm Khách hàng.';
+      setCreateModalError(msg);
+      onShowToast?.(msg);
       return;
     }
-    if (!newProdName.trim() || !newProdCode.trim()) {
-      onShowToast?.('Vui lòng nhập đầy đủ Tên hàng và Mã hàng.');
+    if (!newProdCode.trim() || !newProdName.trim()) {
+      const msg = 'Vui lòng nhập đầy đủ Mã hàng và Tên hàng.';
+      setCreateModalError(msg);
+      onShowToast?.(msg);
       return;
     }
 
+    setCreateModalError('');
     setIsAddingProduct(true);
     try {
       const { product, syncedLines, syncedCustomers } = await createStProduct({
@@ -220,15 +252,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
         customers: syncedCustomers,
       });
       await onRefresh();
-      setNewProdName('');
-      setNewProdCode('');
-      setNewProdSpec('');
-      setNewProdImageUrl('');
+      resetCreateForm();
+      setIsCreateModalOpen(false);
       onShowToast?.(
         `Đã thêm sản phẩm "${product.product_code}" và đồng bộ sang tab Đơn giá mới.`
       );
     } catch (err) {
-      onShowToast?.(getFriendlyErrorMessage(err));
+      const msg = getFriendlyErrorMessage(err);
+      setCreateModalError(msg);
+      onShowToast?.(msg);
     } finally {
       setIsAddingProduct(false);
     }
@@ -418,187 +450,26 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           </>
         }
         rightActions={
-          <button
-            type="button"
-            data-testid="st-catalog-import-btn"
-            onClick={() => setIsImportModalOpen(true)}
-            title="Nhập danh mục từ file Excel"
-            aria-label="Nhập danh mục từ file Excel"
-            className={ICON_ACTION_BTN_CLASS}
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-          </button>
-        }
-        subHeader={
-          <div className="px-3 py-2 bg-white">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center p-2 rounded-xl bg-slate-50 border border-slate-200">
-          {/* Line + quick "+" */}
-          <div className="lg:col-span-2 flex items-center gap-1">
-            <select
-              value={effectiveNewLine}
-              onChange={(e) => setNewProdLine(e.target.value)}
-              aria-label="Chọn Line sản xuất"
-              className="flex-1 min-w-0 h-8 px-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-            >
-              {lines.length === 0 ? (
-                <option value="">-- Chưa có Line --</option>
-              ) : (
-                lines.map((l) => (
-                  <option key={l.id} value={l.name}>
-                    {l.name}
-                  </option>
-                ))
-              )}
-            </select>
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              data-testid="st-catalog-quick-add-line-btn"
-              onClick={() => setQuickLineModalOpen(true)}
-              title="Thêm nhanh Line mới"
-              aria-label="Thêm nhanh Line mới"
-              className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              data-testid="st-catalog-import-btn"
+              onClick={() => setIsImportModalOpen(true)}
+              title="Nhập danh mục từ file Excel"
+              aria-label="Nhập danh mục từ file Excel"
+              className={ICON_ACTION_BTN_CLASS}
             >
-              <Plus className="w-3.5 h-3.5" />
+              <FileSpreadsheet className="w-3.5 h-3.5" />
             </button>
-          </div>
-
-          {/* Khách hàng + quick "+" */}
-          <div className="lg:col-span-2 flex items-center gap-1">
-            <select
-              value={effectiveNewCustomer}
-              onChange={(e) => setNewProdCustomer(e.target.value)}
-              aria-label="Chọn Khách hàng"
-              className="flex-1 min-w-0 h-8 px-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-            >
-              {customers.length === 0 ? (
-                <option value="">-- Chưa có KH --</option>
-              ) : (
-                customers.map((c) => (
-                  <option key={c.id} value={c.short_name}>
-                    {c.short_name}
-                  </option>
-                ))
-              )}
-            </select>
-            <button
-              type="button"
-              data-testid="st-catalog-quick-add-customer-btn"
-              onClick={() => setQuickCustModalOpen(true)}
-              title="Thêm nhanh Khách hàng mới"
-              aria-label="Thêm nhanh Khách hàng mới"
-              className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Tên hàng */}
-          <div className="lg:col-span-2">
-            <input
-              type="text"
-              value={newProdName}
-              onChange={(e) => setNewProdName(e.target.value)}
-              placeholder="Tên hàng *"
-              aria-label="Tên hàng mới"
-              className="w-full h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-            />
-          </div>
-
-          {/* Mã hàng */}
-          <div className="lg:col-span-2">
-            <input
-              type="text"
-              value={newProdCode}
-              onChange={(e) => setNewProdCode(e.target.value)}
-              placeholder="Mã hàng *"
-              aria-label="Mã hàng mới"
-              className="w-full h-8 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-            />
-          </div>
-
-          {/* Quy cách */}
-          <div className="lg:col-span-1">
-            <input
-              type="text"
-              value={newProdSpec}
-              onChange={(e) => setNewProdSpec(e.target.value)}
-              placeholder="Quy cách"
-              aria-label="Quy cách mới"
-              className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-            />
-          </div>
-
-          {/* Hình ảnh */}
-          <div className="lg:col-span-2 flex items-center gap-1">
-            {newProdImageUrl && (
-              <button
-                type="button"
-                onClick={() =>
-                  setPreviewImage({
-                    url: newProdImageUrl,
-                    title: newProdCode || newProdName || 'Ảnh xem trước',
-                  })
-                }
-                title="Xem ảnh đã chọn"
-                aria-label="Xem ảnh đã chọn"
-                className="w-8 h-8 rounded-lg border border-slate-300 overflow-hidden bg-white shrink-0 cursor-pointer"
-              >
-                <img
-                  src={newProdImageUrl}
-                  alt="Preview"
-                  className="w-full h-full object-cover"
-                />
-              </button>
-            )}
-            <input
-              type="text"
-              value={newProdImageUrl}
-              onChange={(e) => setNewProdImageUrl(e.target.value)}
-              placeholder="URL ảnh hoặc tải lên..."
-              aria-label="URL hình ảnh sản phẩm"
-              className="flex-1 min-w-0 h-8 px-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-            />
-            <label
-              title="Tải ảnh từ máy tính (tự động nén nhẹ)"
-              className="h-8 w-8 rounded-lg border border-slate-300 bg-white hover:border-[#14539E] text-slate-600 hover:text-[#14539E] inline-flex items-center justify-center cursor-pointer shrink-0"
-            >
-              {isUploadingNewImg ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#14539E]" />
-              ) : (
-                <Upload className="w-3.5 h-3.5" />
-              )}
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                disabled={isUploadingNewImg}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleUploadImage(file, 'new');
-                  e.target.value = '';
-                }}
-              />
-            </label>
-          </div>
-
-          {/* Thêm */}
-          <div className="lg:col-span-1 flex justify-end">
             <button
               type="button"
               data-testid="st-catalog-add-btn"
-              disabled={isAddingProduct}
-              onClick={() => void handleAddProduct()}
-              className="w-full h-8 px-3 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              onClick={handleOpenCreateModal}
+              className={PRIMARY_ADD_BTN_CLASS}
             >
-              {isAddingProduct ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Plus className="w-3.5 h-3.5" />
-              )}
-              <span>Thêm</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm sản phẩm</span>
             </button>
-          </div>
-            </div>
           </div>
         }
         footerProps={{
@@ -647,7 +518,8 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
               <PackageOpen className="w-5 h-5" />
             </div>
             <p className="text-xs text-slate-600">
-              Chưa có sản phẩm nào trong danh mục. Hãy điền thông tin ở khung phía trên để thêm mới.
+              Chưa có sản phẩm nào trong danh mục. Nhấn{' '}
+              <strong className="text-[#14539E]">+ Thêm sản phẩm</strong> ở thanh công cụ phía trên để thêm mới.
             </p>
           </div>
         ) : filteredProducts.length === 0 ? (
@@ -786,6 +658,272 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
         )}
       </DataTableCardShell>
 
+      {/* Create New Product Modal (`st_products`) */}
+      {isCreateModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thêm sản phẩm mới"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              handleCloseCreateModal();
+            }
+          }}
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+        >
+          <form
+            data-testid="st-catalog-create-modal"
+            onSubmit={handleAddProduct}
+            className="max-w-xl w-full bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
+              <h3 className="text-sm font-bold text-slate-900">
+                Thêm sản phẩm mới
+              </h3>
+              <button
+                type="button"
+                onClick={handleCloseCreateModal}
+                disabled={isAddingProduct}
+                aria-label="Đóng cửa sổ thêm sản phẩm"
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto text-xs space-y-4">
+              {createModalError && (
+                <div
+                  role="alert"
+                  className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium"
+                >
+                  {createModalError}
+                </div>
+              )}
+
+              {/* Hàng 1: Line sản xuất * & Khách hàng * */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Line sản xuất <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={effectiveNewLine}
+                      onChange={(e) => {
+                        setNewProdLine(e.target.value);
+                        if (createModalError) setCreateModalError('');
+                      }}
+                      aria-label="Chọn Line sản xuất"
+                      className="flex-1 min-w-0 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                    >
+                      {lines.length === 0 ? (
+                        <option value="">-- Chưa có Line --</option>
+                      ) : (
+                        lines.map((l) => (
+                          <option key={l.id} value={l.name}>
+                            {l.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      data-testid="st-catalog-quick-add-line-btn"
+                      onClick={() => setQuickLineModalOpen(true)}
+                      title="Thêm nhanh Line mới"
+                      aria-label="Thêm nhanh Line mới"
+                      className="w-9 h-9 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Khách hàng <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={effectiveNewCustomer}
+                      onChange={(e) => {
+                        setNewProdCustomer(e.target.value);
+                        if (createModalError) setCreateModalError('');
+                      }}
+                      aria-label="Chọn Khách hàng"
+                      className="flex-1 min-w-0 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                    >
+                      {customers.length === 0 ? (
+                        <option value="">-- Chưa có KH --</option>
+                      ) : (
+                        customers.map((c) => (
+                          <option key={c.id} value={c.short_name}>
+                            {c.short_name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      data-testid="st-catalog-quick-add-customer-btn"
+                      onClick={() => setQuickCustModalOpen(true)}
+                      title="Thêm nhanh Khách hàng mới"
+                      aria-label="Thêm nhanh Khách hàng mới"
+                      className="w-9 h-9 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Hàng 2: Mã hàng * (trước), Tên hàng * (sau) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Mã hàng <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newProdCode}
+                    onChange={(e) => {
+                      setNewProdCode(e.target.value);
+                      if (createModalError) setCreateModalError('');
+                    }}
+                    placeholder="VD: 1421190-A01..."
+                    aria-label="Mã hàng mới"
+                    className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Tên hàng <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={newProdName}
+                    onChange={(e) => {
+                      setNewProdName(e.target.value);
+                      if (createModalError) setCreateModalError('');
+                    }}
+                    placeholder="Nhập tên sản phẩm..."
+                    aria-label="Tên hàng mới"
+                    className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                  />
+                </div>
+              </div>
+
+              {/* Hàng 3: Quy cách */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Quy cách
+                </label>
+                <input
+                  type="text"
+                  value={newProdSpec}
+                  onChange={(e) => setNewProdSpec(e.target.value)}
+                  placeholder="Nhập quy cách sản phẩm..."
+                  aria-label="Quy cách mới"
+                  className="w-full h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+              </div>
+
+              {/* Hàng 4: Hình ảnh sản phẩm */}
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Hình ảnh sản phẩm
+                </label>
+                <div className="flex items-center gap-2">
+                  {newProdImageUrl ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewImage({
+                          url: newProdImageUrl,
+                          title: newProdCode || newProdName || 'Ảnh xem trước',
+                        })
+                      }
+                      title="Xem ảnh đã chọn"
+                      aria-label="Xem ảnh đã chọn"
+                      className="w-9 h-9 rounded-lg border border-slate-300 overflow-hidden bg-white shrink-0 cursor-pointer hover:border-[#14539E]"
+                    >
+                      <img
+                        src={newProdImageUrl}
+                        alt="Preview"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain p-0.5"
+                      />
+                    </button>
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg border border-dashed border-slate-300 bg-slate-50 text-slate-400 inline-flex items-center justify-center shrink-0">
+                      <ImageIcon className="w-4 h-4" />
+                    </div>
+                  )}
+                  <input
+                    type="text"
+                    value={newProdImageUrl}
+                    onChange={(e) => setNewProdImageUrl(e.target.value)}
+                    placeholder="Dán URL ảnh hoặc bấm tải ảnh lên..."
+                    aria-label="URL hình ảnh sản phẩm"
+                    className="flex-1 min-w-0 h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                  />
+                  <label
+                    title="Tải ảnh từ máy tính (tự động nén nhẹ)"
+                    className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:border-[#14539E] text-slate-700 hover:text-[#14539E] inline-flex items-center gap-1.5 cursor-pointer shrink-0 font-semibold"
+                  >
+                    {isUploadingNewImg ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#14539E]" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    <span>Tải ảnh</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={isUploadingNewImg}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void handleUploadImage(file, 'new');
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isAddingProduct}
+                data-testid="st-catalog-create-cancel-btn"
+                onClick={handleCloseCreateModal}
+                className="h-8 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer hover:bg-slate-50 disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={isAddingProduct}
+                data-testid="st-catalog-create-save-btn"
+                className="h-8 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isAddingProduct ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>Lưu sản phẩm</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Quick-Add Line Modal */}
       {quickLineModalOpen && (
         <div
@@ -797,7 +935,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
               setQuickLineModalOpen(false);
             }
           }}
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSaveQuickLine}
@@ -879,7 +1017,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
               setQuickCustModalOpen(false);
             }
           }}
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <form
             onSubmit={handleSaveQuickCustomer}
@@ -1262,7 +1400,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
               setPreviewImage(null);
             }
           }}
-          className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-6"
+          className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-6"
         >
           <div
             className="w-full max-w-5xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
