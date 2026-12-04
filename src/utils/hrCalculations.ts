@@ -19,6 +19,7 @@ import {
   DEFAULT_ATTENDANCE_SYMBOLS,
   resolveSymbolForLeaveRecord,
 } from './attendanceSymbolsLogic';
+import { doesLeaveRecordMatchYearMonth } from './leaveFilterLogic';
 
 export const LEAVE_TYPE_META: Record<
   LeaveRecordType,
@@ -1955,9 +1956,7 @@ export function filterLeaveRecords(
       const emp = empMap.get(rec.employeeId);
       if (!emp) return false;
 
-      const { year, month } = getYearMonth(rec.startDate);
-      if (year !== yearFilter) return false;
-      if (monthFilter !== 0 && month !== monthFilter) return false;
+      if (!doesLeaveRecordMatchYearMonth(rec, yearFilter, monthFilter)) return false;
       if (typeFilter !== 'ALL' && rec.type !== typeFilter) return false;
       if (departmentFilter !== 'ALL' && emp.department !== departmentFilter) return false;
 

@@ -63,6 +63,11 @@ import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
 import { WorkShift } from '../../../utils/workScheduleLogic';
 import { LeaveCalendarView } from './LeaveCalendarView';
 import { LeaveExcelImportModal } from './LeaveExcelImportModal';
+import {
+  buildLeaveYearOptions,
+  deriveYearMonthFromDateRange,
+  doesLeaveRecordMatchTimeFilters,
+} from '../../../utils/leaveFilterLogic';
 
 interface LeaveLateLogViewProps {
   records: LeaveRecord[];
@@ -138,6 +143,12 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   const [calendarYear, setCalendarYear] = useState<number>(todayMeta.year);
   const [calendarMonth, setCalendarMonth] = useState<number>(todayMeta.month);
 
+  const [selectedYear, setSelectedYear] = useState<number>(() =>
+    initialTypeFilter === 'PAPER_MISSING' ? 0 : todayMeta.year
+  );
+  const [selectedMonth, setSelectedMonth] = useState<number>(() =>
+    initialTypeFilter === 'PAPER_MISSING' ? 0 : todayMeta.month
+  );
   const [startDateFilter, setStartDateFilter] = useState<string>('');
   const [endDateFilter, setEndDateFilter] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<string>(() =>
@@ -173,6 +184,8 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
     if (initialTypeFilter === 'PAPER_MISSING') {
       setPaperFilter('Chưa có');
       setTypeFilter('ALL');
+      setSelectedYear(0);
+      setSelectedMonth(0);
       setStartDateFilter('');
       setEndDateFilter('');
       setDepartmentFilter('ALL');
@@ -262,13 +275,27 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
     );
   };
 
+  const yearOptions = useMemo(
+    () => buildLeaveYearOptions(records, todayMeta.year, selectedYear),
+    [records, todayMeta.year, selectedYear]
+  );
+
   const filteredRecords = useMemo(() => {
     const filtered = records.filter((rec) => {
       const emp = empMap.get(rec.employeeId);
       if (!emp) return false;
 
-      if (startDateFilter && rec.startDate < startDateFilter) return false;
-      if (endDateFilter && rec.startDate > endDateFilter) return false;
+      if (
+        !doesLeaveRecordMatchTimeFilters(
+          rec,
+          selectedYear,
+          selectedMonth,
+          startDateFilter,
+          endDateFilter
+        )
+      ) {
+        return false;
+      }
 
       if (typeFilter !== 'ALL') {
         if (typeFilter.startsWith('sym:')) {
@@ -349,6 +376,8 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   }, [
     records,
     empMap,
+    selectedYear,
+    selectedMonth,
     startDateFilter,
     endDateFilter,
     typeFilter,
@@ -362,6 +391,8 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   useEffect(() => {
     setPage(1);
   }, [
+    selectedYear,
+    selectedMonth,
     startDateFilter,
     endDateFilter,
     typeFilter,
@@ -395,6 +426,8 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
   );
 
   const hasActiveFilters =
+    selectedYear !== todayMeta.year ||
+    selectedMonth !== todayMeta.month ||
     Boolean(startDateFilter) ||
     Boolean(endDateFilter) ||
     typeFilter !== 'ALL' ||
@@ -404,6 +437,8 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
     Boolean(sortField);
 
   const handleResetFilters = () => {
+    setSelectedYear(todayMeta.year);
+    setSelectedMonth(todayMeta.month);
     setStartDateFilter('');
     setEndDateFilter('');
     setTypeFilter('ALL');
@@ -412,6 +447,40 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
     setSearchQuery('');
     setSortField(null);
     setSortDir(null);
+  };
+
+  const handleYearFilterChange = (nextYear: number) => {
+    setSelectedYear(nextYear);
+    if (startDateFilter || endDateFilter) {
+      setStartDateFilter('');
+      setEndDateFilter('');
+    }
+  };
+
+  const handleMonthFilterChange = (nextMonth: number) => {
+    setSelectedMonth(nextMonth);
+    if (startDateFilter || endDateFilter) {
+      setStartDateFilter('');
+      setEndDateFilter('');
+    }
+  };
+
+  const handleStartDateFilterChange = (nextStart: string) => {
+    setStartDateFilter(nextStart);
+    const synced = deriveYearMonthFromDateRange(nextStart, endDateFilter);
+    if (synced) {
+      setSelectedYear(synced.year);
+      setSelectedMonth(synced.month);
+    }
+  };
+
+  const handleEndDateFilterChange = (nextEnd: string) => {
+    setEndDateFilter(nextEnd);
+    const synced = deriveYearMonthFromDateRange(startDateFilter, nextEnd);
+    if (synced) {
+      setSelectedYear(synced.year);
+      setSelectedMonth(synced.month);
+    }
   };
 
   // 1-Touch Toggle Paper Status directly on table row
@@ -623,39 +692,74 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
       ) : (
         <DataTableCardShell
           toolbarTestId="leave-logs-toolbar"
+          toolbarClassName="xl:flex-nowrap xl:items-start"
           leftControls={
             <>
-              <div className="relative flex-1 min-w-[140px] max-w-[190px]">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="relative flex-1 min-w-[95px] max-w-[130px]">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   id="search-leave-input"
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Tìm tên, mã NV..."
+                  placeholder="Tìm tên, mã..."
                   aria-label="Tìm kiếm nhật ký nghỉ phép"
-                  className="w-full h-8 pl-8 pr-2.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E]"
+                  className="w-full h-8 pl-7 pr-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E]"
                 />
               </div>
+
+              <select
+                id="year-filter-select"
+                data-testid="leave-year-filter"
+                value={selectedYear}
+                onChange={(e) => handleYearFilterChange(Number(e.target.value))}
+                aria-label="Lọc theo Năm"
+                title="Lọc theo Năm"
+                className="h-8 px-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 w-[98px]"
+              >
+                <option value={0}>Tất cả năm</option>
+                {yearOptions.map((yr) => (
+                  <option key={yr} value={yr}>
+                    Năm {yr}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                id="month-filter-select"
+                data-testid="leave-month-filter"
+                value={selectedMonth}
+                onChange={(e) => handleMonthFilterChange(Number(e.target.value))}
+                aria-label="Lọc theo Tháng"
+                title="Lọc theo Tháng"
+                className="h-8 px-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 w-[102px]"
+              >
+                <option value={0}>Tất cả tháng</option>
+                {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
+                  <option key={m} value={m}>
+                    Tháng {m}
+                  </option>
+                ))}
+              </select>
 
               <input
                 id="start-date-filter"
                 type="date"
                 value={startDateFilter}
-                onChange={(e) => setStartDateFilter(e.target.value)}
+                onChange={(e) => handleStartDateFilterChange(e.target.value)}
                 aria-label="Từ ngày"
                 title="Từ ngày"
-                className="h-8 w-[112px] px-2 text-[11px] font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] shrink-0"
+                className="h-8 w-[102px] px-1.5 text-[11px] font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] shrink-0"
               />
 
               <input
                 id="end-date-filter"
                 type="date"
                 value={endDateFilter}
-                onChange={(e) => setEndDateFilter(e.target.value)}
+                onChange={(e) => handleEndDateFilterChange(e.target.value)}
                 aria-label="Đến ngày"
                 title="Đến ngày"
-                className="h-8 w-[112px] px-2 text-[11px] font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] shrink-0"
+                className="h-8 w-[102px] px-1.5 text-[11px] font-mono rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] shrink-0"
               />
 
               <select
@@ -663,7 +767,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
                 aria-label="Lọc theo Loại hình"
-                className="h-8 px-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 w-[110px]"
+                className="h-8 px-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 w-[88px]"
               >
                 <option value="ALL">Loại hình</option>
                 <option value="annual_leave">Nghỉ phép năm</option>
@@ -687,7 +791,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
                 value={departmentFilter}
                 onChange={(e) => setDepartmentFilter(e.target.value)}
                 aria-label="Lọc nhật ký theo Nhóm"
-                className="h-8 px-2 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 w-[96px]"
+                className="h-8 px-1.5 text-xs rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-[#14539E] text-slate-700 font-medium cursor-pointer shrink-0 w-[74px]"
               >
                 <option value="ALL">Nhóm</option>
                 {groups.map((g) => (
@@ -702,7 +806,7 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
                 value={paperFilter}
                 onChange={(e) => setPaperFilter(e.target.value)}
                 aria-label="Lọc theo hiện trạng giấy phép"
-                className={`h-8 px-2 text-xs rounded-lg border focus:outline-none focus:border-[#14539E] font-semibold cursor-pointer shrink-0 w-[108px] ${
+                className={`h-8 px-1.5 text-xs rounded-lg border focus:outline-none focus:border-[#14539E] font-semibold cursor-pointer shrink-0 w-[88px] ${
                   paperFilter === 'Chưa có'
                     ? 'border-red-300 bg-red-50/60 text-red-700'
                     : paperFilter === 'Đã có'
@@ -719,11 +823,13 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  title="Xóa bộ lọc"
-                  aria-label="Xóa bộ lọc"
-                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 transition-colors shrink-0 cursor-pointer"
+                  data-testid="leave-reset-filters-btn"
+                  title="Xóa lọc"
+                  aria-label="Xóa lọc"
+                  className="h-8 px-2 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition-colors shrink-0 cursor-pointer whitespace-nowrap"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>Xóa lọc</span>
                 </button>
               )}
             </>
