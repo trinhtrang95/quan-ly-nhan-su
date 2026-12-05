@@ -29,6 +29,7 @@ test('normalizeThemeConfig accepts valid density, date/time, font, number, and t
   });
 
   assert.equal(normalized.preset, 'olive');
+  assert.equal(normalized.themeMode, 'system');
   assert.equal(normalized.autoDark, true);
   assert.equal(normalized.density, 'small');
   assert.equal(normalized.dateFormat, 'YYYY-MM-DD');
@@ -44,14 +45,26 @@ test('normalizeThemeConfig accepts valid density, date/time, font, number, and t
   assert.equal(normalized.stickyTableHeader, false);
 });
 
+test('normalizeThemeConfig accepts be_vietnam_pro and explicit themeMode', () => {
+  const normalized = normalizeThemeConfig({
+    themeMode: 'dark',
+    fontFamily: 'be_vietnam_pro',
+  });
+  assert.equal(normalized.themeMode, 'dark');
+  assert.equal(normalized.autoDark, false);
+  assert.equal(normalized.fontFamily, 'be_vietnam_pro');
+});
+
 test('normalizeThemeConfig falls back safely on invalid values', () => {
   const normalized = normalizeThemeConfig({
     preset: 'unknown' as never,
+    themeMode: 'invalid' as never,
     dateFormat: 'MM/DD/YYYY' as never,
     decimalPlaces: 9 as never,
     defaultPageSize: 999 as never,
   });
   assert.equal(normalized.preset, 'blue');
+  assert.equal(normalized.themeMode, 'light');
   assert.equal(normalized.dateFormat, 'DD/MM/YYYY');
   assert.equal(normalized.decimalPlaces, 2);
   assert.equal(normalized.defaultPageSize, 20);

@@ -52,6 +52,7 @@ export interface CompanyOrgStructureTabProps {
   onDeletePosition: (id: string) => void;
   onReorderPositions?: (reorderedPositions: PositionItem[]) => void;
   onShowToast?: (message: string) => void;
+  onCompanyDepartmentsCountChange?: (count: number) => void;
   sectionMode?: 'all' | 'departments' | 'groups';
 }
 
@@ -70,6 +71,7 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
   onDeletePosition,
   onReorderPositions,
   onShowToast,
+  onCompanyDepartmentsCountChange,
   sectionMode = 'all',
 }) => {
   // =========================================================================
@@ -81,6 +83,10 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
   const [editingDeptId, setEditingDeptId] = useState<string | null>(null);
   const [deptNameInput, setDeptNameInput] = useState('');
   const [deptCodeInput, setDeptCodeInput] = useState('');
+
+  useEffect(() => {
+    onCompanyDepartmentsCountChange?.(companyDepartments.length);
+  }, [companyDepartments.length, onCompanyDepartmentsCountChange]);
 
   useEffect(() => {
     let active = true;
@@ -313,33 +319,28 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
       =================================================================== */}
       {(sectionMode === 'all' || sectionMode === 'departments') && (
         <section
+          id="company-section-departments"
           aria-label="Quản lý Bộ phận cấp công ty"
           data-testid="company-departments-section"
-          className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
+          className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs scroll-mt-3"
         >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#14539E]">
-              <Building className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Quản lý Bộ phận — Cấp công ty ({companyDepartments.length})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Danh mục các Bộ phận dùng chung toàn công ty (liên kết trực tiếp với mục Bộ phận YC trong Quản lý công việc ST)
-              </p>
-            </div>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#14539E]">
+            <Building className="w-4 h-4 shrink-0" />
+            <span>QUẢN LÝ BỘ PHẬN — CẤP CÔNG TY ({companyDepartments.length})</span>
           </div>
-          <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200/80 text-[11px] font-semibold text-[#14539E] shrink-0">
-            Cấp 1 · Toàn công ty
+          <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+            Cấp 1 • Toàn công ty
           </span>
         </div>
+        <p className="text-[11px] text-slate-500 mt-2.5">
+          Danh mục các Bộ phận dùng chung toàn công ty (liên kết trực tiếp với mục Bộ phận YC trong Quản lý công việc ST).
+        </p>
 
         {/* Add / Edit Company Department Form */}
         <form
           onSubmit={handleCompanyDeptSubmit}
-          className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+          className="mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
         >
           <div className="sm:col-span-6">
             <label
@@ -475,31 +476,24 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
           KHỐI 2: QUẢN LÝ NHÓM (TRỰC THUỘC BỘ PHẬN KỸ THUẬT) & QUỸ PHÉP
       =================================================================== */}
       {(sectionMode === 'all' || sectionMode === 'groups') && (
+        <>
         <section
-          aria-label="Quản lý Nhóm trực thuộc Bộ phận Kỹ thuật và Cấu hình Phép chuẩn"
+          id="company-section-groups"
+          aria-label="Quản lý Nhóm và Quỹ phép"
           data-testid="technical-groups-section"
-          className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
+          className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs scroll-mt-3"
         >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-100">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600">
-              <FolderCog className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Quản lý Nhóm (Trực thuộc Bộ phận Kỹ thuật) &amp; Quỹ phép ({groups.length})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Thiết lập số ngày phép năm tiêu chuẩn mặc định và danh sách các Nhóm trực thuộc Bộ phận Kỹ thuật
-              </p>
-            </div>
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#14539E]">
+            <FolderCog className="w-4 h-4 shrink-0" />
+            <span>QUẢN LÝ NHÓM &amp; QUỸ PHÉP ({groups.length})</span>
           </div>
 
           {/* Standard Annual Leave Quota Config */}
-          <div className="flex items-center gap-2 bg-teal-50/70 border border-teal-200/80 px-3.5 py-2 rounded-xl">
+          <div className="flex flex-wrap items-center gap-2 bg-blue-50/70 border border-blue-200/80 px-3 py-1.5 rounded-xl">
             <label
               htmlFor="default-quota-input"
-              className="text-xs font-bold text-slate-700 whitespace-nowrap"
+              className="text-xs font-semibold text-slate-700 whitespace-nowrap"
             >
               Phép năm tiêu chuẩn mặc định:
             </label>
@@ -510,7 +504,7 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
               max={30}
               value={quotaInput}
               onChange={(e) => setQuotaInput(Number(e.target.value))}
-              className="w-16 px-2 py-1 text-xs font-mono font-bold text-center rounded border border-teal-300 bg-white focus:outline-none focus:border-[#0D9488]"
+              className="w-14 px-2 py-1 text-xs font-mono font-bold text-center rounded-lg border border-blue-300 bg-white focus:outline-none focus:border-[#14539E]"
             />
             <span className="text-xs text-slate-600">ngày/năm</span>
             <button
@@ -518,17 +512,20 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
               onClick={() =>
                 onChangeDefaultAnnualLeaveQuota(quotaInput > 0 ? quotaInput : 12)
               }
-              className="px-2.5 py-1 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-semibold cursor-pointer"
+              className="px-2.5 py-1 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold cursor-pointer"
             >
               Lưu định mức
             </button>
           </div>
         </div>
+        <p className="text-[11px] text-slate-500 mt-2.5">
+          Thiết lập số ngày phép năm tiêu chuẩn mặc định và danh sách các Nhóm trực thuộc Bộ phận Kỹ thuật.
+        </p>
 
         {/* Add / Edit Group Form */}
         <form
           onSubmit={handleGroupSubmit}
-          className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+          className="mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
         >
           <div className="sm:col-span-5">
             <label
@@ -764,27 +761,33 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
           </div>
         )}
 
+        </section>
+
         {/* ===================================================================
-            QUẢN LÝ CHỨC DANH / VỊ TRÍ (BẢNG POSITIONS TRÊN SUPABASE - KÉO THẢ TẦNG 2)
+            THẺ 4: QUẢN LÝ CHỨC DANH / VỊ TRÍ (BẢNG POSITIONS TRÊN SUPABASE - KÉO THẢ TẦNG 2)
         =================================================================== */}
-        <div className="mt-8 pt-6 border-t border-slate-200/80">
-          <div className="flex items-center gap-3 pb-4">
-            <div className="w-10 h-10 rounded-xl bg-teal-50 flex items-center justify-center text-[#0D9488]">
-              <Briefcase className="w-5 h-5" />
+        <section
+          id="company-section-positions"
+          aria-label="Quản lý Chức danh và Vị trí"
+          data-testid="positions-section"
+          className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs scroll-mt-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-100">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#14539E]">
+              <Briefcase className="w-4 h-4 shrink-0" />
+              <span>QUẢN LÝ CHỨC DANH / VỊ TRÍ ({positions.length})</span>
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Quản lý Chức danh / Vị trí ({positions.length})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Khởi tạo, kéo thả thiết lập thứ tự ưu tiên Chức vụ (Tầng 2) và đồng bộ với bảng positions trên Supabase
-              </p>
-            </div>
+            <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+              Tầng 2 • Vị trí
+            </span>
           </div>
+          <p className="text-[11px] text-slate-500 mt-2.5">
+            Khởi tạo, kéo thả thiết lập thứ tự ưu tiên Chức vụ (Tầng 2) và đồng bộ với bảng positions trên Supabase.
+          </p>
 
           <form
             onSubmit={handlePositionSubmit}
-            className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+            className="mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
           >
             <div className="sm:col-span-9">
               <label
@@ -969,8 +972,8 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
               })}
             </div>
           </div>
-        </div>
         </section>
+        </>
       )}
     </div>
   );

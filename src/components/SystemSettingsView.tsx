@@ -2,12 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  Building,
   Building2,
   Database,
   Download,
   FileJson,
-  FolderCog,
   HardDrive,
   Info,
   Loader2,
@@ -48,7 +46,7 @@ import {
 } from '../utils/vnAddressData';
 import { SettingsSubTabId } from '../utils/routeManager';
 
-export type CompanyInfoViewId = 'units' | 'departments' | 'groups';
+export type CompanySectionId = 'units' | 'departments' | 'groups' | 'positions';
 export type SecurityConfigViewId =
   | 'accounts'
   | 'ai_settings'
@@ -94,27 +92,6 @@ interface SystemSettingsViewProps {
   onRestoreFromBackupFile: (backup: HRBackupPayload) => Promise<void> | void;
   onShowToast?: (message: string) => void;
 }
-
-const COMPANY_INFO_VIEWS: ViewModeSwitcherItem<CompanyInfoViewId>[] = [
-  {
-    id: 'units',
-    label: 'Đơn vị / Chi nhánh',
-    icon: <Building2 className="w-3.5 h-3.5" />,
-    testId: 'settings-company-view-units',
-  },
-  {
-    id: 'departments',
-    label: 'Bộ phận',
-    icon: <Building className="w-3.5 h-3.5" />,
-    testId: 'settings-company-view-departments',
-  },
-  {
-    id: 'groups',
-    label: 'Nhóm',
-    icon: <FolderCog className="w-3.5 h-3.5" />,
-    testId: 'settings-company-view-groups',
-  },
-];
 
 const SECURITY_CONFIG_VIEWS: ViewModeSwitcherItem<SecurityConfigViewId>[] = [
   {
@@ -183,10 +160,99 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   onRestoreFromBackupFile,
   onShowToast,
 }) => {
-  const [companyInfoView, setCompanyInfoView] =
-    useState<CompanyInfoViewId>('units');
+  const [activeCompanySection, setActiveCompanySection] =
+    useState<CompanySectionId>('units');
+  const [companyDeptCount, setCompanyDeptCount] = useState<number>(0);
   const [securityConfigView, setSecurityConfigView] =
     useState<SecurityConfigViewId>('accounts');
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const isProgrammaticCompanyScrollRef = useRef(false);
+  const companyScrollTimerRef = useRef<number | null>(null);
+
+  const companyNavItems: ReadonlyArray<{
+    id: CompanySectionId;
+    label: string;
+    count: number;
+    anchorId: string;
+  }> = [
+    {
+      id: 'units',
+      label: 'Đơn vị / Chi nhánh',
+      count: companyUnits.length,
+      anchorId: 'company-section-units',
+    },
+    {
+      id: 'departments',
+      label: 'Bộ phận',
+      count: companyDeptCount,
+      anchorId: 'company-section-departments',
+    },
+    {
+      id: 'groups',
+      label: 'Nhóm & Quỹ phép',
+      count: groups.length,
+      anchorId: 'company-section-groups',
+    },
+    {
+      id: 'positions',
+      label: 'Chức danh / Vị trí',
+      count: positions.length,
+      anchorId: 'company-section-positions',
+    },
+  ];
+
+  const handleScrollToCompanySection = (sectionId: CompanySectionId) => {
+    setActiveCompanySection(sectionId);
+    const targetInfo = companyNavItems.find((item) => item.id === sectionId);
+    if (!targetInfo) return;
+    const el = document.getElementById(targetInfo.anchorId);
+    if (!el) return;
+
+    isProgrammaticCompanyScrollRef.current = true;
+    if (companyScrollTimerRef.current !== null) {
+      window.clearTimeout(companyScrollTimerRef.current);
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    companyScrollTimerRef.current = window.setTimeout(() => {
+      isProgrammaticCompanyScrollRef.current = false;
+    }, 450);
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'company_info') return;
+    const scrollEl = scrollContainerRef.current;
+    if (!scrollEl) return;
+
+    const anchorIds: ReadonlyArray<{ id: CompanySectionId; anchorId: string }> = [
+      { id: 'units', anchorId: 'company-section-units' },
+      { id: 'departments', anchorId: 'company-section-departments' },
+      { id: 'groups', anchorId: 'company-section-groups' },
+      { id: 'positions', anchorId: 'company-section-positions' },
+    ];
+
+    const handleScroll = () => {
+      if (isProgrammaticCompanyScrollRef.current) return;
+      const anchorTop = scrollEl.getBoundingClientRect().top + 36;
+      let current: CompanySectionId = 'units';
+      for (const item of anchorIds) {
+        const el = document.getElementById(item.anchorId);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= anchorTop) {
+          current = item.id;
+        }
+      }
+      setActiveCompanySection(current);
+    };
+
+    scrollEl.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      scrollEl.removeEventListener('scroll', handleScroll);
+      if (companyScrollTimerRef.current !== null) {
+        window.clearTimeout(companyScrollTimerRef.current);
+      }
+    };
+  }, [activeTab]);
 
   // =========================================================================
   // VIEW 1 STATE: COMPANY UNITS (Ảnh Logo, Tên Đơn vị, Địa chỉ, Số điện thoại)
@@ -424,17 +490,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       data-testid={`settings-tab-${activeTab}`}
       className="p-3 flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50"
     >
-      {/* Top ViewModeSwitcherBar for Tab 1 (Thông tin công ty) & Tab 2 (Bảo mật và cấu hình) */}
-      {activeTab === 'company_info' && (
-        <ViewModeSwitcherBar
-          items={COMPANY_INFO_VIEWS}
-          activeId={companyInfoView}
-          onChange={setCompanyInfoView}
-          ariaLabel="Các mục thông tin công ty"
-          dataTestId="settings-company-info-switcher"
-        />
-      )}
-
+      {/* Top ViewModeSwitcherBar for Tab 2 (Bảo mật và cấu hình) */}
       {activeTab === 'security_config' && (
         <ViewModeSwitcherBar
           items={SECURITY_CONFIG_VIEWS}
@@ -446,33 +502,90 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       )}
 
       {/* Scrollable Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 flex flex-col">
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto space-y-3 flex flex-col"
+      >
         {/* ===================================================================
-            TAB 1: THÔNG TIN CÔNG TY
+            TAB 1: THÔNG TIN CÔNG TY (BỐ CỤC 2 CỘT CHUẨN SAAS)
         =================================================================== */}
-        {activeTab === 'company_info' && companyInfoView === 'units' && (
-          <section
-            aria-label="Quản lý Đơn vị và Chi nhánh công ty"
-            className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
+        {activeTab === 'company_info' && (
+          <div
+            data-testid="company-info-two-col"
+            className="flex flex-col lg:flex-row gap-5 items-start pb-4"
           >
-            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#14539E]">
-                <Building2 className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Quản lý Đơn vị / Chi nhánh Công ty ({companyUnits.length})
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Tải ảnh Logo và cập nhật thông tin Đơn vị để đồng bộ lên Sidebar và Top Banner Header
-                </p>
-              </div>
-            </div>
-
-            <form
-              onSubmit={handleAddOrUpdateCompanySubmit}
-              className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-4"
+            {/* Cột trái: Menu điều hướng phụ cố định */}
+            <aside
+              aria-label="Điều hướng mục Thông tin công ty"
+              className="w-full lg:w-64 shrink-0 bg-white rounded-2xl border border-slate-200 p-3 shadow-2xs lg:sticky lg:top-3"
             >
+              <div className="bg-blue-50/70 border border-blue-200/80 rounded-xl p-2.5">
+                <div className="text-xs font-bold text-[#14539E]">
+                  Thông tin công ty
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  Đơn vị, bộ phận, nhóm &amp; chức danh
+                </div>
+              </div>
+
+              <nav
+                aria-label="Mục cấu hình thông tin công ty"
+                className="border-l-2 border-slate-200 ml-4 pl-2 space-y-1 mt-2"
+              >
+                {companyNavItems.map((item) => {
+                  const isActive = activeCompanySection === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`company-nav-${item.id}`}
+                      onClick={() => handleScrollToCompanySection(item.id)}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 text-xs rounded-lg transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-blue-50/80 text-[#14539E] font-semibold'
+                          : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-medium'
+                      }`}
+                    >
+                      <span className="truncate">{item.label}</span>
+                      <span
+                        className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                          isActive ? 'text-[#14539E]' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </aside>
+
+            {/* Cột phải: 4 thẻ cấu hình xếp dọc */}
+            <div className="flex-1 min-w-0 w-full space-y-5">
+              {/* Thẻ 1: ĐƠN VỊ / CHI NHÁNH CÔNG TY */}
+              <section
+                id="company-section-units"
+                aria-label="Quản lý Đơn vị và Chi nhánh công ty"
+                data-testid="company-units-section"
+                className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs scroll-mt-3"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#14539E]">
+                    <Building2 className="w-4 h-4 shrink-0" />
+                    <span>ĐƠN VỊ / CHI NHÁNH CÔNG TY ({companyUnits.length})</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-500 shrink-0">
+                    Đồng bộ Sidebar &amp; Tiêu đề
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-2.5">
+                  Tải ảnh Logo và cập nhật thông tin Đơn vị để đồng bộ lên Sidebar và Top Banner Header.
+                </p>
+
+                <form
+                  onSubmit={handleAddOrUpdateCompanySubmit}
+                  className="mt-3 p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-4"
+                >
               <div className="text-xs font-bold text-slate-800">
                 Thêm Đơn vị / Chi nhánh Công ty mới
               </div>
@@ -855,47 +968,29 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
                 </tbody>
               </table>
             </div>
-          </section>
-        )}
+              </section>
 
-        {activeTab === 'company_info' && companyInfoView === 'departments' && (
-          <CompanyOrgStructureTab
-            sectionMode="departments"
-            groups={groups}
-            positions={positions}
-            employees={employees}
-            defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
-            onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
-            onAddGroup={onAddGroup}
-            onUpdateGroup={onUpdateGroup}
-            onDeleteGroup={onDeleteGroup}
-            onReorderGroups={onReorderGroups}
-            onAddPosition={onAddPosition}
-            onUpdatePosition={onUpdatePosition}
-            onDeletePosition={onDeletePosition}
-            onReorderPositions={onReorderPositions}
-            onShowToast={onShowToast}
-          />
-        )}
-
-        {activeTab === 'company_info' && companyInfoView === 'groups' && (
-          <CompanyOrgStructureTab
-            sectionMode="groups"
-            groups={groups}
-            positions={positions}
-            employees={employees}
-            defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
-            onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
-            onAddGroup={onAddGroup}
-            onUpdateGroup={onUpdateGroup}
-            onDeleteGroup={onDeleteGroup}
-            onReorderGroups={onReorderGroups}
-            onAddPosition={onAddPosition}
-            onUpdatePosition={onUpdatePosition}
-            onDeletePosition={onDeletePosition}
-            onReorderPositions={onReorderPositions}
-            onShowToast={onShowToast}
-          />
+              {/* Thẻ 2 (Bộ phận), Thẻ 3 (Nhóm & Quỹ phép), Thẻ 4 (Chức danh / Vị trí) */}
+              <CompanyOrgStructureTab
+                sectionMode="all"
+                groups={groups}
+                positions={positions}
+                employees={employees}
+                defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
+                onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
+                onAddGroup={onAddGroup}
+                onUpdateGroup={onUpdateGroup}
+                onDeleteGroup={onDeleteGroup}
+                onReorderGroups={onReorderGroups}
+                onAddPosition={onAddPosition}
+                onUpdatePosition={onUpdatePosition}
+                onDeletePosition={onDeletePosition}
+                onReorderPositions={onReorderPositions}
+                onCompanyDepartmentsCountChange={setCompanyDeptCount}
+                onShowToast={onShowToast}
+              />
+            </div>
+          </div>
         )}
 
         {/* ===================================================================

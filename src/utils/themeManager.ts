@@ -34,10 +34,11 @@ export interface ThemePresetMeta {
   };
 }
 
+export type ThemeAppearanceMode = 'system' | 'light' | 'dark';
 export type DisplayDensityMode = 'large' | 'standard' | 'small';
 export type DateFormatMode = 'DD/MM/YYYY' | 'YYYY-MM-DD';
 export type TimeFormatMode = '24h' | '12h';
-export type FontFamilyMode = 'inter' | 'roboto' | 'system';
+export type FontFamilyMode = 'inter' | 'be_vietnam_pro' | 'roboto' | 'system';
 export type HeadingWeightMode = 'medium' | 'semibold' | 'bold';
 export type NumberLocaleMode = 'vi-VN' | 'en-US';
 export type DecimalPlacesMode = 0 | 1 | 2;
@@ -47,6 +48,7 @@ export type TableBorderStyleMode = 'horizontal' | 'full';
 
 export interface ThemeConfig {
   preset: ThemePresetId;
+  themeMode: ThemeAppearanceMode;
   autoDark: boolean;
   density: DisplayDensityMode;
   dateFormat: DateFormatMode;
@@ -67,6 +69,7 @@ export const THEME_CONFIG_CHANGE_EVENT = 'hr-theme-config-change';
 
 export const DEFAULT_THEME_CONFIG: ThemeConfig = {
   preset: 'blue',
+  themeMode: 'light',
   autoDark: false,
   density: 'standard',
   dateFormat: 'DD/MM/YYYY',
@@ -295,6 +298,20 @@ export function normalizeThemeConfig(raw?: Partial<ThemeConfig> | null): ThemeCo
   const validPreset = THEME_PRESETS.some((p) => p.id === raw?.preset)
     ? (raw!.preset as ThemePresetId)
     : DEFAULT_THEME_CONFIG.preset;
+  const themeMode: ThemeAppearanceMode =
+    raw?.themeMode === 'system' ||
+    raw?.themeMode === 'light' ||
+    raw?.themeMode === 'dark'
+      ? raw.themeMode
+      : raw?.autoDark
+        ? 'system'
+        : validPreset === 'dark'
+          ? 'dark'
+          : 'light';
+  const autoDark =
+    raw?.themeMode !== undefined
+      ? raw.themeMode === 'system'
+      : Boolean(raw?.autoDark);
   const dateFormat: DateFormatMode =
     raw?.dateFormat === 'YYYY-MM-DD' ? 'YYYY-MM-DD' : 'DD/MM/YYYY';
   const timeFormat: TimeFormatMode = raw?.timeFormat === '12h' ? '12h' : '24h';
@@ -303,7 +320,9 @@ export function normalizeThemeConfig(raw?: Partial<ThemeConfig> | null): ThemeCo
       ? raw.showWeekdayOnTopBar
       : DEFAULT_THEME_CONFIG.showWeekdayOnTopBar;
   const fontFamily: FontFamilyMode =
-    raw?.fontFamily === 'roboto' || raw?.fontFamily === 'system'
+    raw?.fontFamily === 'be_vietnam_pro' ||
+    raw?.fontFamily === 'roboto' ||
+    raw?.fontFamily === 'system'
       ? raw.fontFamily
       : 'inter';
   const headingWeight: HeadingWeightMode =
@@ -330,7 +349,8 @@ export function normalizeThemeConfig(raw?: Partial<ThemeConfig> | null): ThemeCo
 
   return {
     preset: validPreset,
-    autoDark: Boolean(raw?.autoDark),
+    themeMode,
+    autoDark,
     density: normalizeDensityMode(raw?.density),
     dateFormat,
     timeFormat,
@@ -379,6 +399,8 @@ export function saveThemeConfig(config: ThemeConfig): void {
 
 const FONT_FAMILY_STACKS: Record<FontFamilyMode, string> = {
   inter: '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
+  be_vietnam_pro:
+    '"Be Vietnam Pro", "Inter", -apple-system, BlinkMacSystemFont, sans-serif',
   roboto: '"Roboto", -apple-system, BlinkMacSystemFont, sans-serif',
   system:
     'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
@@ -400,7 +422,9 @@ export function applyThemeToDocument(rawConfig: Partial<ThemeConfig>): void {
     window.matchMedia('(prefers-color-scheme: dark)').matches;
 
   const isDarkEffective =
-    config.preset === 'dark' || (config.autoDark && osPrefersDark);
+    config.themeMode === 'dark' ||
+    config.preset === 'dark' ||
+    ((config.themeMode === 'system' || config.autoDark) && osPrefersDark);
 
   const selectedMeta =
     THEME_PRESETS.find((p) => p.id === config.preset) || THEME_PRESETS[0];
@@ -409,6 +433,7 @@ export function applyThemeToDocument(rawConfig: Partial<ThemeConfig>): void {
 
   const root = document.documentElement;
   root.setAttribute('data-theme', config.preset);
+  root.setAttribute('data-theme-mode', config.themeMode);
   root.setAttribute('data-dark-mode', isDarkEffective ? 'true' : 'false');
   root.setAttribute('data-density', density);
   root.setAttribute('data-table-border', config.tableBorderStyle);
