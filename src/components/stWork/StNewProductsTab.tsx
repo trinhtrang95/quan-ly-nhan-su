@@ -12,9 +12,48 @@ import {
   Pencil,
   Plus,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
+import {
+  calculateCompletionDays,
+  computeNewProductStatusCounts,
+  extractAvailableYearsFromNewProducts,
+  filterNewProductsList,
+  formatNumberVN,
+  formatStDateVN,
+  getLocalIsoDateToday,
+  getPendingWorkflowStep,
+  getStNewProductWeekOptions,
+  isNewProductCompleted,
+  sortNewProductsList,
+  ST_NEW_PRODUCT_SORT_OPTIONS,
+  StCustomer,
+  StLine,
+  StNewProductSortMode,
+  StNewProductStatus,
+  StProduct,
+  StProductWithStatus,
+  StWorkflowBoolField,
+  StWorkflowDateField,
+  toIsoDateOnly,
+} from '../../utils/stWorkLogic';
+import {
+  createStCustomer,
+  createStLine,
+  updateStProduct,
+  uploadImageToHrBucket,
+  upsertStNewProductStatus,
+} from '../../services/stWorkService';
+import { StNewProductProgressImportModal } from './StNewProductProgressImportModal';
+import { StNewProductQuickCreateModal } from './StNewProductQuickCreateModal';
+import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import {
+  DataTableCardShell,
+  ICON_ACTION_BTN_CLASS,
+  PRIMARY_ADD_BTN_CLASS,
+} from '../common/DataTableCardShell';
 
 function formatStSaveError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err || '').trim();
@@ -30,48 +69,6 @@ function formatStSaveError(err: unknown): string {
   }
   return `Không thể lưu tiến độ: ${raw.slice(0, 180)}`;
 }
-import {
-  buildSigningInitialState,
-  buildSigningStatusPayload,
-  buildSingleStageInitialState,
-  buildSingleStageStatusPayload,
-  calculateCompletionDays,
-  computeNewProductStatusCounts,
-  computeStagesProgress,
-  extractAvailableYearsFromNewProducts,
-  filterNewProductsList,
-  formatNumberVN,
-  formatStageBadgeTooltip,
-  formatStDateVN,
-  getLocalIsoDateToday,
-  getPendingWorkflowStep,
-  getSigningDisplayState,
-  hasEffectiveSigning,
-  isNewProductCompleted,
-  sortNewProductsList,
-  ST_NEW_PRODUCT_SORT_OPTIONS,
-  ST_PRODUCTION_STAGES,
-  StCustomer,
-  StLine,
-  StNewProductSortMode,
-  StNewProductStatus,
-  StProduct,
-  StProductionStageMeta,
-  StProductWithStatus,
-  StStageBoolField,
-  StStageDateField,
-  StWorkflowBoolField,
-  StWorkflowDateField,
-} from '../../utils/stWorkLogic';
-import { upsertStNewProductStatus } from '../../services/stWorkService';
-import { StNewProductProgressImportModal } from './StNewProductProgressImportModal';
-import { StNewProductQuickCreateModal } from './StNewProductQuickCreateModal';
-import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
-import {
-  DataTableCardShell,
-  ICON_ACTION_BTN_CLASS,
-  PRIMARY_ADD_BTN_CLASS,
-} from '../common/DataTableCardShell';
 
 export interface StNewProductsTabProps {
   lines: StLine[];
@@ -83,6 +80,7 @@ export interface StNewProductsTabProps {
     product: StProduct,
     status: StNewProductStatus
   ) => void;
+  onProductUpdated?: (product: StProduct) => void;
   onLinesAndCustomersSynced?: (payload: {
     lines?: StLine[];
     customers?: StCustomer[];
@@ -98,22 +96,6 @@ type StatusFilterMode = 'all' | 'completed' | 'in_progress';
 interface ModalProgressState {
   has_process_erp: boolean;
   process_erp_date: string;
-  has_stage_win: boolean;
-  stage_win_date: string;
-  has_stage_cut: boolean;
-  stage_cut_date: string;
-  has_stage_sol: boolean;
-  stage_sol_date: string;
-  has_stage_ass: boolean;
-  stage_ass_date: string;
-  has_stage_imp: boolean;
-  stage_imp_date: string;
-  has_stage_sol2: boolean;
-  stage_sol2_date: string;
-  has_stage_fin: boolean;
-  stage_fin_date: string;
-  has_signing: boolean;
-  signing_date: string;
   has_st: boolean;
   st_date: string;
 }
@@ -124,22 +106,6 @@ function toModalProgressState(
   return {
     has_process_erp: Boolean(status?.has_process_erp),
     process_erp_date: status?.process_erp_date || '',
-    has_stage_win: Boolean(status?.has_stage_win),
-    stage_win_date: status?.stage_win_date || '',
-    has_stage_cut: Boolean(status?.has_stage_cut),
-    stage_cut_date: status?.stage_cut_date || '',
-    has_stage_sol: Boolean(status?.has_stage_sol),
-    stage_sol_date: status?.stage_sol_date || '',
-    has_stage_ass: Boolean(status?.has_stage_ass),
-    stage_ass_date: status?.stage_ass_date || '',
-    has_stage_imp: Boolean(status?.has_stage_imp),
-    stage_imp_date: status?.stage_imp_date || '',
-    has_stage_sol2: Boolean(status?.has_stage_sol2),
-    stage_sol2_date: status?.stage_sol2_date || '',
-    has_stage_fin: Boolean(status?.has_stage_fin),
-    stage_fin_date: status?.stage_fin_date || '',
-    has_signing: Boolean(status?.has_signing),
-    signing_date: status?.signing_date || '',
     has_st: Boolean(status?.has_st),
     st_date: status?.st_date || '',
   };
@@ -152,6 +118,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   isLoading,
   onStatusUpdated,
   onProductAndStatusCreated,
+  onProductUpdated,
   onLinesAndCustomersSynced,
   onRefresh,
   onNavigateToCatalog,
@@ -168,6 +135,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   const [monthFilter, setMonthFilter] = useState<string>(() =>
     (new Date().getMonth() + 1).toString()
   );
+  const [weekFilter, setWeekFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilterMode>('all');
   const [sortMode, setSortMode] =
     useState<StNewProductSortMode>('process_erp_desc');
@@ -186,9 +154,31 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   const [miniError, setMiniError] = useState<string>('');
   const [isSavingMini, setIsSavingMini] = useState<boolean>(false);
 
-  // Modal B: Full Product Detail Modal (opened by clicking Mã hàng link)
+  // Modal B: Product Detail + Inline Catalog Edit Modal (opened by clicking Mã hàng link)
   const [detailModalItem, setDetailModalItem] =
     useState<StProductWithStatus | null>(null);
+  const [isDetailEditing, setIsDetailEditing] = useState<boolean>(false);
+  const [editLine, setEditLine] = useState<string>('');
+  const [editCustomer, setEditCustomer] = useState<string>('');
+  const [editName, setEditName] = useState<string>('');
+  const [editSpec, setEditSpec] = useState<string>('');
+  const [editImageUrl, setEditImageUrl] = useState<string>('');
+  const [isUploadingDetailImg, setIsUploadingDetailImg] =
+    useState<boolean>(false);
+  const [isSavingDetailEdit, setIsSavingDetailEdit] = useState<boolean>(false);
+  const [detailEditError, setDetailEditError] = useState<string>('');
+
+  // Quick-add Line & Customer sub-modals inside Detail Edit mode
+  const [quickLineOpen, setQuickLineOpen] = useState<boolean>(false);
+  const [quickLineName, setQuickLineName] = useState<string>('');
+  const [quickLineDesc, setQuickLineDesc] = useState<string>('');
+  const [isSavingQuickLine, setIsSavingQuickLine] = useState<boolean>(false);
+
+  const [quickCustOpen, setQuickCustOpen] = useState<boolean>(false);
+  const [quickCustShort, setQuickCustShort] = useState<string>('');
+  const [quickCustFull, setQuickCustFull] = useState<string>('');
+  const [isSavingQuickCust, setIsSavingQuickCust] = useState<boolean>(false);
+
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [previewImage, setPreviewImage] = useState<{
     url: string;
@@ -201,25 +191,6 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
 
   // Modal D: 2-in-1 Quick Create Product + Initial Status
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState<boolean>(false);
-
-  // Modal E: Single-Stage Mini Modal (triggered by clicking WIN..FIN badge)
-  const [singleStageTarget, setSingleStageTarget] = useState<{
-    item: StProductWithStatus;
-    stage: StProductionStageMeta;
-  } | null>(null);
-  const [singleStageDone, setSingleStageDone] = useState<boolean>(false);
-  const [singleStageDate, setSingleStageDate] = useState<string>('');
-  const [singleStageError, setSingleStageError] = useState<string>('');
-  const [isSavingSingleStage, setIsSavingSingleStage] = useState<boolean>(false);
-
-  // Modal F: Quick-Confirm Signing Mini Modal (triggered by clicking ĐANG TRÌNH KÝ cell)
-  const [signingTarget, setSigningTarget] = useState<StProductWithStatus | null>(
-    null
-  );
-  const [signingDone, setSigningDone] = useState<boolean>(false);
-  const [signingDate, setSigningDate] = useState<string>('');
-  const [signingError, setSigningError] = useState<string>('');
-  const [isSavingSigning, setIsSavingSigning] = useState<boolean>(false);
 
   useEffect(() => {
     if (!isSortMenuOpen) return;
@@ -273,6 +244,30 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     [productsWithStatus, currentYearNum]
   );
 
+  // Sat -> Fri week options computed from the system's common company weekly cycle
+  const weekOptions = useMemo(
+    () => getStNewProductWeekOptions(yearFilter, monthFilter),
+    [yearFilter, monthFilter]
+  );
+
+  // Keep weekFilter valid when Year or Month changes
+  useEffect(() => {
+    if (
+      weekFilter !== 'ALL' &&
+      !weekOptions.some((opt) => opt.key === weekFilter)
+    ) {
+      setWeekFilter('ALL');
+    }
+  }, [weekFilter, weekOptions]);
+
+  const selectedWeekOption = useMemo(
+    () =>
+      weekFilter === 'ALL'
+        ? null
+        : weekOptions.find((opt) => opt.key === weekFilter) || null,
+    [weekFilter, weekOptions]
+  );
+
   const existingProductCodes = useMemo(
     () =>
       new Set(
@@ -291,9 +286,23 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         customerFilter,
         yearFilter,
         monthFilter,
+        weekRange: selectedWeekOption
+          ? {
+              startDate: selectedWeekOption.startDate,
+              endDate: selectedWeekOption.endDate,
+            }
+          : null,
         statusFilter: 'all',
       }),
-    [productsWithStatus, searchQuery, lineFilter, customerFilter, yearFilter, monthFilter]
+    [
+      productsWithStatus,
+      searchQuery,
+      lineFilter,
+      customerFilter,
+      yearFilter,
+      monthFilter,
+      selectedWeekOption,
+    ]
   );
 
   const summaryCounts = useMemo(
@@ -319,6 +328,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     customerFilter,
     yearFilter,
     monthFilter,
+    weekFilter,
     statusFilter,
     sortMode,
   ]);
@@ -330,16 +340,24 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
 
   // Live preview inside Mini Progress Modal
   const miniLivePreview = useMemo(() => {
-    const stageProgress = computeStagesProgress(miniState);
     const completed = isNewProductCompleted(miniState);
     const pendingStep = getPendingWorkflowStep(miniState);
     return {
-      stageProgress,
       isCompleted: completed,
       pendingStep,
       waitingLabel: pendingStep ? pendingStep.waitingLabel : 'Hoàn thành',
     };
   }, [miniState]);
+
+  // Keep open detail modal synchronized with latest Realtime data
+  const liveDetailItem = useMemo(() => {
+    if (!detailModalItem) return null;
+    return (
+      productsWithStatus.find(
+        (x) => x.product.id === detailModalItem.product.id
+      ) || detailModalItem
+    );
+  }, [detailModalItem, productsWithStatus]);
 
   const handleOpenProgressModal = (item: StProductWithStatus) => {
     setProgressModalItem(item);
@@ -355,8 +373,8 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   };
 
   const handleToggleMiniField = (
-    boolField: StWorkflowBoolField | StStageBoolField,
-    dateField: StWorkflowDateField | StStageDateField,
+    boolField: StWorkflowBoolField,
+    dateField: StWorkflowDateField,
     checked: boolean
   ) => {
     setMiniState((prev) => ({
@@ -367,8 +385,8 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   };
 
   const handleChangeMiniDate = (
-    boolField: StWorkflowBoolField | StStageBoolField,
-    dateField: StWorkflowDateField | StStageDateField,
+    boolField: StWorkflowBoolField,
+    dateField: StWorkflowDateField,
     dateVal: string
   ) => {
     setMiniState((prev) => ({
@@ -391,22 +409,6 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         product_id: pid,
         has_process_erp: miniState.has_process_erp,
         process_erp_date: miniState.process_erp_date || null,
-        has_stage_win: miniState.has_stage_win,
-        stage_win_date: miniState.stage_win_date || null,
-        has_stage_cut: miniState.has_stage_cut,
-        stage_cut_date: miniState.stage_cut_date || null,
-        has_stage_sol: miniState.has_stage_sol,
-        stage_sol_date: miniState.stage_sol_date || null,
-        has_stage_ass: miniState.has_stage_ass,
-        stage_ass_date: miniState.stage_ass_date || null,
-        has_stage_imp: miniState.has_stage_imp,
-        stage_imp_date: miniState.stage_imp_date || null,
-        has_stage_sol2: miniState.has_stage_sol2,
-        stage_sol2_date: miniState.stage_sol2_date || null,
-        has_stage_fin: miniState.has_stage_fin,
-        stage_fin_date: miniState.stage_fin_date || null,
-        has_signing: miniState.has_signing,
-        signing_date: miniState.signing_date || null,
         has_st: miniState.has_st,
         st_date: miniState.st_date || null,
         unit_price: progressModalItem.status?.unit_price ?? null,
@@ -429,93 +431,150 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     }
   };
 
-  const handleOpenSingleStageModal = (
-    item: StProductWithStatus,
-    stage: StProductionStageMeta
-  ) => {
-    const initial = buildSingleStageInitialState(item.status, stage);
-    setSingleStageTarget({ item, stage });
-    setSingleStageDone(initial.done);
-    setSingleStageDate(initial.date);
-    setSingleStageError('');
+  // Detail Modal & Inline Catalog Editing handlers
+  const handleOpenDetailModal = (item: StProductWithStatus) => {
+    setDetailModalItem(item);
+    setIsDetailEditing(false);
+    setDetailEditError('');
   };
 
-  const handleCloseSingleStageModal = () => {
-    if (isSavingSingleStage) return;
-    setSingleStageError('');
-    setSingleStageTarget(null);
+  const handleCloseDetailModal = () => {
+    if (isSavingDetailEdit || isUploadingDetailImg) return;
+    setIsDetailEditing(false);
+    setDetailEditError('');
+    setDetailModalItem(null);
   };
 
-  const handleSaveSingleStage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!singleStageTarget || isSavingSingleStage) return;
+  const handleStartDetailEdit = () => {
+    if (!liveDetailItem) return;
+    const dp = liveDetailItem.product;
+    setEditLine(dp.line_name || '');
+    setEditCustomer(dp.customer_short_name || '');
+    setEditName(dp.product_name || '');
+    setEditSpec(dp.specification || '');
+    setEditImageUrl(dp.image_url || '');
+    setDetailEditError('');
+    setIsDetailEditing(true);
+  };
 
-    const { item, stage } = singleStageTarget;
-    setSingleStageError('');
-    setIsSavingSingleStage(true);
+  const handleUploadDetailImage = async (file: File) => {
+    if (!liveDetailItem) return;
+    setIsUploadingDetailImg(true);
     try {
-      const payload = buildSingleStageStatusPayload(
-        item,
-        stage,
-        singleStageDone,
-        singleStageDate
-      );
-      const savedStatus = await upsertStNewProductStatus(payload);
-      onStatusUpdated(savedStatus);
-      await onRefresh();
-      onShowToast?.(
-        singleStageDone
-          ? `Đã cập nhật hoàn thành công đoạn ${stage.code} cho mã "${item.product.product_code}".`
-          : `Đã đặt lại trạng thái chưa hoàn thành công đoạn ${stage.code} cho mã "${item.product.product_code}".`
-      );
-      setSingleStageTarget(null);
+      const publicUrl = await uploadImageToHrBucket(file, 'st-products');
+      setEditImageUrl(publicUrl);
+      setBrokenImages((prev) => {
+        const next = { ...prev };
+        delete next[liveDetailItem.product.id];
+        return next;
+      });
+      onShowToast?.('Đã nén và tải ảnh sản phẩm lên hệ thống.');
     } catch (err) {
-      const msg = formatStSaveError(err);
-      setSingleStageError(msg);
-      onShowToast?.(msg);
+      onShowToast?.(getFriendlyErrorMessage(err));
     } finally {
-      setIsSavingSingleStage(false);
+      setIsUploadingDetailImg(false);
     }
   };
 
-  const handleOpenSigningModal = (item: StProductWithStatus) => {
-    const initial = buildSigningInitialState(item.status);
-    setSigningTarget(item);
-    setSigningDone(initial.done);
-    setSigningDate(initial.date);
-    setSigningError('');
-  };
-
-  const handleCloseSigningModal = () => {
-    if (isSavingSigning) return;
-    setSigningError('');
-    setSigningTarget(null);
-  };
-
-  const handleSaveSigning = async (e: React.FormEvent) => {
+  const handleSaveQuickLine = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!signingTarget || isSavingSigning) return;
-
-    const item = signingTarget;
-    setSigningError('');
-    setIsSavingSigning(true);
+    if (!quickLineName.trim()) {
+      onShowToast?.('Vui lòng nhập tên Line.');
+      return;
+    }
+    setIsSavingQuickLine(true);
     try {
-      const payload = buildSigningStatusPayload(item, signingDone, signingDate);
-      const savedStatus = await upsertStNewProductStatus(payload);
-      onStatusUpdated(savedStatus);
+      const nextSort =
+        lines.reduce((max, l) => Math.max(max, l.sort_order || 0), 0) + 1;
+      const created = await createStLine({
+        name: quickLineName.trim(),
+        description: quickLineDesc.trim() || null,
+        sort_order: nextSort,
+      });
+      onLinesAndCustomersSynced?.({ lines: [created] });
       await onRefresh();
-      onShowToast?.(
-        signingDone
-          ? `Đã xác nhận trình ký cho mã "${item.product.product_code}".`
-          : `Đã đặt lại trạng thái chưa trình ký cho mã "${item.product.product_code}".`
-      );
-      setSigningTarget(null);
+      setEditLine(created.name);
+      setQuickLineName('');
+      setQuickLineDesc('');
+      setQuickLineOpen(false);
+      onShowToast?.(`Đã thêm nhanh Line "${created.name}".`);
     } catch (err) {
-      const msg = formatStSaveError(err);
-      setSigningError(msg);
+      onShowToast?.(getFriendlyErrorMessage(err));
+    } finally {
+      setIsSavingQuickLine(false);
+    }
+  };
+
+  const handleSaveQuickCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickCustShort.trim()) {
+      onShowToast?.('Vui lòng nhập Tên viết tắt của khách hàng.');
+      return;
+    }
+    setIsSavingQuickCust(true);
+    try {
+      const created = await createStCustomer({
+        short_name: quickCustShort.trim(),
+        full_name: quickCustFull.trim() || quickCustShort.trim(),
+        notes: null,
+      });
+      onLinesAndCustomersSynced?.({ customers: [created] });
+      await onRefresh();
+      setEditCustomer(created.short_name);
+      setQuickCustShort('');
+      setQuickCustFull('');
+      setQuickCustOpen(false);
+      onShowToast?.(`Đã thêm nhanh Khách hàng "${created.short_name}".`);
+    } catch (err) {
+      onShowToast?.(getFriendlyErrorMessage(err));
+    } finally {
+      setIsSavingQuickCust(false);
+    }
+  };
+
+  const handleSaveDetailCatalog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!liveDetailItem || isSavingDetailEdit) return;
+
+    const dp = liveDetailItem.product;
+    const cleanName = editName.trim();
+    if (!cleanName) {
+      setDetailEditError('Tên hàng không được để trống.');
+      return;
+    }
+
+    setDetailEditError('');
+    setIsSavingDetailEdit(true);
+    try {
+      const updated = await updateStProduct(dp.id, {
+        line_name: editLine.trim(),
+        customer_short_name: editCustomer.trim(),
+        product_name: cleanName,
+        product_code: dp.product_code,
+        specification: editSpec.trim(),
+        image_url: editImageUrl.trim() || null,
+      });
+
+      setBrokenImages((prev) => {
+        const next = { ...prev };
+        delete next[dp.id];
+        return next;
+      });
+      onProductUpdated?.(updated);
+      setDetailModalItem((prev) =>
+        prev ? { ...prev, product: updated } : prev
+      );
+      await onRefresh();
+      setIsDetailEditing(false);
+      onShowToast?.(
+        `Đã cập nhật thông tin danh mục mã hàng "${updated.product_code}".`
+      );
+    } catch (err) {
+      const msg = getFriendlyErrorMessage(err);
+      setDetailEditError(msg);
       onShowToast?.(msg);
     } finally {
-      setIsSavingSigning(false);
+      setIsSavingDetailEdit(false);
     }
   };
 
@@ -534,14 +593,14 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         bodyTestId="st-new-products-table-wrapper"
         leftControls={
           <>
-            {/* 1. Search Input */}
-            <div className="relative w-44 xl:w-48 2xl:w-56 shrink-0">
+            {/* 1. Ô tìm kiếm */}
+            <div className="relative w-40 xl:w-44 2xl:w-52 shrink-0">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã hàng, quy cách..."
+                placeholder="Tìm mã hàng, tên, quy cách..."
                 aria-label="Tìm kiếm đơn giá mới"
                 className="w-full h-8 pl-8 pr-7 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
               />
@@ -589,12 +648,30 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               ))}
             </select>
 
-            {/* 4. Line */}
+            {/* 4. Tuần (Chu kỳ Thứ 7 -> Thứ 6) */}
+            <select
+              data-testid="st-new-products-week-filter"
+              value={weekFilter}
+              disabled={yearFilter === 'ALL' || weekOptions.length === 0}
+              onChange={(e) => setWeekFilter(e.target.value)}
+              aria-label="Lọc theo Tuần (Thứ 7 – Thứ 6)"
+              title="Lọc theo Tuần (chu kỳ Thứ 7 – Thứ 6)"
+              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed max-w-[168px] shrink-0"
+            >
+              <option value="ALL">Tất cả Tuần</option>
+              {weekOptions.map((wk) => (
+                <option key={wk.key} value={wk.key}>
+                  {wk.label}
+                </option>
+              ))}
+            </select>
+
+            {/* 5. Line */}
             <select
               value={lineFilter}
               onChange={(e) => setLineFilter(e.target.value)}
               aria-label="Lọc theo Line"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[104px] shrink-0"
+              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[100px] shrink-0"
             >
               <option value="ALL">Tất cả Line</option>
               {lineNames.map((name) => (
@@ -604,12 +681,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               ))}
             </select>
 
-            {/* 5. Khách hàng */}
+            {/* 6. Khách hàng */}
             <select
               value={customerFilter}
               onChange={(e) => setCustomerFilter(e.target.value)}
               aria-label="Lọc theo Khách hàng"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[96px] max-w-[114px] shrink-0"
+              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[92px] max-w-[112px] shrink-0"
             >
               <option value="ALL">Tất cả KH</option>
               {customerNames.map((name) => (
@@ -619,7 +696,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               ))}
             </select>
 
-            {/* 6. Hiện trạng */}
+            {/* 7. Hiện trạng */}
             <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
               <button
                 type="button"
@@ -662,7 +739,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         }
         rightActions={
           <>
-            {/* 7. Icon-only Sắp xếp theo */}
+            {/* Icon-only Sắp xếp theo */}
             <div className="relative shrink-0" ref={sortMenuRef}>
               <button
                 type="button"
@@ -718,7 +795,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               )}
             </div>
 
-            {/* 8. + Thêm */}
+            {/* + Thêm */}
             <button
               type="button"
               data-testid="st-new-products-add-btn"
@@ -805,46 +882,43 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             data-testid="st-new-products-table"
             className="w-full border-collapse text-left"
           >
-            <thead className="sticky top-0 z-10 bg-slate-100 text-[9.5px] font-bold text-slate-600 uppercase tracking-tight leading-[1.15] shadow-[0_1px_0_0_rgba(203,213,225,1)]">
+            <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase tracking-tight leading-tight shadow-[0_1px_0_0_rgba(203,213,225,1)]">
               <tr>
-                <th className="sticky left-0 z-20 bg-slate-100 px-1 py-2 w-[32px] min-w-[32px] text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="sticky left-0 z-20 bg-slate-100 px-2 py-2.5 w-[40px] min-w-[40px] text-center border-r border-b border-slate-200 whitespace-nowrap">
                   STT
                 </th>
-                <th className="sticky left-[32px] z-20 bg-slate-100 px-1 py-2 w-[40px] min-w-[40px] border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="sticky left-[40px] z-20 bg-slate-100 px-2 py-2.5 w-[58px] min-w-[58px] border-r border-b border-slate-200 whitespace-nowrap">
                   LINE
                 </th>
-                <th className="sticky left-[72px] z-20 bg-slate-100 px-1.5 py-2 min-w-[82px] border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="sticky left-[98px] z-20 bg-slate-100 px-2.5 py-2.5 w-[90px] min-w-[90px] border-r border-b border-slate-200 whitespace-nowrap">
+                  KHÁCH HÀNG
+                </th>
+                <th className="sticky left-[188px] z-20 bg-slate-100 px-2.5 py-2.5 min-w-[112px] border-r border-b border-slate-200 whitespace-nowrap">
                   MÃ HÀNG
                 </th>
-                <th className="px-1.5 py-2 w-[68px] max-w-[72px] border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 min-w-[155px] border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                  TÊN HÀNG
+                </th>
+                <th className="px-2.5 py-2.5 min-w-[125px] border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
                   QUY CÁCH
                 </th>
-                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200 bg-slate-100">
-                  QUY TRÌNH <br />ERP
+                <th className="px-2 py-2.5 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                  QUY TRÌNH ERP
                 </th>
-                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200 bg-slate-100">
-                  NGÀY <br />TẠO QT
+                <th className="px-2.5 py-2.5 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                  NGÀY TẠO QT
                 </th>
-                <th className="px-1 py-2 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
-                  CÔNG ĐOẠN
-                </th>
-                <th className="px-1 py-2 text-center border-r border-b border-slate-200 bg-slate-100">
-                  ĐANG <br />TRÌNH KÝ
-                </th>
-                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                <th className="px-2 py-2.5 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
                   ST
                 </th>
-                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200 bg-slate-100">
-                  NGÀY <br />ÁP DỤNG
+                <th className="px-2.5 py-2.5 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                  NGÀY ÁP DỤNG
                 </th>
-                <th className="px-1 py-2 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
-                  TỶ LỆ %
-                </th>
-                <th className="px-1 py-2 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
                   HIỆN TRẠNG
                 </th>
-                <th className="px-1 py-2 w-[42px] text-center border-b border-slate-200 bg-slate-100">
-                  THAO <br />TÁC
+                <th className="px-2 py-2.5 w-[66px] text-center border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                  THAO TÁC
                 </th>
               </tr>
             </thead>
@@ -853,13 +927,10 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                 const p = item.product;
                 const st = item.status;
                 const hasProcessErp = Boolean(st?.has_process_erp);
-                const hasSt = Boolean(st?.has_st);
-                const effectiveSigning = hasEffectiveSigning(st);
-                const { percentage, allCompleted, nextPendingStageKey } =
-                  item.stageProgress;
-                const signingDisplay = getSigningDisplayState(st, allCompleted);
-                const isWaitingSt =
-                  hasProcessErp && allCompleted && effectiveSigning && !hasSt;
+                const hasStCompleted = Boolean(
+                  st?.has_st && toIsoDateOnly(st?.st_date)
+                );
+                const isWaitingSt = hasProcessErp && !hasStCompleted;
                 const stickyCellBg = item.isCompleted
                   ? 'bg-[#F4FBF7] group-hover:bg-[#EAF7F0]'
                   : 'bg-white group-hover:bg-[#F3F8FF]';
@@ -875,44 +946,60 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                   >
                     {/* 1. STT */}
                     <td
-                      className={`sticky left-0 z-[5] px-1 py-2 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
+                      className={`sticky left-0 z-[5] px-2 py-2 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
                     >
                       {paginationMeta.startIndex + rowIdx + 1}
                     </td>
 
-                    {/* 2. LINE (từ st_products) */}
+                    {/* 2. LINE (từ st_products, hiển thị '—' nếu trống) */}
                     <td
                       title={p.line_name || undefined}
-                      className={`sticky left-[32px] z-[5] px-1 py-2 font-semibold text-slate-700 max-w-[40px] truncate border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
+                      className={`sticky left-[40px] z-[5] px-2 py-2 font-semibold text-slate-700 w-[58px] max-w-[58px] truncate border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
                     >
                       {p.line_name || '—'}
                     </td>
 
-                    {/* 3. Mã hàng (từ st_products, link xanh đậm -> Full Product Detail Modal) */}
+                    {/* 3. KHÁCH HÀNG (từ st_products, hiển thị '—' nếu trống) */}
                     <td
-                      className={`sticky left-[72px] z-[5] px-1.5 py-2 border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
+                      title={p.customer_short_name || undefined}
+                      className={`sticky left-[98px] z-[5] px-2.5 py-2 font-medium text-slate-700 w-[90px] max-w-[90px] truncate border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
+                    >
+                      {p.customer_short_name || '—'}
+                    </td>
+
+                    {/* 4. MÃ HÀNG (khóa chính, link xanh đậm -> Product Detail Modal) */}
+                    <td
+                      className={`sticky left-[188px] z-[5] px-2.5 py-2 border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
                     >
                       <button
                         type="button"
                         data-testid={`st-product-code-btn-${p.product_code}`}
-                        onClick={() => setDetailModalItem(item)}
+                        onClick={() => handleOpenDetailModal(item)}
                         title="Bấm để xem chi tiết thông tin sản phẩm"
-                        className="font-mono text-[11px] font-bold text-[#14539E] hover:underline cursor-pointer text-left whitespace-nowrap"
+                        className="font-mono text-[11.5px] font-bold text-[#14539E] hover:underline cursor-pointer text-left whitespace-nowrap"
                       >
                         {p.product_code}
                       </button>
                     </td>
 
-                    {/* 4. Quy cách (từ st_products) */}
+                    {/* 5. TÊN HÀNG (từ st_products) */}
+                    <td
+                      title={p.product_name || undefined}
+                      className="px-2.5 py-2 border-r border-slate-100 text-[11.5px] font-medium text-slate-800 max-w-[210px] truncate"
+                    >
+                      {p.product_name || '—'}
+                    </td>
+
+                    {/* 6. QUY CÁCH (từ st_products) */}
                     <td
                       title={p.specification || undefined}
-                      className="px-1.5 py-2 border-r border-slate-100 text-[11px] text-slate-600 max-w-[72px] truncate"
+                      className="px-2.5 py-2 border-r border-slate-100 text-[11.5px] text-slate-600 max-w-[170px] truncate"
                     >
                       {p.specification || '—'}
                     </td>
 
-                    {/* 5. QUY TRÌNH ERP (Icon-only) */}
-                    <td className="px-1 py-2 border-r border-slate-100 text-center align-middle">
+                    {/* 7. QUY TRÌNH ERP (Icon-only) */}
+                    <td className="px-2 py-2 border-r border-slate-100 text-center align-middle">
                       {hasProcessErp ? (
                         <span
                           title="Đã có Quy trình ERP"
@@ -932,86 +1019,14 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                       )}
                     </td>
 
-                    {/* 6. NGÀY TẠO QT */}
-                    <td className="px-1 py-2 border-r border-slate-100 text-center font-mono text-[10.5px] text-slate-700 tabular-nums whitespace-nowrap">
+                    {/* 8. NGÀY TẠO QT */}
+                    <td className="px-2.5 py-2 border-r border-slate-100 text-center font-mono text-[11px] text-slate-700 tabular-nums whitespace-nowrap">
                       {formatStDateVN(st?.process_erp_date)}
                     </td>
 
-                    {/* 7. Công đoạn (WIN -> CUT -> SOL -> ASS -> IMP -> SOL2 -> FIN) */}
-                    <td className="px-1 py-2 border-r border-slate-100 align-middle">
-                      <div className="flex items-center justify-center gap-px flex-nowrap">
-                        {ST_PRODUCTION_STAGES.map((stage, idx) => {
-                          const done = Boolean(st?.[stage.boolField]);
-                          const doneDate = st?.[stage.dateField] || null;
-                          const isCurrentNext =
-                            hasProcessErp &&
-                            !done &&
-                            nextPendingStageKey === stage.key;
-
-                          const badgeClass = done
-                            ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100 hover:border-emerald-400'
-                            : isCurrentNext
-                            ? 'bg-amber-50 border-amber-400 text-amber-700 hover:bg-amber-100 hover:border-amber-500'
-                            : 'bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100 hover:border-slate-300 hover:text-slate-600';
-
-                          const tooltipText = formatStageBadgeTooltip(
-                            stage,
-                            done,
-                            doneDate,
-                            isCurrentNext
-                          );
-
-                          return (
-                            <React.Fragment key={stage.key}>
-                              <button
-                                type="button"
-                                data-testid={`st-stage-btn-${p.product_code}-${stage.key}`}
-                                onClick={() => handleOpenSingleStageModal(item, stage)}
-                                title={tooltipText}
-                                aria-label={`${p.product_code}: ${tooltipText}`}
-                                className={`inline-flex items-center justify-center px-[3px] py-0.5 rounded border font-mono text-[8.5px] font-semibold leading-none whitespace-nowrap select-none cursor-pointer transition-all hover:-translate-y-px hover:shadow-xs focus:outline-none focus:ring-1 focus:ring-[#14539E] ${badgeClass}`}
-                              >
-                                {stage.code}
-                              </button>
-                              {idx < ST_PRODUCTION_STAGES.length - 1 && (
-                                <span
-                                  aria-hidden="true"
-                                  className="text-[7.5px] text-slate-300 select-none leading-none"
-                                >
-                                  →
-                                </span>
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </div>
-                    </td>
-
-                    {/* 8. ĐANG TRÌNH KÝ (Icon-only clickable trigger) */}
-                    <td className="px-0.5 py-2 border-r border-slate-100 text-center align-middle">
-                      <button
-                        type="button"
-                        data-testid={`st-signing-btn-${p.product_code}`}
-                        onClick={() => handleOpenSigningModal(item)}
-                        title={signingDisplay.tooltip}
-                        aria-label={`${p.product_code} - Đang trình ký: ${signingDisplay.tooltip}`}
-                        className="w-7 h-7 rounded-md inline-flex items-center justify-center cursor-pointer transition-colors hover:bg-slate-100 focus:outline-none focus:ring-1 focus:ring-[#14539E]"
-                      >
-                        {signingDisplay.state === 'done' ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                        ) : signingDisplay.state === 'waiting' ? (
-                          <Clock className="w-4 h-4 text-amber-500" />
-                        ) : (
-                          <span className="text-slate-300 font-medium select-none">
-                            —
-                          </span>
-                        )}
-                      </button>
-                    </td>
-
                     {/* 9. ST (Icon-only) */}
-                    <td className="px-0.5 py-2 border-r border-slate-100 text-center align-middle">
-                      {hasSt ? (
+                    <td className="px-2 py-2 border-r border-slate-100 text-center align-middle">
+                      {hasStCompleted ? (
                         <span
                           title="Đã hoàn thành ST"
                           aria-label="ST: Đã hoàn thành"
@@ -1021,7 +1036,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                         </span>
                       ) : isWaitingSt ? (
                         <span
-                          title="Đã trình ký – đang chờ ST"
+                          title="Đã có Quy trình ERP – đang chờ ST"
                           aria-label="ST: Đang chờ"
                           className="inline-flex items-center justify-center"
                         >
@@ -1029,7 +1044,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                         </span>
                       ) : (
                         <span
-                          aria-label="ST: Chưa tới lượt"
+                          aria-label="ST: Chưa tới"
                           className="text-slate-300 font-medium select-none"
                         >
                           —
@@ -1037,73 +1052,32 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                       )}
                     </td>
 
-                    {/* 10. Ngày áp dụng */}
-                    <td className="px-1 py-2 border-r border-slate-100 text-center font-mono text-[10.5px] text-slate-700 tabular-nums whitespace-nowrap">
+                    {/* 10. NGÀY ÁP DỤNG */}
+                    <td className="px-2.5 py-2 border-r border-slate-100 text-center font-mono text-[11px] text-slate-700 tabular-nums whitespace-nowrap">
                       {formatStDateVN(st?.st_date)}
                     </td>
 
-                    {/* 11. Tỷ lệ % (QT ERP 10% + 7 CĐ 70% + Trình ký 10% + ST 10% = 100%) */}
-                    <td
-                      title={`QT ERP: ${
-                        hasProcessErp ? '+10%' : '0%'
-                      } · Công đoạn: ${item.stageProgress.completedCount}/7 (+${
-                        item.stageProgress.completedCount * 10
-                      }%) · Trình ký: ${
-                        effectiveSigning ? '+10%' : '0%'
-                      } · ST: ${
-                        hasSt && st?.st_date ? '+10%' : '0%'
-                      } = ${percentage}%`}
-                      className="px-1 py-2 border-r border-slate-100 align-middle whitespace-nowrap"
-                    >
-                      <div className="flex items-center justify-center gap-1">
-                        <div className="w-4 h-1.5 rounded-full bg-slate-200 overflow-hidden shrink-0">
-                          <div
-                            className={`h-full rounded-full transition-all duration-200 ${
-                              percentage === 100
-                                ? 'bg-emerald-600'
-                                : percentage > 0
-                                ? 'bg-[#14539E]'
-                                : 'bg-slate-300'
-                            }`}
-                            style={{ width: `${percentage}%` }}
-                          />
-                        </div>
-                        <span
-                          data-testid={`st-row-percent-${p.product_code}`}
-                          className={`font-mono text-[10px] font-bold tabular-nums w-[27px] text-right ${
-                            percentage === 100
-                              ? 'text-emerald-700'
-                              : percentage > 0
-                              ? 'text-[#14539E]'
-                              : 'text-slate-400'
-                          }`}
-                        >
-                          {percentage}%
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* 12. Hiện trạng (Auto Badge: Hoàn thành / Đang làm) */}
-                    <td className="px-1 py-2 border-r border-slate-100 text-center align-middle whitespace-nowrap">
+                    {/* 11. HIỆN TRẠNG (Auto Badge: Hoàn thành / Đang làm) */}
+                    <td className="px-2.5 py-2 border-r border-slate-100 text-center align-middle whitespace-nowrap">
                       {item.isCompleted ? (
                         <span
                           data-testid={`st-row-status-${p.product_code}`}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-semibold whitespace-nowrap"
+                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10.5px] font-semibold whitespace-nowrap"
                         >
                           Hoàn thành
                         </span>
                       ) : (
                         <span
                           data-testid={`st-row-status-${p.product_code}`}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-semibold whitespace-nowrap"
+                          className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[10.5px] font-semibold whitespace-nowrap"
                         >
                           Đang làm
                         </span>
                       )}
                     </td>
 
-                    {/* 13. Thao tác (Icon-only Cập nhật tiến độ, NO delete button) */}
-                    <td className="px-1 py-2 text-center align-middle">
+                    {/* 12. THAO TÁC (Icon-only Cập nhật tiến độ, NO delete button) */}
+                    <td className="px-2 py-2 text-center align-middle">
                       <button
                         type="button"
                         data-testid={`st-product-progress-btn-${p.product_code}`}
@@ -1123,11 +1097,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         )}
       </DataTableCardShell>
 
-      {/* MODAL A: Compact Mini Progress Modal (st_new_product_status) */}
+      {/* MODAL A: Compact Mini Progress Modal (Quy trình ERP + ST) */}
       {progressModalItem && (() => {
         const mp = progressModalItem.product;
-        const pct = miniLivePreview.stageProgress.percentage;
-        const doneStages = miniLivePreview.stageProgress.completedCount;
+        const hasStDone = Boolean(
+          miniState.has_st && toIsoDateOnly(miniState.st_date)
+        );
 
         return (
           <div
@@ -1144,7 +1119,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             <form
               data-testid="st-mini-progress-modal"
               onSubmit={handleSaveMiniProgress}
-              className="w-full max-w-2xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+              className="w-full max-w-lg bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
             >
               {/* Header */}
               <div className="px-4 py-3 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50/80 shrink-0">
@@ -1181,47 +1156,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               </div>
 
               {/* Body */}
-              <div className="p-4 overflow-y-auto space-y-3.5 text-xs">
-                {/* Tổng quan tiến độ: QT ERP 10% + 7 CĐ 70% + Trình ký 10% + ST 10% */}
-                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
-                    <span className="font-bold text-slate-800">
-                      Tỷ lệ hoàn thành:
-                    </span>
-                    <span className="text-slate-500">
-                      QT ERP {miniState.has_process_erp ? '10%' : '0%'} + {doneStages}/7 CĐ ({doneStages * 10}%) + Trình ký{' '}
-                      {hasEffectiveSigning(miniState) ? '10%' : '0%'} + ST{' '}
-                      {miniState.has_st && miniState.st_date ? '10%' : '0%'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div className="w-24 h-2 rounded-full bg-slate-200 overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all duration-200 ${
-                          pct === 100
-                            ? 'bg-emerald-600'
-                            : pct > 0
-                            ? 'bg-[#14539E]'
-                            : 'bg-slate-300'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <span
-                      data-testid="st-mini-percent-label"
-                      className={`font-mono text-xs font-bold tabular-nums ${
-                        pct === 100
-                          ? 'text-emerald-700'
-                          : pct > 0
-                          ? 'text-[#14539E]'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {pct}%
-                    </span>
-                  </div>
-                </div>
-
+              <div className="p-4 overflow-y-auto space-y-3 text-xs">
                 {/* 1. Quy trình ERP */}
                 <div
                   className={`rounded-lg border px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
@@ -1268,133 +1203,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                   </div>
                 </div>
 
-                {/* 2. Danh sách 7 công đoạn */}
-                <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold text-slate-800">
-                      2. Danh sách 7 công đoạn ({doneStages}/7)
-                    </span>
-                    <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                      +{doneStages * 10}% / 70%
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {ST_PRODUCTION_STAGES.map((stage) => {
-                      const checked = Boolean(miniState[stage.boolField]);
-                      const dateVal = miniState[stage.dateField] || '';
-                      return (
-                        <div
-                          key={stage.key}
-                          className={`rounded-lg border px-3 py-2 flex flex-wrap items-center justify-between gap-2 transition-colors ${
-                            checked
-                              ? 'bg-emerald-50/60 border-emerald-200'
-                              : 'bg-white border-slate-200'
-                          }`}
-                        >
-                          <label className="inline-flex items-center gap-2.5 font-semibold text-slate-800 cursor-pointer min-w-0 flex-1">
-                            <input
-                              type="checkbox"
-                              data-testid={`st-mini-stage-check-${stage.key}`}
-                              checked={checked}
-                              onChange={(e) =>
-                                handleToggleMiniField(
-                                  stage.boolField,
-                                  stage.dateField,
-                                  e.target.checked
-                                )
-                              }
-                              className="w-4 h-4 accent-[#14539E] rounded cursor-pointer shrink-0"
-                            />
-                            <span className="font-mono text-[11px] font-bold text-[#14539E]">
-                              {stage.code}
-                            </span>
-                            <span className="text-slate-600 truncate">
-                              – {stage.name}
-                            </span>
-                          </label>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-[11px] text-slate-500 whitespace-nowrap">
-                              Ngày hoàn thành:
-                            </span>
-                            <input
-                              type="date"
-                              data-testid={`st-mini-stage-date-${stage.key}`}
-                              value={dateVal}
-                              onChange={(e) =>
-                                handleChangeMiniDate(
-                                  stage.boolField,
-                                  stage.dateField,
-                                  e.target.value
-                                )
-                              }
-                              aria-label={`Ngày hoàn thành ${stage.fullLabel}`}
-                              className="h-7 w-36 px-2 text-xs font-mono bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#14539E]"
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* 3. Trình ký (Tạo file & in trình ký) */}
+                {/* 2. ST */}
                 <div
                   className={`rounded-lg border px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
-                    hasEffectiveSigning(miniState)
+                    hasStDone
                       ? 'bg-emerald-50/50 border-emerald-200'
-                      : miniLivePreview.stageProgress.allCompleted
-                      ? 'bg-amber-50/50 border-amber-200'
-                      : 'bg-slate-50/60 border-slate-200'
-                  }`}
-                >
-                  <label className="inline-flex items-center gap-2.5 font-bold text-slate-900 cursor-pointer min-w-0">
-                    <input
-                      type="checkbox"
-                      data-testid="st-mini-check-signing"
-                      checked={miniState.has_signing}
-                      onChange={(e) =>
-                        handleToggleMiniField(
-                          'has_signing',
-                          'signing_date',
-                          e.target.checked
-                        )
-                      }
-                      className="w-4 h-4 accent-[#14539E] rounded cursor-pointer shrink-0"
-                    />
-                    <span>3. Trình ký (Tạo file &amp; in trình ký)</span>
-                  </label>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
-                      Ngày trình ký:
-                    </span>
-                    <input
-                      type="date"
-                      data-testid="st-mini-date-signing"
-                      value={miniState.signing_date}
-                      onChange={(e) =>
-                        handleChangeMiniDate(
-                          'has_signing',
-                          'signing_date',
-                          e.target.value
-                        )
-                      }
-                      aria-label="Ngày trình ký"
-                      className="h-8 w-36 px-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-                    />
-                  </div>
-                </div>
-
-                {/* 4. ST */}
-                <div
-                  className={`rounded-lg border px-3 py-2.5 flex flex-wrap items-center justify-between gap-3 transition-colors ${
-                    miniState.has_st && miniState.st_date
-                      ? 'bg-emerald-50/50 border-emerald-200'
-                      : miniState.has_process_erp &&
-                        miniLivePreview.stageProgress.allCompleted &&
-                        hasEffectiveSigning(miniState)
+                      : miniState.has_process_erp
                       ? 'bg-amber-50/50 border-amber-200'
                       : 'bg-slate-50/60 border-slate-200'
                   }`}
@@ -1413,7 +1227,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                       }
                       className="w-4 h-4 accent-[#14539E] rounded cursor-pointer shrink-0"
                     />
-                    <span>4. ST (Áp dụng sản xuất)</span>
+                    <span>2. ST (Áp dụng sản xuất)</span>
                   </label>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -1492,301 +1306,20 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         );
       })()}
 
-      {/* MODAL E: Single-Stage Mini Modal (WIN / CUT / SOL / ASS / IMP / SOL2 / FIN) */}
-      {singleStageTarget && (() => {
-        const { item, stage } = singleStageTarget;
-        const sp = item.product;
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Cập nhật công đoạn ${stage.fullLabel} cho ${sp.product_code}`}
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) {
-                handleCloseSingleStageModal();
-              }
-            }}
-            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
-          >
-            <form
-              data-testid="st-single-stage-modal"
-              onSubmit={handleSaveSingleStage}
-              className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
-            >
-              {/* Header */}
-              <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/80">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-sm font-bold text-[#14539E]">
-                      {sp.product_code}
-                    </span>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-[#14539E] font-mono text-[11px] font-bold">
-                      {stage.fullLabel}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                    {sp.product_name}
-                    {sp.specification ? ` · ${sp.specification}` : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={isSavingSingleStage}
-                  onClick={handleCloseSingleStageModal}
-                  aria-label="Đóng cửa sổ cập nhật công đoạn"
-                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 inline-flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Body */}
-              <div className="p-4 space-y-3 text-xs">
-                <label
-                  className={`rounded-lg border px-3 py-2.5 flex items-center gap-2.5 font-semibold cursor-pointer transition-colors ${
-                    singleStageDone
-                      ? 'bg-emerald-50/60 border-emerald-200 text-slate-900'
-                      : 'bg-slate-50 border-slate-200 text-slate-600'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    data-testid="st-single-stage-check"
-                    checked={singleStageDone}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setSingleStageDone(checked);
-                      setSingleStageDate((prev) =>
-                        checked ? prev || getLocalIsoDateToday() : ''
-                      );
-                    }}
-                    className="w-4 h-4 accent-[#14539E] rounded cursor-pointer shrink-0"
-                  />
-                  <span>Đã hoàn thành công đoạn này</span>
-                </label>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label
-                      htmlFor="st-single-stage-date-input"
-                      className="font-semibold text-slate-700"
-                    >
-                      Ngày hoàn thành
-                    </label>
-                    <span
-                      data-testid="st-single-stage-date-vn"
-                      className="font-mono text-[11px] font-medium text-slate-500"
-                    >
-                      {singleStageDate ? formatStDateVN(singleStageDate) : '—'}
-                    </span>
-                  </div>
-                  <input
-                    id="st-single-stage-date-input"
-                    type="date"
-                    lang="vi"
-                    data-testid="st-single-stage-date"
-                    value={singleStageDate}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSingleStageDate(val);
-                      if (val) setSingleStageDone(true);
-                    }}
-                    className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-                  />
-                </div>
-
-                {singleStageError && (
-                  <div
-                    role="alert"
-                    data-testid="st-single-stage-error"
-                    className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 flex items-start gap-2"
-                  >
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{singleStageError}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Footer */}
-              <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={isSavingSingleStage}
-                  onClick={handleCloseSingleStageModal}
-                  className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-50"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingSingleStage}
-                  data-testid="st-single-stage-save-btn"
-                  className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {isSavingSingleStage ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Check className="w-3.5 h-3.5" />
-                  )}
-                  <span>Lưu</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        );
-      })()}
-
-      {/* MODAL F: Quick-Confirm Signing Mini Modal (Đang trình ký) */}
-      {signingTarget && (() => {
-        const sp = signingTarget.product;
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Cập nhật bước Trình ký cho ${sp.product_code}`}
-            onMouseDown={(e) => {
-              if (e.target === e.currentTarget) {
-                handleCloseSigningModal();
-              }
-            }}
-            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
-          >
-            <form
-              data-testid="st-signing-mini-modal"
-              onSubmit={handleSaveSigning}
-              className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
-            >
-              {/* Header */}
-              <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/80">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-sm font-bold text-[#14539E]">
-                      {sp.product_code}
-                    </span>
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-[#14539E] text-[11px] font-bold">
-                      Trình ký
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                    {sp.product_name}
-                    {sp.specification ? ` · ${sp.specification}` : ''}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={isSavingSigning}
-                  onClick={handleCloseSigningModal}
-                  aria-label="Đóng cửa sổ trình ký"
-                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 inline-flex items-center justify-center cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* Body */}
-              <div className="p-4 space-y-3 text-xs">
-                <label
-                  className={`rounded-lg border px-3 py-2.5 flex items-center gap-2.5 font-semibold cursor-pointer transition-colors ${
-                    signingDone
-                      ? 'bg-emerald-50/60 border-emerald-200 text-slate-900'
-                      : 'bg-slate-50 border-slate-200 text-slate-600'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    data-testid="st-signing-mini-check"
-                    checked={signingDone}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setSigningDone(checked);
-                      setSigningDate((prev) =>
-                        checked ? prev || getLocalIsoDateToday() : ''
-                      );
-                    }}
-                    className="w-4 h-4 accent-[#14539E] rounded cursor-pointer shrink-0"
-                  />
-                  <span>Đã tạo file, in và mang đi trình ký</span>
-                </label>
-
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <label
-                      htmlFor="st-signing-mini-date-input"
-                      className="font-semibold text-slate-700"
-                    >
-                      Ngày trình ký
-                    </label>
-                    <span
-                      data-testid="st-signing-mini-date-vn"
-                      className="font-mono text-[11px] font-medium text-slate-500"
-                    >
-                      {signingDate ? formatStDateVN(signingDate) : '—'}
-                    </span>
-                  </div>
-                  <input
-                    id="st-signing-mini-date-input"
-                    type="date"
-                    lang="vi"
-                    data-testid="st-signing-mini-date"
-                    value={signingDate}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSigningDate(val);
-                      if (val) setSigningDone(true);
-                    }}
-                    className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-                  />
-                </div>
-
-                {signingError && (
-                  <div
-                    role="alert"
-                    data-testid="st-signing-mini-error"
-                    className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 flex items-start gap-2"
-                  >
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{signingError}</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Footer */}
-              <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={isSavingSigning}
-                  onClick={handleCloseSigningModal}
-                  className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium cursor-pointer hover:bg-slate-50"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingSigning}
-                  data-testid="st-signing-mini-save-btn"
-                  className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {isSavingSigning ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Check className="w-3.5 h-3.5" />
-                  )}
-                  <span>Lưu</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        );
-      })()}
-
-      {/* MODAL B: Full Product Detail Modal (opened by clicking Mã hàng link) */}
-      {detailModalItem && (() => {
-        const dp = detailModalItem.product;
-        const st = detailModalItem.status;
+      {/* MODAL B: Full Product Detail + Inline Catalog Edit Modal (opened by clicking Mã hàng link) */}
+      {liveDetailItem && (() => {
+        const dp = liveDetailItem.product;
+        const st = liveDetailItem.status;
         const imgBroken = Boolean(brokenImages[dp.id]);
-        const completionDays = detailModalItem.isCompleted
+        const hasProcessErp = Boolean(st?.has_process_erp);
+        const hasStCompleted = Boolean(st?.has_st && toIsoDateOnly(st?.st_date));
+        const completionDays = liveDetailItem.isCompleted
           ? calculateCompletionDays(dp.created_at, st?.st_date)
           : null;
+
+        const effectivePreviewUrl = isDetailEditing
+          ? editImageUrl.trim()
+          : dp.image_url || '';
 
         return (
           <div
@@ -1795,13 +1328,14 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             aria-label={`Chi tiết mã hàng ${dp.product_code}`}
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) {
-                setDetailModalItem(null);
+                handleCloseDetailModal();
               }
             }}
             className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
           >
-            <div
+            <form
               data-testid="st-full-detail-modal"
+              onSubmit={handleSaveDetailCatalog}
               className="w-full max-w-3xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
             >
               <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
@@ -1809,7 +1343,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                   <span className="font-mono text-base font-bold text-[#14539E]">
                     {dp.product_code}
                   </span>
-                  {detailModalItem.isCompleted ? (
+                  {isDetailEditing ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-[#14539E] text-[11px] font-semibold">
+                      <Pencil className="w-3 h-3" />
+                      Chỉnh sửa danh mục mã hàng
+                    </span>
+                  ) : liveDetailItem.isCompleted ? (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
                       <CheckCircle2 className="w-3 h-3" />
                       Hoàn thành
@@ -1817,39 +1356,53 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                   ) : (
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-semibold">
                       <Clock className="w-3 h-3" />
-                      {detailModalItem.waitingLabel}
+                      {liveDetailItem.waitingLabel}
                     </span>
                   )}
                 </div>
                 <button
                   type="button"
-                  onClick={() => setDetailModalItem(null)}
+                  onClick={handleCloseDetailModal}
+                  disabled={isSavingDetailEdit}
                   aria-label="Đóng cửa sổ chi tiết"
-                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 inline-flex items-center justify-center cursor-pointer"
+                  className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 inline-flex items-center justify-center cursor-pointer disabled:opacity-50"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="p-5 overflow-y-auto space-y-4 text-xs">
-                {/* Product Info (from st_products) */}
+                {detailEditError && (
+                  <div
+                    role="alert"
+                    data-testid="st-detail-edit-error"
+                    className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700 flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{detailEditError}</span>
+                  </div>
+                )}
+
+                {/* Product Info / Inline Catalog Editor (from st_products) */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 grid grid-cols-1 md:grid-cols-12 gap-4">
-                  <div className="md:col-span-4">
+                  <div className="md:col-span-4 space-y-2">
                     <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                      {dp.image_url && !imgBroken ? (
+                      {effectivePreviewUrl && !imgBroken ? (
                         <button
                           type="button"
                           onClick={() =>
                             setPreviewImage({
-                              url: dp.image_url || '',
-                              title: `${dp.product_code} - ${dp.product_name}`,
+                              url: effectivePreviewUrl,
+                              title: `${dp.product_code} - ${
+                                isDetailEditing ? editName || dp.product_name : dp.product_name
+                              }`,
                             })
                           }
                           title="Phóng to hình ảnh"
                           className="relative w-full h-44 bg-white flex items-center justify-center cursor-pointer group overflow-hidden"
                         >
                           <img
-                            src={dp.image_url}
+                            src={effectivePreviewUrl}
                             alt={dp.product_name}
                             referrerPolicy="no-referrer"
                             onError={() =>
@@ -1872,170 +1425,290 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                         </div>
                       )}
                     </div>
+
+                    {isDetailEditing && (
+                      <div className="space-y-1.5">
+                        <label className="block font-semibold text-slate-700">
+                          Hình ảnh sản phẩm
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            data-testid="st-detail-edit-image-url"
+                            value={editImageUrl}
+                            onChange={(e) => {
+                              setEditImageUrl(e.target.value);
+                              setBrokenImages((prev) => {
+                                const next = { ...prev };
+                                delete next[dp.id];
+                                return next;
+                              });
+                            }}
+                            placeholder="Dán URL ảnh..."
+                            aria-label="URL hình ảnh sản phẩm"
+                            className="flex-1 min-w-0 h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                          />
+                          <label
+                            title="Tải ảnh lên"
+                            className="h-8 px-2.5 rounded-lg border border-slate-300 bg-white hover:border-[#14539E] text-slate-700 hover:text-[#14539E] inline-flex items-center gap-1 cursor-pointer shrink-0 font-semibold"
+                          >
+                            {isUploadingDetailImg ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#14539E]" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            <span>Tải lên</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              disabled={isUploadingDetailImg}
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) void handleUploadDetailImage(f);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  <div className="md:col-span-8 grid grid-cols-2 gap-3 content-start">
-                    <div>
-                      <div className="text-[11px] text-slate-500">Mã hàng</div>
-                      <div className="font-mono font-bold text-[#14539E] text-sm mt-0.5">
-                        {dp.product_code}
+                  {isDetailEditing ? (
+                    <div className="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-3 content-start">
+                      <div>
+                        <div className="text-[11px] font-semibold text-slate-600 mb-1">
+                          Mã hàng
+                        </div>
+                        <div className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-100/80 font-mono font-bold text-[#14539E] flex items-center">
+                          {dp.product_code}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Tên hàng <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          data-testid="st-detail-edit-name"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          placeholder="Nhập tên sản phẩm..."
+                          className="w-full h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Line sản xuất
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            data-testid="st-detail-edit-line"
+                            value={editLine}
+                            onChange={(e) => setEditLine(e.target.value)}
+                            aria-label="Chọn Line sản xuất"
+                            className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                          >
+                            <option value="">-- Chưa chọn --</option>
+                            {lineNames.map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            data-testid="st-detail-quick-add-line-btn"
+                            onClick={() => setQuickLineOpen(true)}
+                            title="Thêm nhanh Line mới"
+                            aria-label="Thêm nhanh Line mới"
+                            className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Khách hàng
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            data-testid="st-detail-edit-customer"
+                            value={editCustomer}
+                            onChange={(e) => setEditCustomer(e.target.value)}
+                            aria-label="Chọn Khách hàng"
+                            className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                          >
+                            <option value="">-- Chưa chọn --</option>
+                            {customerNames.map((name) => (
+                              <option key={name} value={name}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            data-testid="st-detail-quick-add-customer-btn"
+                            onClick={() => setQuickCustOpen(true)}
+                            title="Thêm nhanh Khách hàng mới"
+                            aria-label="Thêm nhanh Khách hàng mới"
+                            className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Quy cách
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="st-detail-edit-spec"
+                          value={editSpec}
+                          onChange={(e) => setEditSpec(e.target.value)}
+                          placeholder="Nhập quy cách sản phẩm..."
+                          className="w-full h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                        />
                       </div>
                     </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">Tên hàng</div>
-                      <div className="font-semibold text-slate-900 mt-0.5">
-                        {dp.product_name}
+                  ) : (
+                    <div className="md:col-span-8 grid grid-cols-2 gap-3 content-start">
+                      <div>
+                        <div className="text-[11px] text-slate-500">Mã hàng</div>
+                        <div className="font-mono font-bold text-[#14539E] text-sm mt-0.5">
+                          {dp.product_code}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">Tên hàng</div>
+                        <div className="font-semibold text-slate-900 mt-0.5">
+                          {dp.product_name}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">
+                          Line sản xuất
+                        </div>
+                        <div className="font-medium text-slate-800 mt-0.5">
+                          {dp.line_name || '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">
+                          Khách hàng
+                        </div>
+                        <div className="font-medium text-slate-800 mt-0.5">
+                          {dp.customer_short_name || '—'}
+                        </div>
+                      </div>
+                      <div className="col-span-2">
+                        <div className="text-[11px] text-slate-500">Quy cách</div>
+                        <div className="font-medium text-slate-800 mt-0.5">
+                          {dp.specification || '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">
+                          Ngày đăng ký
+                        </div>
+                        <div className="font-mono font-semibold text-slate-800 mt-0.5 tabular-nums">
+                          {formatStDateVN(dp.created_at)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">
+                          Số ngày hoàn thành
+                        </div>
+                        <div
+                          data-testid="st-detail-completion-days"
+                          className={`font-mono font-bold mt-0.5 tabular-nums ${
+                            completionDays !== null
+                              ? 'text-emerald-700'
+                              : 'text-slate-400'
+                          }`}
+                        >
+                          {completionDays !== null
+                            ? `${formatNumberVN(completionDays)} ngày`
+                            : '—'}
+                        </div>
                       </div>
                     </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">
-                        Line sản xuất
-                      </div>
-                      <div className="font-medium text-slate-800 mt-0.5">
-                        {dp.line_name || '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">
-                        Khách hàng
-                      </div>
-                      <div className="font-medium text-slate-800 mt-0.5">
-                        {dp.customer_short_name || '—'}
-                      </div>
-                    </div>
-                    <div className="col-span-2">
-                      <div className="text-[11px] text-slate-500">Quy cách</div>
-                      <div className="font-medium text-slate-800 mt-0.5">
-                        {dp.specification || '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">
-                        Ngày đăng ký
-                      </div>
-                      <div className="font-mono font-semibold text-slate-800 mt-0.5 tabular-nums">
-                        {formatStDateVN(dp.created_at)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">
-                        Số ngày hoàn thành
-                      </div>
-                      <div
-                        className={`font-mono font-bold mt-0.5 tabular-nums ${
-                          completionDays !== null
-                            ? 'text-emerald-700'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {completionDays !== null
-                          ? `${formatNumberVN(completionDays)} ngày`
-                          : '—'}
-                      </div>
-                    </div>
-                  </div>
+                  )}
                 </div>
 
-                {/* Progress Summary */}
+                {/* Progress Summary (2 milestones: Quy trình ERP -> ST) */}
                 <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="font-bold uppercase tracking-wide text-slate-700">
                       Tiến độ thực hiện đơn giá mới
                     </h4>
-                    <div className="flex items-center gap-2">
-                      <div className="w-24 h-2 rounded-full bg-slate-200 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            detailModalItem.stageProgress.percentage === 100
-                              ? 'bg-emerald-600'
-                              : 'bg-[#14539E]'
-                          }`}
-                          style={{
-                            width: `${detailModalItem.stageProgress.percentage}%`,
-                          }}
-                        />
-                      </div>
-                      <span
-                        data-testid="st-detail-percent-label"
-                        className={`font-mono font-bold tabular-nums ${
-                          detailModalItem.stageProgress.percentage === 100
-                            ? 'text-emerald-700'
-                            : 'text-[#14539E]'
-                        }`}
-                      >
-                        {detailModalItem.stageProgress.percentage}% (
-                        {detailModalItem.stageProgress.completedCount}/7 công đoạn)
+                    {liveDetailItem.isCompleted ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Hoàn thành
                       </span>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between">
-                    <span className="font-semibold text-slate-700">
-                      1. Quy trình ERP
-                    </span>
-                    <span className="font-mono text-slate-900">
-                      {st?.has_process_erp
-                        ? `Đã có (${formatStDateVN(st.process_erp_date)})`
-                        : 'Đang chờ'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {ST_PRODUCTION_STAGES.map((stage) => {
-                      const done = Boolean(st?.[stage.boolField]);
-                      const dateVal = st?.[stage.dateField];
-                      return (
-                        <div
-                          key={stage.key}
-                          className={`rounded-lg border px-2.5 py-2 ${
-                            done
-                              ? 'bg-emerald-50/70 border-emerald-200'
-                              : 'bg-slate-50 border-slate-200'
-                          }`}
-                        >
-                          <div className="font-mono font-bold text-[11px] text-slate-800">
-                            {stage.fullLabel}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                            {done ? formatStDateVN(dateVal) : 'Chưa xong'}
-                          </div>
-                        </div>
-                      );
-                    })}
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-semibold">
+                        <Clock className="w-3.5 h-3.5" />
+                        Đang làm
+                      </span>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div
-                      data-testid="st-detail-signing-row"
-                      className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 ${
-                        hasEffectiveSigning(st)
+                      className={`rounded-lg border px-3 py-2.5 flex items-center justify-between gap-2 ${
+                        hasProcessErp
                           ? 'bg-emerald-50/50 border-emerald-200'
-                          : detailModalItem.stageProgress.allCompleted
-                          ? 'bg-amber-50/50 border-amber-200'
-                          : 'border-slate-200'
+                          : 'bg-amber-50/50 border-amber-200'
                       }`}
                     >
-                      <span className="font-semibold text-slate-700">
-                        Trình ký (Tạo file &amp; in trình ký)
-                      </span>
-                      <span className="font-mono text-slate-900">
-                        {st?.has_signing
-                          ? `Đã trình ký (${formatStDateVN(st.signing_date)})`
-                          : st?.has_st
-                          ? 'Đã áp dụng ST'
-                          : detailModalItem.stageProgress.allCompleted
-                          ? 'Chờ trình ký'
-                          : 'Chưa tới lượt'}
+                      <div>
+                        <div className="font-semibold text-slate-800">
+                          1. Quy trình ERP
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Ngày tạo QT
+                        </div>
+                      </div>
+                      <span className="font-mono font-semibold text-slate-900">
+                        {hasProcessErp
+                          ? formatStDateVN(st?.process_erp_date)
+                          : 'Đang chờ'}
                       </span>
                     </div>
-                    <div className="rounded-lg border border-slate-200 px-3 py-2 flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-700">
-                        ST (Ngày áp dụng)
-                      </span>
-                      <span className="font-mono text-slate-900">
-                        {st?.has_st
-                          ? `Hoàn thành (${formatStDateVN(st.st_date)})`
-                          : 'Đang chờ'}
+
+                    <div
+                      className={`rounded-lg border px-3 py-2.5 flex items-center justify-between gap-2 ${
+                        hasStCompleted
+                          ? 'bg-emerald-50/50 border-emerald-200'
+                          : hasProcessErp
+                          ? 'bg-amber-50/50 border-amber-200'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-800">
+                          2. ST (Áp dụng sản xuất)
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          Ngày áp dụng
+                        </div>
+                      </div>
+                      <span className="font-mono font-semibold text-slate-900">
+                        {hasStCompleted
+                          ? formatStDateVN(st?.st_date)
+                          : hasProcessErp
+                          ? 'Đang chờ'
+                          : 'Chưa tới'}
                       </span>
                     </div>
                   </div>
@@ -2050,30 +1723,226 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               </div>
 
               <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = detailModalItem;
-                    setDetailModalItem(null);
-                    handleOpenProgressModal(target);
-                  }}
-                  className="h-8 px-3.5 rounded-lg border border-[#14539E]/30 bg-blue-50 text-[#14539E] hover:bg-blue-100/70 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>Cập nhật tiến độ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDetailModalItem(null)}
-                  className="h-8 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold cursor-pointer"
-                >
-                  Đóng
-                </button>
+                {isDetailEditing ? (
+                  <>
+                    <span className="text-[11px] text-slate-500">
+                      Cập nhật thông tin gốc trên Danh mục sản phẩm (st_products)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isSavingDetailEdit}
+                        onClick={() => {
+                          setIsDetailEditing(false);
+                          setDetailEditError('');
+                        }}
+                        className="h-8 px-3.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        Hủy
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isSavingDetailEdit || isUploadingDetailImg}
+                        data-testid="st-detail-save-catalog-btn"
+                        className="h-8 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        {isSavingDetailEdit ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>Lưu thay đổi</span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="st-detail-edit-catalog-btn"
+                      onClick={handleStartDetailEdit}
+                      className="h-8 px-3.5 rounded-lg border border-[#14539E]/30 bg-blue-50 text-[#14539E] hover:bg-blue-100/70 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Sửa danh mục mã hàng</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="st-detail-close-btn"
+                      onClick={handleCloseDetailModal}
+                      className="h-8 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Đóng
+                    </button>
+                  </>
+                )}
               </div>
-            </div>
+            </form>
           </div>
         );
       })()}
+
+      {/* Quick-add Line Modal (for Detail Edit Mode) */}
+      {quickLineOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thêm nhanh Line mới"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              if (!isSavingQuickLine) setQuickLineOpen(false);
+            }
+          }}
+          className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveQuickLine}
+            className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+              <span className="text-sm font-bold text-[#14539E]">
+                Thêm nhanh Line mới
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuickLineOpen(false)}
+                aria-label="Đóng"
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Tên Line <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickLineName}
+                  onChange={(e) => setQuickLineName(e.target.value)}
+                  placeholder="VD: Line 5..."
+                  className="w-full h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Mô tả
+                </label>
+                <input
+                  type="text"
+                  value={quickLineDesc}
+                  onChange={(e) => setQuickLineDesc(e.target.value)}
+                  placeholder="Ghi chú ngắn (nếu có)..."
+                  className="w-full h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+              </div>
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setQuickLineOpen(false)}
+                className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingQuickLine}
+                className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                {isSavingQuickLine && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Lưu Line</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Quick-add Customer Modal (for Detail Edit Mode) */}
+      {quickCustOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Thêm nhanh Khách hàng mới"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              if (!isSavingQuickCust) setQuickCustOpen(false);
+            }
+          }}
+          className="fixed inset-0 z-[60] bg-slate-900/60 flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleSaveQuickCustomer}
+            className="w-full max-w-sm bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+              <span className="text-sm font-bold text-[#14539E]">
+                Thêm nhanh Khách hàng mới
+              </span>
+              <button
+                type="button"
+                onClick={() => setQuickCustOpen(false)}
+                aria-label="Đóng"
+                className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Tên viết tắt <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={quickCustShort}
+                  onChange={(e) => setQuickCustShort(e.target.value)}
+                  placeholder="VD: SAMSUNG, LG..."
+                  className="w-full h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Tên đầy đủ
+                </label>
+                <input
+                  type="text"
+                  value={quickCustFull}
+                  onChange={(e) => setQuickCustFull(e.target.value)}
+                  placeholder="Tên công ty đầy đủ..."
+                  className="w-full h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+              </div>
+            </div>
+            <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setQuickCustOpen(false)}
+                className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={isSavingQuickCust}
+                className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              >
+                {isSavingQuickCust && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Lưu Khách hàng</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Fullscreen Image Zoom Modal */}
       {previewImage && (
@@ -2088,9 +1957,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
           }}
           className="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-6"
         >
-          <div
-            className="w-full max-w-5xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
-          >
+          <div className="w-full max-w-5xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
             <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
               <span className="text-xs font-bold text-slate-900 truncate">
                 {previewImage.title}
@@ -2115,6 +1982,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
           </div>
         </div>
       )}
+
       {/* MODAL C: Nhập tiến độ từ file Excel/CSV */}
       <StNewProductProgressImportModal
         isOpen={isProgressImportOpen}

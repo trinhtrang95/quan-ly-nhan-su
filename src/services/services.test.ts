@@ -607,4 +607,93 @@ test('batchCreateAndUpsertFromPaste inserts missing products and batch-upserts A
   assert.equal(insertBody[0].process_created_at, '2026-12-03');
 });
 
+test('createStProduct and updateStProduct allow blank line_name and customer_short_name without upserting st_lines/st_customers', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{ path: string; method: string; body: unknown }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const parsed =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({
+      path,
+      method: (options.method || 'GET').toUpperCase(),
+      body: parsed,
+    });
+
+    if (path === 'st_products?select=*') {
+      return [
+        {
+          id: 'p-blank-1',
+          line_name: '',
+          customer_short_name: '',
+          product_code: 'BLK-01',
+          product_name: 'Blank Line Cust Prod',
+          specification: '',
+          image_url: null,
+          created_at: '2026-12-05T00:00:00Z',
+          updated_at: '2026-12-05T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    if (path.startsWith('st_new_product_status?product_id=')) {
+      return [] as unknown as T;
+    }
+    if (path === 'st_new_product_status?select=*') {
+      return [{ id: 'st-blank-1', product_id: 'p-blank-1' }] as unknown as T;
+    }
+    if (path === 'st_products?id=eq.p-blank-1&select=*') {
+      return [
+        {
+          id: 'p-blank-1',
+          line_name: '',
+          customer_short_name: '',
+          product_code: 'BLK-01',
+          product_name: 'Updated Name',
+          specification: 'Updated Spec',
+          image_url: null,
+          created_at: '2026-12-05T00:00:00Z',
+          updated_at: '2026-12-05T01:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const created = await stWorkService.createStProduct({
+    line_name: '',
+    customer_short_name: '',
+    product_code: 'BLK-01',
+    product_name: 'Blank Line Cust Prod',
+    specification: '',
+  });
+  assert.equal(created.product.line_name, '');
+  assert.equal(created.product.customer_short_name, '');
+  assert.equal(created.syncedLines.length, 0);
+  assert.equal(created.syncedCustomers.length, 0);
+  assert.equal(
+    calls.some((c) => c.path.startsWith('st_lines') || c.path.startsWith('st_customers')),
+    false
+  );
+
+  const updated = await stWorkService.updateStProduct('p-blank-1', {
+    line_name: '',
+    customer_short_name: '',
+    product_code: 'BLK-01',
+    product_name: 'Updated Name',
+    specification: 'Updated Spec',
+  });
+  assert.equal(updated.product_name, 'Updated Name');
+  assert.equal(updated.specification, 'Updated Spec');
+  assert.equal(updated.line_name, '');
+  assert.equal(updated.customer_short_name, '');
+});
+
+
 

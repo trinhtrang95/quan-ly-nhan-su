@@ -2,14 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyRealtimeStRow,
-  buildSigningInitialState,
-  buildSigningStatusPayload,
-  buildSingleStageInitialState,
-  buildSingleStageStatusPayload,
   calculateCompletionDays,
   computeChangeRequestStatusCounts,
   computeNewProductStatusCounts,
-  computeStagesProgress,
   computeStOverviewMetrics,
   computeStReportComparison,
   countUniqueChangeRequestSheets,
@@ -18,12 +13,10 @@ import {
   extractAvailableYearsFromNewProducts,
   filterChangeRequestsList,
   filterNewProductsList,
-  formatStageBadgeTooltip,
   generateNextRequestCode,
   getNewProductWaitingLabel,
   getPendingWorkflowStep,
-  getSigningDisplayState,
-  hasEffectiveSigning,
+  getStNewProductWeekOptions,
   isNewProductCompleted,
   mergeProductsWithStatus,
   normalizeChangeRequestProcessStage,
@@ -35,7 +28,8 @@ import {
   resolveReportPeriodRange,
   sortChangeRequestsList,
   sortNewProductsList,
-  ST_PRODUCTION_STAGES,
+  ST_NEW_PRODUCT_SORT_OPTIONS,
+  ST_WORKFLOW_STEPS,
   type StChangeRequest,
   type StCustomerQuote,
   type StNewProductStatus,
@@ -51,22 +45,6 @@ function buildFullCompletedStatus(
     product_id: 'p-default',
     has_process_erp: true,
     process_erp_date: '2026-10-10',
-    has_stage_win: true,
-    stage_win_date: '2026-10-10',
-    has_stage_cut: true,
-    stage_cut_date: '2026-10-10',
-    has_stage_sol: true,
-    stage_sol_date: '2026-10-10',
-    has_stage_ass: true,
-    stage_ass_date: '2026-10-10',
-    has_stage_imp: true,
-    stage_imp_date: '2026-10-10',
-    has_stage_sol2: true,
-    stage_sol2_date: '2026-10-10',
-    has_stage_fin: true,
-    stage_fin_date: '2026-10-10',
-    has_signing: true,
-    signing_date: '2026-10-10',
     has_st: true,
     st_date: '2026-10-11',
     notes: null,
@@ -75,82 +53,17 @@ function buildFullCompletedStatus(
   };
 }
 
-describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP -> WIN..FIN -> Trình ký -> ST)', () => {
-  it('computes 5-component x 100% progress percentages (ERP 10% + 7 stages 70% + Signing 10% + ST 10% = 100%)', () => {
-    const empty = computeStagesProgress(null);
-    assert.equal(empty.completedCount, 0);
-    assert.equal(empty.totalCount, 7);
-    assert.equal(empty.percentage, 0);
-    assert.equal(empty.allCompleted, false);
-    assert.equal(empty.nextPendingStageKey, 'win');
-
-    const erpOnly = computeStagesProgress({
-      has_process_erp: true,
-      process_erp_date: '2026-10-10',
-    });
-    assert.equal(erpOnly.percentage, 10);
-
-    const fourOfSeven = computeStagesProgress({
-      has_stage_win: true,
-      has_stage_cut: true,
-      has_stage_sol: true,
-      has_stage_ass: true,
-      has_stage_imp: false,
-      has_stage_sol2: false,
-      has_stage_fin: false,
-    });
-    assert.equal(fourOfSeven.completedCount, 4);
-    assert.equal(fourOfSeven.percentage, 40);
-    assert.equal(fourOfSeven.allCompleted, false);
-    assert.equal(fourOfSeven.nextPendingStageKey, 'imp');
-
-    const waitingSigning = computeStagesProgress(
-      buildFullCompletedStatus({
-        has_signing: false,
-        signing_date: null,
-        has_st: false,
-        st_date: null,
-      })
-    );
-    assert.equal(waitingSigning.percentage, 80);
-
-    const waitingStWithoutDate = computeStagesProgress(
-      buildFullCompletedStatus({ has_st: true, st_date: null })
-    );
-    assert.equal(waitingStWithoutDate.percentage, 90);
-
-    const legacyDoneWithoutExplicitSigning = buildFullCompletedStatus({
-      has_signing: false,
-      signing_date: null,
-    });
-    assert.equal(hasEffectiveSigning(legacyDoneWithoutExplicitSigning), true);
-    assert.equal(computeStagesProgress(legacyDoneWithoutExplicitSigning).percentage, 100);
-
-    const allMilestones = computeStagesProgress(buildFullCompletedStatus());
-    assert.equal(allMilestones.completedCount, 7);
-    assert.equal(allMilestones.percentage, 100);
-    assert.equal(allMilestones.allCompleted, true);
-    assert.equal(allMilestones.nextPendingStageKey, null);
-  });
-
-  it('enforces completion rule: Quy trình ERP + all 7 stages + effective signing + ST with st_date', () => {
+describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)', () => {
+  it('enforces completion rule strictly: Quy trình ERP + ST with st_date', () => {
     assert.equal(isNewProductCompleted(null), false);
 
-    // Missing Quy trình ERP even if 7 stages + signing + ST are checked
+    // Missing Quy trình ERP even if ST + st_date are checked
     assert.equal(
       isNewProductCompleted(
         buildFullCompletedStatus({
           has_process_erp: false,
           process_erp_date: null,
         })
-      ),
-      false
-    );
-
-    // Missing 1 of 7 stages (FIN) even if Quy trình ERP + signing + ST are checked
-    assert.equal(
-      isNewProductCompleted(
-        buildFullCompletedStatus({ has_stage_fin: false, stage_fin_date: null })
       ),
       false
     );
@@ -169,26 +82,18 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
       false
     );
 
-    // All conditions satisfied -> Hoàn thành
+    // Both Quy trình ERP and ST with Ngày áp dụng -> Hoàn thành
     assert.equal(isNewProductCompleted(buildFullCompletedStatus()), true);
   });
 
-  it('identifies the exact waiting stage across process_erp, stages (WIN-FIN), signing, and st', () => {
+  it('identifies the exact 2 waiting steps across process_erp and st', () => {
+    assert.equal(ST_WORKFLOW_STEPS.length, 2);
     assert.equal(getPendingWorkflowStep(null)?.key, 'process_erp');
     assert.equal(getNewProductWaitingLabel(null), 'Chưa tạo Quy trình ERP');
 
     const step1Pending = buildFullCompletedStatus({
       has_process_erp: false,
       process_erp_date: null,
-      has_stage_win: false,
-      has_stage_cut: false,
-      has_stage_sol: false,
-      has_stage_ass: false,
-      has_stage_imp: false,
-      has_stage_sol2: false,
-      has_stage_fin: false,
-      has_signing: false,
-      signing_date: null,
       has_st: false,
       st_date: null,
     });
@@ -201,42 +106,25 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     const step2Pending = buildFullCompletedStatus({
       has_process_erp: true,
       process_erp_date: '2026-10-10',
-      has_stage_imp: false,
-      has_stage_sol2: false,
-      has_stage_fin: false,
-      has_signing: false,
-      signing_date: null,
       has_st: false,
       st_date: null,
     });
-    assert.equal(getPendingWorkflowStep(step2Pending)?.key, 'stages');
+    assert.equal(getPendingWorkflowStep(step2Pending)?.key, 'st');
     assert.equal(
       getNewProductWaitingLabel(step2Pending),
-      'Đang thực hiện công đoạn (WIN–FIN)'
+      'Đã có Quy trình ERP – đang chờ ST'
     );
 
-    const step3SigningPending = buildFullCompletedStatus({
-      has_signing: false,
-      signing_date: null,
-      has_st: false,
+    const step2WithoutStDate = buildFullCompletedStatus({
+      has_process_erp: true,
+      process_erp_date: '2026-10-10',
+      has_st: true,
       st_date: null,
     });
-    assert.equal(getPendingWorkflowStep(step3SigningPending)?.key, 'signing');
+    assert.equal(getPendingWorkflowStep(step2WithoutStDate)?.key, 'st');
     assert.equal(
-      getNewProductWaitingLabel(step3SigningPending),
-      'Đã xong 7 công đoạn – chờ trình ký'
-    );
-
-    const step4StPending = buildFullCompletedStatus({
-      has_signing: true,
-      signing_date: '2026-10-10',
-      has_st: false,
-      st_date: null,
-    });
-    assert.equal(getPendingWorkflowStep(step4StPending)?.key, 'st');
-    assert.equal(
-      getNewProductWaitingLabel(step4StPending),
-      'Đang trình ký – chờ ST'
+      getNewProductWaitingLabel(step2WithoutStDate),
+      'Đã có Quy trình ERP – đang chờ ST'
     );
 
     const done = buildFullCompletedStatus();
@@ -310,7 +198,7 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     assert.equal(yearMode.prevEnd, '2025-12-31');
   });
 
-  it('computes overview KPIs with 4-bucket pending counts, comparison rows, and Excel Sheet 1/Sheet 2 structure', () => {
+  it('computes overview KPIs with 2-bucket pending counts, comparison rows, and Excel Sheet 1/Sheet 2 structure', () => {
     const products: StProduct[] = [
       {
         id: 'p1',
@@ -367,28 +255,6 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
         created_at: '2026-10-18T02:00:00.000Z',
         updated_at: '2026-10-18T02:00:00.000Z',
       },
-      {
-        id: 'p6',
-        line_name: 'S Line',
-        customer_short_name: 'SAMSUNG',
-        product_name: 'Module F',
-        product_code: 'ST-006',
-        specification: '12x18mm',
-        image_url: null,
-        created_at: '2026-10-19T02:00:00.000Z',
-        updated_at: '2026-10-20T02:00:00.000Z',
-      },
-      {
-        id: 'p7',
-        line_name: 'S Line',
-        customer_short_name: 'SAMSUNG',
-        product_name: 'Module G',
-        product_code: 'ST-007',
-        specification: '14x22mm',
-        image_url: null,
-        created_at: '2026-10-21T02:00:00.000Z',
-        updated_at: '2026-10-22T02:00:00.000Z',
-      },
     ];
 
     const statuses: StNewProductStatus[] = [
@@ -409,8 +275,6 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
         product_id: 'p3',
         has_process_erp: true,
         process_erp_date: '2026-10-12',
-        has_signing: true,
-        signing_date: '2026-10-13',
         has_st: false,
         st_date: null,
         notes: 'Chờ ST tính định mức',
@@ -426,42 +290,6 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
         product_id: 'p5',
         has_process_erp: false,
         process_erp_date: null,
-        has_stage_win: false,
-        has_stage_cut: false,
-        has_stage_sol: false,
-        has_stage_ass: false,
-        has_stage_imp: false,
-        has_stage_sol2: false,
-        has_stage_fin: false,
-        has_signing: false,
-        signing_date: null,
-        has_st: false,
-        st_date: null,
-      }),
-      buildFullCompletedStatus({
-        id: 's6',
-        product_id: 'p6',
-        has_process_erp: true,
-        process_erp_date: '2026-10-20',
-        has_stage_win: true,
-        has_stage_cut: true,
-        has_stage_sol: true,
-        has_stage_ass: false,
-        has_stage_imp: false,
-        has_stage_sol2: false,
-        has_stage_fin: false,
-        has_signing: false,
-        signing_date: null,
-        has_st: false,
-        st_date: null,
-      }),
-      buildFullCompletedStatus({
-        id: 's7',
-        product_id: 'p7',
-        has_process_erp: true,
-        process_erp_date: '2026-10-21',
-        has_signing: false,
-        signing_date: null,
         has_st: false,
         st_date: null,
       }),
@@ -469,27 +297,18 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
 
     const productsWithStatus = mergeProductsWithStatus(products, statuses);
     assert.equal(productsWithStatus[0].isCompleted, true);
-    assert.equal(productsWithStatus[0].stageProgress.percentage, 100);
     assert.equal(productsWithStatus[0].completionDays, 10);
     assert.equal(productsWithStatus[1].completionDays, 20);
     assert.equal(productsWithStatus[2].currentWaitingStep, 'st');
     assert.equal(
       productsWithStatus[2].waitingLabel,
-      'Đang trình ký – chờ ST'
+      'Đã có Quy trình ERP – đang chờ ST'
     );
     assert.equal(productsWithStatus[4].currentWaitingStep, 'process_erp');
     assert.equal(
       productsWithStatus[4].waitingLabel,
       'Chưa tạo Quy trình ERP'
     );
-    assert.equal(productsWithStatus[5].currentWaitingStep, 'stages');
-    assert.equal(productsWithStatus[5].stageProgress.percentage, 40);
-    assert.equal(productsWithStatus[6].currentWaitingStep, 'signing');
-    assert.equal(
-      productsWithStatus[6].waitingLabel,
-      'Đã xong 7 công đoạn – chờ trình ký'
-    );
-    assert.equal(productsWithStatus[6].stageProgress.percentage, 80);
 
     const requests: StChangeRequest[] = [
       {
@@ -543,15 +362,13 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     assert.equal(metrics.completedInPeriodCount, 2);
     assert.equal(metrics.completedInPrevPeriodCount, 1);
     assert.equal(metrics.completedDelta, 1);
-    assert.equal(metrics.inProgressTotalCount, 4);
-    assert.equal(metrics.pendingStepCounts.length, 4);
+    assert.equal(metrics.inProgressTotalCount, 2);
+    assert.equal(metrics.pendingStepCounts.length, 2);
 
     const stepCountByKey = new Map(
       metrics.pendingStepCounts.map((s) => [s.stepKey, s])
     );
     assert.equal(stepCountByKey.get('process_erp')?.count, 1);
-    assert.equal(stepCountByKey.get('stages')?.count, 1);
-    assert.equal(stepCountByKey.get('signing')?.count, 1);
     assert.equal(stepCountByKey.get('st')?.count, 1);
 
     assert.equal(metrics.avgCompletionDaysInPeriod, 15);
@@ -595,24 +412,30 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
         if (typeof c.value === 'string') summaryTextValues.push(c.value);
       });
     });
+    assert.ok(summaryTextValues.includes('Hoàn thành'));
     assert.ok(summaryTextValues.includes('Chưa tạo Quy trình ERP'));
-    assert.ok(summaryTextValues.includes('Đang thực hiện công đoạn (WIN–FIN)'));
-    assert.ok(summaryTextValues.includes('Đã xong 7 công đoạn – chờ trình ký'));
-    assert.ok(summaryTextValues.includes('Đang trình ký – chờ ST'));
+    assert.ok(summaryTextValues.includes('Đã có Quy trình ERP – đang chờ ST'));
+    assert.equal(
+      summaryTextValues.includes('Đang thực hiện công đoạn (WIN–FIN)'),
+      false
+    );
+    assert.equal(
+      summaryTextValues.includes('Đã xong 7 công đoạn – chờ trình ký'),
+      false
+    );
 
     const productSheet = workbook.getWorksheet('Đơn giá mới');
     assert.ok(productSheet);
-    assert.equal(productSheet.columnCount, 19);
+    assert.equal(productSheet.columnCount, 15);
     const headers = productSheet.getRow(3).values as unknown[];
     assert.equal(headers[8], 'Quy trình ERP');
     assert.equal(headers[9], 'Ngày tạo QT');
-    assert.equal(headers[10], 'Công đoạn (WIN–FIN)');
-    assert.equal(headers[11], 'Đang trình ký');
-    assert.equal(headers[12], 'Ngày trình ký');
-    assert.equal(headers[13], 'ST');
-    assert.equal(headers[14], 'Ngày áp dụng');
-    assert.equal(headers[15], 'Tỷ lệ %');
-    assert.equal(headers[16], 'Hiện trạng');
+    assert.equal(headers[10], 'ST');
+    assert.equal(headers[11], 'Ngày áp dụng');
+    assert.equal(headers[12], 'Hiện trạng');
+    assert.equal(headers[13], 'Phân loại tiến độ');
+    assert.equal(headers[14], 'Số ngày hoàn thành');
+    assert.equal(headers[15], 'Ghi chú');
 
     const crSheet = workbook.getWorksheet('Phiếu yêu cầu');
     assert.ok(crSheet);
@@ -628,26 +451,10 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     assert.equal(crHeaders[12], 'Phiên bản áp dụng');
   });
 
-  it('normalizes native stage columns, hybrid signing notes, and [ST_STEPS_JSON] fallback cleanly', () => {
-    const encodedNotes = encodeStepsIntoNotes('Đang chờ công đoạn IMP', {
+  it('normalizes native, legacy has_process/has_unit_price, and [ST_STEPS_JSON] fallback cleanly', () => {
+    const encodedNotes = encodeStepsIntoNotes('Đang chờ ST', {
       has_process_erp: true,
       process_erp_date: '2026-11-21',
-      has_stage_win: true,
-      stage_win_date: '2026-11-21',
-      has_stage_cut: true,
-      stage_cut_date: '2026-11-22',
-      has_stage_sol: true,
-      stage_sol_date: '2026-11-23',
-      has_stage_ass: true,
-      stage_ass_date: '2026-11-24',
-      has_stage_imp: false,
-      stage_imp_date: null,
-      has_stage_sol2: false,
-      stage_sol2_date: null,
-      has_stage_fin: false,
-      stage_fin_date: null,
-      has_signing: false,
-      signing_date: null,
       has_st: false,
       st_date: null,
     });
@@ -661,56 +468,25 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     });
     assert.equal(normalized.has_process_erp, true);
     assert.equal(normalized.process_erp_date, '2026-11-21');
-    assert.equal(normalized.has_stage_win, true);
-    assert.equal(normalized.stage_ass_date, '2026-11-24');
-    assert.equal(normalized.has_stage_imp, false);
-    assert.equal(normalized.has_signing, false);
     assert.equal(normalized.has_st, false);
-    assert.equal(normalized.notes, 'Đang chờ công đoạn IMP');
+    assert.equal(normalized.notes, 'Đang chờ ST');
+    assert.equal(getPendingWorkflowStep(normalized)?.key, 'st');
 
-    const progress = computeStagesProgress(normalized);
-    assert.equal(progress.completedCount, 4);
-    assert.equal(progress.percentage, 50);
-    assert.equal(progress.nextPendingStageKey, 'imp');
-    assert.equal(getPendingWorkflowStep(normalized)?.key, 'stages');
-
-    // Hybrid case: native stage columns exist on row, but signing columns are stored in [ST_STEPS_JSON]
-    const hybridNotes = encodeStepsIntoNotes('Ghi chú trình ký', {
-      has_process_erp: true,
-      process_erp_date: '2026-11-20',
-      has_stage_win: true,
-      has_stage_cut: true,
-      has_stage_sol: true,
-      has_stage_ass: true,
-      has_stage_imp: true,
-      has_stage_sol2: true,
-      has_stage_fin: true,
-      has_signing: true,
-      signing_date: '2026-11-25',
-      has_st: false,
-      st_date: null,
-    });
-    const hybridNormalized = normalizeStNewProductStatusRow({
-      id: 'st-hybrid',
+    // Legacy row with has_process + has_unit_price + price_applied_at
+    const legacyCompleted = normalizeStNewProductStatusRow({
+      id: 'st-legacy-done',
       product_id: 'prod-3',
-      has_process_erp: true,
-      process_erp_date: '2026-11-20',
-      has_stage_win: true,
-      has_stage_cut: true,
-      has_stage_sol: true,
-      has_stage_ass: true,
-      has_stage_imp: true,
-      has_stage_sol2: true,
-      has_stage_fin: true,
-      has_st: false,
-      st_date: null,
-      notes: hybridNotes,
+      has_process: true,
+      process_created_at: '2026-11-20',
+      has_unit_price: true,
+      price_applied_at: '2026-11-25',
+      notes: 'Đã áp dụng sản xuất',
     });
-    assert.equal(hybridNormalized.has_signing, true);
-    assert.equal(hybridNormalized.signing_date, '2026-11-25');
-    assert.equal(hybridNormalized.notes, 'Ghi chú trình ký');
-    assert.equal(computeStagesProgress(hybridNormalized).percentage, 90);
-    assert.equal(getPendingWorkflowStep(hybridNormalized)?.key, 'st');
+    assert.equal(legacyCompleted.has_process_erp, true);
+    assert.equal(legacyCompleted.process_erp_date, '2026-11-20');
+    assert.equal(legacyCompleted.has_st, true);
+    assert.equal(legacyCompleted.st_date, '2026-11-25');
+    assert.equal(isNewProductCompleted(legacyCompleted), true);
   });
 
   it('normalizes Supabase rows and applies Realtime INSERT/UPDATE/DELETE cleanly', () => {
@@ -750,13 +526,6 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
           notes: encodeStepsIntoNotes('Done', {
             has_process_erp: true,
             process_erp_date: '2026-11-24',
-            has_stage_win: true,
-            has_stage_cut: true,
-            has_stage_sol: true,
-            has_stage_ass: true,
-            has_stage_imp: true,
-            has_stage_sol2: true,
-            has_stage_fin: true,
             has_st: true,
             st_date: '2026-11-25',
           }),
@@ -803,7 +572,12 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     assert.equal(reqs.length, 0);
   });
 
-  it('filters by Year/Month using process_erp_date with st_date fallback and sorts across all 6 modes', () => {
+  it('filters by Year/Month using process_erp_date with st_date fallback and sorts across the 4 modes', () => {
+    assert.deepEqual(
+      ST_NEW_PRODUCT_SORT_OPTIONS.map((o) => o.value),
+      ['process_erp_desc', 'process_erp_asc', 'st_date_desc', 'code_asc']
+    );
+
     const products: StProduct[] = [
       {
         id: 'pa',
@@ -841,7 +615,7 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     ];
 
     const statuses: StNewProductStatus[] = [
-      // pa: no process_erp_date, fallback to st_date 2026-08-15, 90% (0 + 70 + 10 signing + 10 ST)
+      // pa: no process_erp_date, fallback to st_date 2026-08-15
       buildFullCompletedStatus({
         id: 'sa',
         product_id: 'pa',
@@ -849,40 +623,21 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
         process_erp_date: null,
         st_date: '2026-08-15',
       }),
-      // pb: process_erp_date 2026-11-20, 40% (10 ERP + WIN+CUT+SOL 30), no signing/ST
+      // pb: process_erp_date 2026-11-20, no st_date
       buildFullCompletedStatus({
         id: 'sb',
         product_id: 'pb',
         has_process_erp: true,
         process_erp_date: '2026-11-20',
-        has_stage_win: true,
-        has_stage_cut: true,
-        has_stage_sol: true,
-        stage_sol_date: '2026-11-20',
-        has_stage_ass: false,
-        has_stage_imp: false,
-        has_stage_sol2: false,
-        has_stage_fin: false,
-        has_signing: false,
-        signing_date: null,
         has_st: false,
         st_date: null,
       }),
-      // pc: process_erp_date 2025-12-10, 30% (10 ERP + 0 + 10 effective signing + 10 ST), st_date 2026-01-05
+      // pc: process_erp_date 2025-12-10, st_date 2026-01-05 (Completed)
       buildFullCompletedStatus({
         id: 'sc',
         product_id: 'pc',
         has_process_erp: true,
         process_erp_date: '2025-12-10',
-        has_stage_win: false,
-        has_stage_cut: false,
-        has_stage_sol: false,
-        has_stage_ass: false,
-        has_stage_imp: false,
-        has_stage_sol2: false,
-        has_stage_fin: false,
-        has_signing: false,
-        signing_date: null,
         has_st: true,
         st_date: '2026-01-05',
       }),
@@ -939,18 +694,6 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
       ['CODE-B', 'CODE-C', 'CODE-A']
     );
     assert.deepEqual(
-      sortNewProductsList(merged, 'progress_desc').map(
-        (x) => x.product.product_code
-      ),
-      ['CODE-B', 'CODE-A', 'CODE-C']
-    );
-    assert.deepEqual(
-      sortNewProductsList(merged, 'progress_asc').map(
-        (x) => x.product.product_code
-      ),
-      ['CODE-C', 'CODE-A', 'CODE-B']
-    );
-    assert.deepEqual(
       sortNewProductsList(merged, 'code_asc').map(
         (x) => x.product.product_code
       ),
@@ -958,195 +701,85 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     );
   });
 
-  it('single-stage modal helpers pre-fill uncompleted stages, preserve sibling fields, and format tooltips', () => {
-    const winStage = ST_PRODUCTION_STAGES[0];
-    const solStage = ST_PRODUCTION_STAGES[2];
+  it('computes Saturday-Friday week options and filters by weekRange accurately across month boundaries', () => {
+    assert.deepEqual(getStNewProductWeekOptions('ALL', '12'), []);
+    const all2026 = getStNewProductWeekOptions('2026', 'ALL');
+    assert.ok(all2026.length >= 52);
+    assert.equal(all2026[0].startDate, '2026-01-03');
+    assert.equal(all2026[0].endDate, '2026-01-09');
 
-    assert.equal(
-      formatStageBadgeTooltip(winStage, false, null, true),
-      'WINDING (WIN) - Đang chờ'
-    );
-    assert.equal(
-      formatStageBadgeTooltip(solStage, true, '2026-11-26', false),
-      'SOLDER (SOL) - Hoàn thành: 26/11/2026'
-    );
+    const decWeeks = getStNewProductWeekOptions('2026', '12');
+    assert.equal(decWeeks.length, 5);
+    assert.equal(decWeeks[0].label, 'Tuần 1 (28/11 – 04/12)');
+    assert.equal(decWeeks[0].startDate, '2026-11-28');
+    assert.equal(decWeeks[0].endDate, '2026-12-04');
+    assert.equal(decWeeks[1].label, 'Tuần 2 (05/12 – 11/12)');
+    assert.equal(decWeeks[4].label, 'Tuần 5 (26/12 – 01/01)');
+    assert.equal(decWeeks[4].endDate, '2027-01-01');
 
-    const product: StProduct = {
-      id: 'p-single',
-      line_name: 'S',
-      customer_short_name: 'KH',
-      product_name: 'SP Single',
-      product_code: 'ST-SINGLE',
-      specification: 'SPEC-1',
-      image_url: null,
-      created_at: '2026-11-20T00:00:00Z',
-      updated_at: '2026-11-20T00:00:00Z',
-    };
-    const partialStatus = buildFullCompletedStatus({
-      id: 'st-single',
-      product_id: 'p-single',
-      has_process_erp: true,
-      process_erp_date: '2026-11-20',
-      has_stage_win: true,
-      stage_win_date: '2026-11-21',
-      has_stage_cut: false,
-      stage_cut_date: null,
-      has_stage_sol: false,
-      stage_sol_date: null,
-      has_stage_ass: false,
-      stage_ass_date: null,
-      has_stage_imp: false,
-      stage_imp_date: null,
-      has_stage_sol2: false,
-      stage_sol2_date: null,
-      has_stage_fin: false,
-      stage_fin_date: null,
-      has_signing: false,
-      signing_date: null,
-      has_st: false,
-      st_date: null,
-      notes: 'Giữ nguyên ghi chú',
-    });
-
-    const uncompletedInit = buildSingleStageInitialState(
-      partialStatus,
-      solStage,
-      '2026-11-26'
-    );
-    assert.deepEqual(uncompletedInit, { done: true, date: '2026-11-26' });
-
-    const completedInit = buildSingleStageInitialState(
-      partialStatus,
-      winStage,
-      '2026-11-26'
-    );
-    assert.deepEqual(completedInit, { done: true, date: '2026-11-21' });
-
-    const [item] = mergeProductsWithStatus([product], [partialStatus]);
-    const saveSolPayload = buildSingleStageStatusPayload(
-      item,
-      solStage,
-      true,
-      '2026-11-26',
-      '2026-11-26'
-    );
-    assert.equal(saveSolPayload.has_stage_win, true);
-    assert.equal(saveSolPayload.stage_win_date, '2026-11-21');
-    assert.equal(saveSolPayload.has_stage_sol, true);
-    assert.equal(saveSolPayload.stage_sol_date, '2026-11-26');
-    assert.equal(saveSolPayload.notes, 'Giữ nguyên ghi chú');
-    assert.equal(
-      computeStagesProgress({
-        ...saveSolPayload,
-        id: saveSolPayload.id || undefined,
-      }).percentage,
-      30
-    );
-
-    const clearWinPayload = buildSingleStageStatusPayload(
-      item,
-      winStage,
-      false,
-      '',
-      '2026-11-26'
-    );
-    assert.equal(clearWinPayload.has_stage_win, false);
-    assert.equal(clearWinPayload.stage_win_date, null);
-  });
-
-  it('signing display and mini-modal helpers handle done, waiting, pending, and preserve sibling fields', () => {
-    assert.deepEqual(getSigningDisplayState(null, false), {
-      state: 'pending',
-      tooltip: 'Chưa tới bước trình ký (Bấm để cập nhật nhanh)',
-    });
-    assert.deepEqual(getSigningDisplayState(null, true), {
-      state: 'waiting',
-      tooltip: 'Chờ tạo file & trình ký',
-    });
-    assert.deepEqual(
-      getSigningDisplayState(
-        buildFullCompletedStatus({
-          has_signing: true,
-          signing_date: '2026-11-26',
-          has_st: false,
-          st_date: null,
-        }),
-        true
-      ),
+    const products: StProduct[] = [
       {
-        state: 'done',
-        tooltip: 'Đã trình ký: 26/11/2026',
-      }
-    );
-    assert.deepEqual(
-      getSigningDisplayState(
-        buildFullCompletedStatus({
-          has_signing: false,
-          signing_date: null,
-          has_st: true,
-          st_date: '2026-11-27',
-        }),
-        true
-      ),
+        id: 'pw1',
+        line_name: '',
+        customer_short_name: '',
+        product_name: 'SP W1 Sat',
+        product_code: 'W1-SAT',
+        specification: '',
+        image_url: null,
+        created_at: '2026-11-28T01:00:00Z',
+        updated_at: '2026-11-28T01:00:00Z',
+      },
       {
-        state: 'done',
-        tooltip: 'Đã áp dụng ST (hoàn thành trình ký)',
-      }
-    );
+        id: 'pw2',
+        line_name: 'S',
+        customer_short_name: 'LG',
+        product_name: 'SP W2',
+        product_code: 'W2-MON',
+        specification: 'Spec',
+        image_url: null,
+        created_at: '2026-12-07T01:00:00Z',
+        updated_at: '2026-12-07T01:00:00Z',
+      },
+    ];
+    const statuses: StNewProductStatus[] = [
+      buildFullCompletedStatus({
+        id: 'sw1',
+        product_id: 'pw1',
+        has_process_erp: true,
+        process_erp_date: '2026-11-28',
+        has_st: false,
+        st_date: null,
+      }),
+      buildFullCompletedStatus({
+        id: 'sw2',
+        product_id: 'pw2',
+        has_process_erp: true,
+        process_erp_date: '2026-12-07',
+        has_st: true,
+        st_date: '2026-12-08',
+      }),
+    ];
+    const merged = mergeProductsWithStatus(products, statuses);
 
-    const product: StProduct = {
-      id: 'p-sign',
-      line_name: 'S',
-      customer_short_name: 'KH',
-      product_name: 'SP Signing',
-      product_code: 'ST-SIGN',
-      specification: 'SPEC-SIGN',
-      image_url: null,
-      created_at: '2026-11-20T00:00:00Z',
-      updated_at: '2026-11-20T00:00:00Z',
-    };
-    const waitingSigningStatus = buildFullCompletedStatus({
-      id: 'st-sign',
-      product_id: 'p-sign',
-      has_signing: false,
-      signing_date: null,
-      has_st: false,
-      st_date: null,
-      notes: 'Chờ ký duyệt',
+    const week1Filtered = filterNewProductsList(merged, {
+      yearFilter: '2026',
+      monthFilter: '12',
+      weekRange: { startDate: decWeeks[0].startDate, endDate: decWeeks[0].endDate },
     });
-
     assert.deepEqual(
-      buildSigningInitialState(waitingSigningStatus, '2026-11-27'),
-      { done: true, date: '2026-11-27' }
+      week1Filtered.map((x) => x.product.product_code),
+      ['W1-SAT']
     );
 
-    const [item] = mergeProductsWithStatus([product], [waitingSigningStatus]);
-    const saveSigningPayload = buildSigningStatusPayload(
-      item,
-      true,
-      '2026-11-27',
-      '2026-11-27'
+    const week2Filtered = filterNewProductsList(merged, {
+      yearFilter: '2026',
+      monthFilter: '12',
+      weekRange: { startDate: decWeeks[1].startDate, endDate: decWeeks[1].endDate },
+    });
+    assert.deepEqual(
+      week2Filtered.map((x) => x.product.product_code),
+      ['W2-MON']
     );
-    assert.equal(saveSigningPayload.has_signing, true);
-    assert.equal(saveSigningPayload.signing_date, '2026-11-27');
-    assert.equal(saveSigningPayload.has_stage_fin, true);
-    assert.equal(saveSigningPayload.notes, 'Chờ ký duyệt');
-    assert.equal(
-      computeStagesProgress({
-        ...saveSigningPayload,
-        id: saveSigningPayload.id || undefined,
-      }).percentage,
-      90
-    );
-
-    const clearSigningPayload = buildSigningStatusPayload(
-      item,
-      false,
-      '',
-      '2026-11-27'
-    );
-    assert.equal(clearSigningPayload.has_signing, false);
-    assert.equal(clearSigningPayload.signing_date, null);
   });
 
   it('normalizes change request stages/statuses, generates request codes, counts sheets, filters and sorts cleanly', () => {
@@ -1268,6 +901,3 @@ describe('stWorkLogic 7-stage & signing/ST workflow calculations (Quy trình ERP
     );
   });
 });
-
-
-

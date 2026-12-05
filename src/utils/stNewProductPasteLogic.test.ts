@@ -5,7 +5,7 @@ import {
   parsePasteDateToIso,
   parsePastedNewProductLines,
 } from './stNewProductPasteLogic';
-import { computeStagesProgress, StProductWithStatus } from './stWorkLogic';
+import { StProductWithStatus } from './stWorkLogic';
 
 function makeExistingItem(
   id: string,
@@ -53,7 +53,6 @@ function makeExistingItem(
       notes: 'Old note',
       updated_at: '2026-01-10T00:00:00.000Z',
     },
-    stageProgress: computeStagesProgress(null),
     isCompleted: false,
     currentWaitingStep: 'process_erp',
     waitingLabel: 'Chờ Quy trình ERP',
@@ -143,3 +142,20 @@ test('parsePastedNewProductLines filters A1 vs A2+, matches existing catalog pro
   assert.equal(row6.status, 'invalid');
   assert.match(row6.skipOrErrorReason || '', /Ngày không hợp lệ/);
 });
+
+test('parsePastedNewProductLines allows blank default Line and Customer for new A1 catalog rows', () => {
+  const result = parsePastedNewProductLines('BLANK-01\tChoke Blank\tA1\t05-12-2026', {
+    existingItems: [],
+    defaultLineName: '',
+    defaultCustomerShortName: '',
+  });
+
+  assert.equal(result.summary.validA1Count, 1);
+  assert.equal(result.summary.invalidCount, 0);
+  assert.equal(result.summary.newCatalogCount, 1);
+  assert.equal(result.rows[0].status, 'valid_a1');
+  assert.equal(result.rows[0].lineName, '');
+  assert.equal(result.rows[0].customerShortName, '');
+  assert.equal(result.rows[0].isoDate, '2026-12-05');
+});
+

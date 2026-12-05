@@ -43,8 +43,8 @@ export interface ParsePastedNewProductsResult {
 
 export interface ParsePastedNewProductsOptions {
   existingItems: StProductWithStatus[];
-  defaultLineName: string;
-  defaultCustomerShortName: string;
+  defaultLineName?: string;
+  defaultCustomerShortName?: string;
 }
 
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
@@ -195,9 +195,6 @@ export function parsePastedNewProductLines(
     } else if (!existsInCatalog && !rawDescription) {
       status = 'invalid';
       skipOrErrorReason = 'Mã mới thiếu Tên hàng / Quy cách (Cột 2)';
-    } else if (!existsInCatalog && (!lineName || !customerShortName)) {
-      status = 'invalid';
-      skipOrErrorReason = 'Vui lòng chọn Line và Khách hàng mặc định cho mã mới';
     }
 
     if (status === 'valid_a1') {

@@ -116,9 +116,6 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
     title: string;
   } | null>(null);
 
-  const effectiveNewLine = newProdLine || lines[0]?.name || '';
-  const effectiveNewCustomer = newProdCustomer || customers[0]?.short_name || '';
-
   const lineNames = useMemo(() => {
     const set = new Set<string>(lines.map((l) => l.name));
     products.forEach((p) => {
@@ -217,18 +214,6 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
 
   const handleAddProduct = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!effectiveNewLine) {
-      const msg = 'Vui lòng chọn hoặc nhấn "+" để thêm Line sản xuất.';
-      setCreateModalError(msg);
-      onShowToast?.(msg);
-      return;
-    }
-    if (!effectiveNewCustomer) {
-      const msg = 'Vui lòng chọn hoặc nhấn "+" để thêm Khách hàng.';
-      setCreateModalError(msg);
-      onShowToast?.(msg);
-      return;
-    }
     if (!newProdCode.trim() || !newProdName.trim()) {
       const msg = 'Vui lòng nhập đầy đủ Mã hàng và Tên hàng.';
       setCreateModalError(msg);
@@ -240,8 +225,8 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
     setIsAddingProduct(true);
     try {
       const { product, syncedLines, syncedCustomers } = await createStProduct({
-        line_name: effectiveNewLine,
-        customer_short_name: effectiveNewCustomer,
+        line_name: newProdLine.trim(),
+        customer_short_name: newProdCustomer.trim(),
         product_name: newProdName.trim(),
         product_code: newProdCode.trim(),
         specification: newProdSpec.trim(),
@@ -341,10 +326,8 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProduct) return;
-    if (!editLine || !editCustomer || !editCode.trim() || !editName.trim()) {
-      onShowToast?.(
-        'Line, Khách hàng, Mã hàng và Tên hàng không được để trống.'
-      );
+    if (!editCode.trim() || !editName.trim()) {
+      onShowToast?.('Mã hàng và Tên hàng không được để trống.');
       return;
     }
 
@@ -701,15 +684,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
                 </div>
               )}
 
-              {/* Hàng 1: Line sản xuất * & Khách hàng * */}
+              {/* Hàng 1: Line sản xuất & Khách hàng (tùy chọn) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Line sản xuất <span className="text-rose-500">*</span>
+                    Line sản xuất
                   </label>
                   <div className="flex items-center gap-1.5">
                     <select
-                      value={effectiveNewLine}
+                      value={newProdLine}
                       onChange={(e) => {
                         setNewProdLine(e.target.value);
                         if (createModalError) setCreateModalError('');
@@ -717,15 +700,12 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
                       aria-label="Chọn Line sản xuất"
                       className="flex-1 min-w-0 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
                     >
-                      {lines.length === 0 ? (
-                        <option value="">-- Chưa có Line --</option>
-                      ) : (
-                        lines.map((l) => (
-                          <option key={l.id} value={l.name}>
-                            {l.name}
-                          </option>
-                        ))
-                      )}
+                      <option value="">-- Chưa chọn --</option>
+                      {lines.map((l) => (
+                        <option key={l.id} value={l.name}>
+                          {l.name}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="button"
@@ -742,11 +722,11 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Khách hàng <span className="text-rose-500">*</span>
+                    Khách hàng
                   </label>
                   <div className="flex items-center gap-1.5">
                     <select
-                      value={effectiveNewCustomer}
+                      value={newProdCustomer}
                       onChange={(e) => {
                         setNewProdCustomer(e.target.value);
                         if (createModalError) setCreateModalError('');
@@ -754,15 +734,12 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
                       aria-label="Chọn Khách hàng"
                       className="flex-1 min-w-0 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
                     >
-                      {customers.length === 0 ? (
-                        <option value="">-- Chưa có KH --</option>
-                      ) : (
-                        customers.map((c) => (
-                          <option key={c.id} value={c.short_name}>
-                            {c.short_name}
-                          </option>
-                        ))
-                      )}
+                      <option value="">-- Chưa chọn --</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.short_name}>
+                          {c.short_name}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="button"
@@ -1249,13 +1226,14 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Line sản xuất <span className="text-rose-500">*</span>
+                    Line sản xuất
                   </label>
                   <select
                     value={editLine}
                     onChange={(e) => setEditLine(e.target.value)}
                     className="w-full h-9 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
                   >
+                    <option value="">-- Chưa chọn --</option>
                     {lineNames.map((name) => (
                       <option key={name} value={name}>
                         {name}
@@ -1266,13 +1244,14 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
 
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Khách hàng <span className="text-rose-500">*</span>
+                    Khách hàng
                   </label>
                   <select
                     value={editCustomer}
                     onChange={(e) => setEditCustomer(e.target.value)}
                     className="w-full h-9 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
                   >
+                    <option value="">-- Chưa chọn --</option>
                     {customerNames.map((name) => (
                       <option key={name} value={name}>
                         {name}

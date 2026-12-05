@@ -97,23 +97,14 @@ export const StReportTab: React.FC<StReportTabProps> = ({
     const waitingProcessErp = productsWithStatus.filter(
       (p) => !p.isCompleted && p.currentWaitingStep === 'process_erp'
     ).length;
-    const waitingStages = productsWithStatus.filter(
-      (p) => !p.isCompleted && p.currentWaitingStep === 'stages'
-    ).length;
-    const waitingSigning = productsWithStatus.filter(
-      (p) => !p.isCompleted && p.currentWaitingStep === 'signing'
-    ).length;
     const waitingSt = productsWithStatus.filter(
       (p) => !p.isCompleted && p.currentWaitingStep === 'st'
     ).length;
     return {
       total: productsWithStatus.length,
       completed,
-      inProgress:
-        waitingProcessErp + waitingStages + waitingSigning + waitingSt,
+      inProgress: waitingProcessErp + waitingSt,
       waitingProcessErp,
-      waitingStages,
-      waitingSigning,
       waitingSt,
     };
   }, [productsWithStatus]);
@@ -373,7 +364,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
             </div>
 
             {/* Live New-Product Pipeline Breakdown */}
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
               <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-600">
                   Hoàn thành
@@ -392,7 +383,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               </div>
               <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-700">
-                  Chưa tạo QT ERP
+                  Chưa tạo Quy trình ERP
                 </span>
                 <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
                   {formatNumberVN(liveProductBreakdown.waitingProcessErp)}
@@ -400,23 +391,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               </div>
               <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-700">
-                  Đang làm CĐ (WIN–FIN)
-                </span>
-                <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
-                  {formatNumberVN(liveProductBreakdown.waitingStages)}
-                </span>
-              </div>
-              <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700">
-                  Chờ trình ký
-                </span>
-                <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
-                  {formatNumberVN(liveProductBreakdown.waitingSigning)}
-                </span>
-              </div>
-              <div className="bg-white border border-amber-200/80 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-700">
-                  Chờ ST / Ngày áp dụng
+                  Đã có Quy trình ERP – đang chờ ST
                 </span>
                 <span className="font-mono text-sm font-bold text-amber-700 tabular-nums">
                   {formatNumberVN(liveProductBreakdown.waitingSt)}

@@ -206,6 +206,12 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     [handleStatusUpdated]
   );
 
+  const handleProductUpdated = useCallback((updated: StProduct) => {
+    setProducts((prev) =>
+      prev.map((p) => (p.id === updated.id ? updated : p))
+    );
+  }, []);
+
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col bg-slate-50 overflow-hidden">
       {/* Main Sub-Tab Body */}
@@ -264,6 +270,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             }
             onStatusUpdated={handleStatusUpdated}
             onProductAndStatusCreated={handleProductAndStatusCreated}
+            onProductUpdated={handleProductUpdated}
             onLinesAndCustomersSynced={handleLinesAndCustomersSynced}
             onRefresh={() => loadSnapshot(true)}
             onNavigateToCatalog={() => handleSelectTab('products_catalog')}

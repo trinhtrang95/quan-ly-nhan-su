@@ -1,13 +1,9 @@
 import * as XLSX from 'xlsx';
 import {
-  computeStagesProgress,
   formatStDateVN,
-  getLocalIsoDateToday,
   isNewProductCompleted,
-  ST_PRODUCTION_STAGES,
   StNewProductStatus,
   StProductWithStatus,
-  StStageKey,
 } from './stWorkLogic';
 import {
   normalizeCellText,
@@ -17,27 +13,10 @@ import {
 export const ST_PROGRESS_IMPORT_HEADERS = [
   'Mã hàng',
   'Ngày tạo QT (dd/mm/yyyy)',
-  'WIN',
-  'CUT',
-  'SOL',
-  'ASS',
-  'IMP',
-  'SOL2',
-  'FIN',
   'Ngày áp dụng (dd/mm/yyyy)',
 ] as const;
 
-type ProgressColumnKey =
-  | 'product_code'
-  | 'process_erp_date'
-  | 'win'
-  | 'cut'
-  | 'sol'
-  | 'ass'
-  | 'imp'
-  | 'sol2'
-  | 'fin'
-  | 'st_date';
+type ProgressColumnKey = 'product_code' | 'process_erp_date' | 'st_date';
 
 const PROGRESS_HEADER_ALIAS_MAP: Record<string, ProgressColumnKey> = {
   mahang: 'product_code',
@@ -53,36 +32,6 @@ const PROGRESS_HEADER_ALIAS_MAP: Record<string, ProgressColumnKey> = {
   quytrinherp: 'process_erp_date',
   ngayqterp: 'process_erp_date',
   processerpdate: 'process_erp_date',
-
-  win: 'win',
-  winding: 'win',
-  winwinding: 'win',
-
-  cut: 'cut',
-  cutting: 'cut',
-  cutcutting: 'cut',
-
-  sol: 'sol',
-  solder: 'sol',
-  solsolder: 'sol',
-  sol1: 'sol',
-
-  ass: 'ass',
-  assembly: 'ass',
-  assassembly: 'ass',
-
-  imp: 'imp',
-  impregnation: 'imp',
-  impimpregnation: 'imp',
-
-  sol2: 'sol2',
-  solder2: 'sol2',
-  sol2solder2: 'sol2',
-
-  fin: 'fin',
-  final: 'fin',
-  finalcheck: 'fin',
-  finfinalcheck: 'fin',
 
   ngayapdung: 'st_date',
   ngayapdungddmmyyyy: 'st_date',
@@ -212,89 +161,11 @@ export function parseSpreadsheetDateCell(raw: unknown): {
   return { iso: null, invalid: true };
 }
 
-const FALSY_STAGE_TOKENS = new Set([
-  '',
-  '-',
-  '—',
-  '0',
-  'false',
-  'no',
-  'n',
-  'chua',
-  'chưa',
-  'chua xong',
-  'chưa xong',
-]);
-
-const TRUTHY_STAGE_TOKENS = new Set([
-  'x',
-  'v',
-  '✓',
-  '✔',
-  '1',
-  'true',
-  'yes',
-  'y',
-  'ok',
-  'co',
-  'có',
-  'done',
-  'hoan thanh',
-  'hoàn thành',
-]);
-
-export function parseStageCellValue(
-  raw: unknown,
-  fallbackIsoDate: string = getLocalIsoDateToday()
-): { done: boolean; date: string | null; invalid: boolean } {
-  if (raw === null || raw === undefined) {
-    return { done: false, date: null, invalid: false };
-  }
-
-  if (typeof raw === 'boolean') {
-    return raw
-      ? { done: true, date: fallbackIsoDate, invalid: false }
-      : { done: false, date: null, invalid: false };
-  }
-
-  if (raw instanceof Date) {
-    const parsed = parseSpreadsheetDateCell(raw);
-    return parsed.iso
-      ? { done: true, date: parsed.iso, invalid: false }
-      : { done: false, date: null, invalid: true };
-  }
-
-  if (typeof raw === 'number') {
-    if (raw === 0) return { done: false, date: null, invalid: false };
-    if (raw === 1) return { done: true, date: fallbackIsoDate, invalid: false };
-    const parsed = parseSpreadsheetDateCell(raw);
-    if (parsed.iso) return { done: true, date: parsed.iso, invalid: false };
-    return { done: false, date: null, invalid: true };
-  }
-
-  const text = normalizeCellText(raw);
-  const lower = text.toLowerCase();
-  if (FALSY_STAGE_TOKENS.has(lower)) {
-    return { done: false, date: null, invalid: false };
-  }
-  if (TRUTHY_STAGE_TOKENS.has(lower)) {
-    return { done: true, date: fallbackIsoDate, invalid: false };
-  }
-
-  const parsedDate = parseSpreadsheetDateCell(text);
-  if (parsedDate.iso) {
-    return { done: true, date: parsedDate.iso, invalid: false };
-  }
-
-  return { done: false, date: null, invalid: true };
-}
-
 export interface RawImportedProgressRow {
   rowNumber: number;
   product_code: string;
   process_erp_raw: unknown;
   st_date_raw: unknown;
-  stages_raw: Record<StStageKey, unknown>;
 }
 
 export interface ParsedProgressWorkbookResult {
@@ -309,9 +180,6 @@ export interface StProgressImportPreviewRow {
   matchedItem: StProductWithStatus | null;
   has_process_erp: boolean;
   process_erp_date: string | null;
-  stages: Record<StStageKey, { done: boolean; date: string | null }>;
-  stagePercentage: number;
-  stageCompletedCount: number;
   has_st: boolean;
   st_date: string | null;
   willBeCompleted: boolean;
@@ -322,15 +190,6 @@ export interface StProgressImportPreviewRow {
 export function buildSampleProgressExcelArrayBuffer(
   productsWithStatus: StProductWithStatus[] = []
 ): ArrayBuffer {
-  const formatStageExport = (
-    done: boolean | undefined,
-    date: string | null | undefined
-  ): string => {
-    if (!done) return '';
-    const formatted = formatStDateVN(date);
-    return formatted !== '—' ? formatted : 'x';
-  };
-
   const dataRows: string[][] =
     productsWithStatus.length > 0
       ? productsWithStatus.map((item) => {
@@ -342,41 +201,12 @@ export function buildSampleProgressExcelArrayBuffer(
           return [
             item.product.product_code,
             erpStr !== '—' ? erpStr : '',
-            formatStageExport(st?.has_stage_win, st?.stage_win_date),
-            formatStageExport(st?.has_stage_cut, st?.stage_cut_date),
-            formatStageExport(st?.has_stage_sol, st?.stage_sol_date),
-            formatStageExport(st?.has_stage_ass, st?.stage_ass_date),
-            formatStageExport(st?.has_stage_imp, st?.stage_imp_date),
-            formatStageExport(st?.has_stage_sol2, st?.stage_sol2_date),
-            formatStageExport(st?.has_stage_fin, st?.stage_fin_date),
             stStr !== '—' ? stStr : '',
           ];
         })
       : [
-          [
-            '1421189-A70',
-            '23/11/2026',
-            '24/11/2026',
-            '24/11/2026',
-            '25/11/2026',
-            'x',
-            '',
-            '',
-            '',
-            '',
-          ],
-          [
-            '20007921',
-            '20/11/2026',
-            '21/11/2026',
-            '21/11/2026',
-            '22/11/2026',
-            '22/11/2026',
-            '23/11/2026',
-            '24/11/2026',
-            '25/11/2026',
-            '26/11/2026',
-          ],
+          ['1421189-A70', '23/11/2026', ''],
+          ['20007921', '20/11/2026', '26/11/2026'],
         ];
 
   const sheetData: string[][] = [
@@ -384,18 +214,7 @@ export function buildSampleProgressExcelArrayBuffer(
     ...dataRows,
   ];
   const worksheet = XLSX.utils.aoa_to_sheet(sheetData);
-  worksheet['!cols'] = [
-    { wch: 20 },
-    { wch: 24 },
-    { wch: 13 },
-    { wch: 13 },
-    { wch: 13 },
-    { wch: 13 },
-    { wch: 13 },
-    { wch: 13 },
-    { wch: 13 },
-    { wch: 24 },
-  ];
+  worksheet['!cols'] = [{ wch: 22 }, { wch: 26 }, { wch: 26 }];
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'TienDoDonGiaMoi');
   const out = XLSX.write(workbook, {
@@ -508,21 +327,11 @@ export function parseProgressSpreadsheetBuffer(
     const product_code = normalizeCellText(readRaw(rowArr, 'product_code'));
     const process_erp_raw = readRaw(rowArr, 'process_erp_date');
     const st_date_raw = readRaw(rowArr, 'st_date');
-    const stages_raw: Record<StStageKey, unknown> = {
-      win: readRaw(rowArr, 'win'),
-      cut: readRaw(rowArr, 'cut'),
-      sol: readRaw(rowArr, 'sol'),
-      ass: readRaw(rowArr, 'ass'),
-      imp: readRaw(rowArr, 'imp'),
-      sol2: readRaw(rowArr, 'sol2'),
-      fin: readRaw(rowArr, 'fin'),
-    };
 
     const hasAnyValue = Boolean(
       product_code ||
         normalizeCellText(process_erp_raw) ||
-        normalizeCellText(st_date_raw) ||
-        Object.values(stages_raw).some((v) => normalizeCellText(v))
+        normalizeCellText(st_date_raw)
     );
     if (!hasAnyValue) continue;
 
@@ -531,7 +340,6 @@ export function parseProgressSpreadsheetBuffer(
       product_code,
       process_erp_raw,
       st_date_raw,
-      stages_raw,
     });
   }
 
@@ -544,8 +352,7 @@ export function parseProgressSpreadsheetBuffer(
 
 export function validateImportedProgressRows(
   rawRows: RawImportedProgressRow[],
-  productsWithStatus: StProductWithStatus[],
-  referenceTodayIso: string = getLocalIsoDateToday()
+  productsWithStatus: StProductWithStatus[]
 ): StProgressImportPreviewRow[] {
   const itemByCode = new Map<string, StProductWithStatus>();
   for (const item of productsWithStatus) {
@@ -558,16 +365,6 @@ export function validateImportedProgressRows(
   const seenInFile = new Map<string, number>();
 
   return rawRows.map((row) => {
-    const emptyStages: Record<StStageKey, { done: boolean; date: string | null }> = {
-      win: { done: false, date: null },
-      cut: { done: false, date: null },
-      sol: { done: false, date: null },
-      ass: { done: false, date: null },
-      imp: { done: false, date: null },
-      sol2: { done: false, date: null },
-      fin: { done: false, date: null },
-    };
-
     if (!row.product_code) {
       return {
         rowNumber: row.rowNumber,
@@ -575,9 +372,6 @@ export function validateImportedProgressRows(
         matchedItem: null,
         has_process_erp: false,
         process_erp_date: null,
-        stages: emptyStages,
-        stagePercentage: 0,
-        stageCompletedCount: 0,
         has_st: false,
         st_date: null,
         willBeCompleted: false,
@@ -595,9 +389,6 @@ export function validateImportedProgressRows(
         matchedItem: null,
         has_process_erp: false,
         process_erp_date: null,
-        stages: emptyStages,
-        stagePercentage: 0,
-        stageCompletedCount: 0,
         has_st: false,
         st_date: null,
         willBeCompleted: false,
@@ -615,9 +406,6 @@ export function validateImportedProgressRows(
         matchedItem: null,
         has_process_erp: false,
         process_erp_date: null,
-        stages: emptyStages,
-        stagePercentage: 0,
-        stageCompletedCount: 0,
         has_st: false,
         st_date: null,
         willBeCompleted: false,
@@ -637,52 +425,13 @@ export function validateImportedProgressRows(
       errors.push('Ngày áp dụng không đúng định dạng dd/mm/yyyy');
     }
 
-    const stages: Record<StStageKey, { done: boolean; date: string | null }> = {
-      ...emptyStages,
-    };
-    const invalidStages: string[] = [];
-    for (const stage of ST_PRODUCTION_STAGES) {
-      const parsedStage = parseStageCellValue(
-        row.stages_raw[stage.key],
-        referenceTodayIso
-      );
-      if (parsedStage.invalid) {
-        invalidStages.push(stage.code);
-      } else {
-        stages[stage.key] = {
-          done: parsedStage.done,
-          date: parsedStage.date,
-        };
-      }
-    }
-    if (invalidStages.length > 0) {
-      errors.push(
-        `Giá trị công đoạn không hợp lệ (${invalidStages.join(', ')})`
-      );
-    }
-
     const statusShape: Partial<StNewProductStatus> = {
       has_process_erp: Boolean(parsedErp.iso),
       process_erp_date: parsedErp.iso,
-      has_stage_win: stages.win.done,
-      stage_win_date: stages.win.date,
-      has_stage_cut: stages.cut.done,
-      stage_cut_date: stages.cut.date,
-      has_stage_sol: stages.sol.done,
-      stage_sol_date: stages.sol.date,
-      has_stage_ass: stages.ass.done,
-      stage_ass_date: stages.ass.date,
-      has_stage_imp: stages.imp.done,
-      stage_imp_date: stages.imp.date,
-      has_stage_sol2: stages.sol2.done,
-      stage_sol2_date: stages.sol2.date,
-      has_stage_fin: stages.fin.done,
-      stage_fin_date: stages.fin.date,
       has_st: Boolean(parsedSt.iso),
       st_date: parsedSt.iso,
     };
 
-    const progress = computeStagesProgress(statusShape);
     const willBeCompleted = isNewProductCompleted(statusShape);
 
     if (errors.length > 0) {
@@ -692,9 +441,6 @@ export function validateImportedProgressRows(
         matchedItem,
         has_process_erp: Boolean(parsedErp.iso),
         process_erp_date: parsedErp.iso,
-        stages,
-        stagePercentage: progress.percentage,
-        stageCompletedCount: progress.completedCount,
         has_st: Boolean(parsedSt.iso),
         st_date: parsedSt.iso,
         willBeCompleted,
@@ -709,9 +455,6 @@ export function validateImportedProgressRows(
       matchedItem,
       has_process_erp: Boolean(parsedErp.iso),
       process_erp_date: parsedErp.iso,
-      stages,
-      stagePercentage: progress.percentage,
-      stageCompletedCount: progress.completedCount,
       has_st: Boolean(parsedSt.iso),
       st_date: parsedSt.iso,
       willBeCompleted,

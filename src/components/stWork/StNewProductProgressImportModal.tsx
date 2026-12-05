@@ -15,7 +15,6 @@ import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
   formatNumberVN,
   formatStDateVN,
-  ST_PRODUCTION_STAGES,
   StProductWithStatus,
 } from '../../utils/stWorkLogic';
 import {
@@ -183,23 +182,6 @@ export const StNewProductProgressImportModal: React.FC<
           product_id: matched.product.id,
           has_process_erp: r.has_process_erp,
           process_erp_date: r.process_erp_date,
-          has_stage_win: r.stages.win.done,
-          stage_win_date: r.stages.win.date,
-          has_stage_cut: r.stages.cut.done,
-          stage_cut_date: r.stages.cut.date,
-          has_stage_sol: r.stages.sol.done,
-          stage_sol_date: r.stages.sol.date,
-          has_stage_ass: r.stages.ass.done,
-          stage_ass_date: r.stages.ass.date,
-          has_stage_imp: r.stages.imp.done,
-          stage_imp_date: r.stages.imp.date,
-          has_stage_sol2: r.stages.sol2.done,
-          stage_sol2_date: r.stages.sol2.date,
-          has_stage_fin: r.stages.fin.done,
-          stage_fin_date: r.stages.fin.date,
-          has_signing:
-            Boolean(existingSt?.has_signing) || Boolean(r.has_st && r.st_date),
-          signing_date: existingSt?.signing_date ?? null,
           has_st: r.has_st,
           st_date: r.st_date,
           unit_price: existingSt?.unit_price ?? null,
@@ -259,8 +241,8 @@ export const StNewProductProgressImportModal: React.FC<
                 Nhập tiến độ Đơn giá mới từ file
               </h3>
               <p className="text-[11px] text-slate-500">
-                Cập nhật hàng loạt Ngày tạo QT, 7 công đoạn (WIN–FIN) và Ngày áp
-                dụng ST theo từng mã hàng (.xlsx, .xls, .csv)
+                Cập nhật hàng loạt Ngày tạo QT (Quy trình ERP) và Ngày áp dụng ST
+                theo từng mã hàng (.xlsx, .xls, .csv)
               </p>
             </div>
           </div>
@@ -291,10 +273,6 @@ export const StNewProductProgressImportModal: React.FC<
                     {col}
                   </span>
                 ))}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Mẹo: Các cột WIN → FIN có thể nhập ngày hoàn thành (dd/mm/yyyy)
-                hoặc đánh dấu <code className="font-mono font-bold">x</code>.
               </div>
             </div>
 
@@ -456,7 +434,7 @@ export const StNewProductProgressImportModal: React.FC<
               <div className="border border-slate-200 rounded-xl overflow-auto max-h-[300px]">
                 <table
                   data-testid="st-progress-import-preview-table"
-                  className="w-full min-w-[820px] border-collapse text-left"
+                  className="w-full min-w-[680px] border-collapse text-left"
                 >
                   <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase tracking-tight shadow-[0_1px_0_0_rgba(203,213,225,1)]">
                     <tr>
@@ -470,13 +448,7 @@ export const StNewProductProgressImportModal: React.FC<
                         NGÀY TẠO QT
                       </th>
                       <th className="px-2 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap">
-                        7 CÔNG ĐOẠN
-                      </th>
-                      <th className="px-2 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap">
                         NGÀY ÁP DỤNG
-                      </th>
-                      <th className="px-2 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap">
-                        TỶ LỆ %
                       </th>
                       <th className="px-2 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap">
                         DỰ KIẾN
@@ -511,35 +483,8 @@ export const StNewProductProgressImportModal: React.FC<
                             ? formatStDateVN(row.process_erp_date)
                             : '—'}
                         </td>
-                        <td className="px-2 py-2 border-r border-slate-200/70">
-                          <div className="flex items-center justify-center gap-0.5 flex-nowrap">
-                            {ST_PRODUCTION_STAGES.map((stage) => {
-                              const stg = row.stages[stage.key];
-                              return (
-                                <span
-                                  key={stage.key}
-                                  title={
-                                    stg.done && stg.date
-                                      ? `${stage.code}: ${formatStDateVN(stg.date)}`
-                                      : `${stage.code}: Chưa xong`
-                                  }
-                                  className={`px-1 py-0.5 rounded border font-mono text-[10px] font-semibold leading-none ${
-                                    stg.done
-                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                                      : 'bg-slate-50 border-slate-200 text-slate-400'
-                                  }`}
-                                >
-                                  {stage.code}
-                                </span>
-                              );
-                            })}
-                          </div>
-                        </td>
                         <td className="px-2 py-2 text-center font-mono text-[11px] text-slate-700 border-r border-slate-200/70 whitespace-nowrap tabular-nums">
                           {row.has_st ? formatStDateVN(row.st_date) : '—'}
-                        </td>
-                        <td className="px-2 py-2 text-center font-mono font-bold text-[11px] border-r border-slate-200/70 tabular-nums">
-                          {row.stagePercentage}%
                         </td>
                         <td className="px-2 py-2 text-center border-r border-slate-200/70 whitespace-nowrap">
                           {row.status === 'valid' ? (

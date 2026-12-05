@@ -1,3 +1,6 @@
+import { getCompanyWeeksOfYear } from './departmentKpiLogic';
+import { addDaysToIsoDate } from './workScheduleLogic';
+
 export type StWorkSubTab =
   | 'overview'
   | 'products_catalog'
@@ -174,11 +177,11 @@ export const ST_PRODUCTION_STAGES: readonly StProductionStageMeta[] = [
   },
 ] as const;
 
-export type StWorkflowStepKey = 'process_erp' | 'stages' | 'signing' | 'st';
+export type StWorkflowStepKey = 'process_erp' | 'st';
 
-export type StWorkflowBoolField = 'has_process_erp' | 'has_signing' | 'has_st';
+export type StWorkflowBoolField = 'has_process_erp' | 'has_st';
 
-export type StWorkflowDateField = 'process_erp_date' | 'signing_date' | 'st_date';
+export type StWorkflowDateField = 'process_erp_date' | 'st_date';
 
 export interface StWorkflowStepMeta {
   key: StWorkflowStepKey;
@@ -199,24 +202,10 @@ export const ST_WORKFLOW_STEPS: readonly StWorkflowStepMeta[] = [
     dateField: 'process_erp_date',
   },
   {
-    key: 'stages',
-    order: 2,
-    label: '7 công đoạn (WIN–FIN)',
-    waitingLabel: 'Đang thực hiện công đoạn (WIN–FIN)',
-  },
-  {
-    key: 'signing',
-    order: 3,
-    label: 'Đang trình ký',
-    waitingLabel: 'Đã xong 7 công đoạn – chờ trình ký',
-    boolField: 'has_signing',
-    dateField: 'signing_date',
-  },
-  {
     key: 'st',
-    order: 4,
+    order: 2,
     label: 'ST',
-    waitingLabel: 'Đang trình ký – chờ ST',
+    waitingLabel: 'Đã có Quy trình ERP – đang chờ ST',
     boolField: 'has_st',
     dateField: 'st_date',
   },
@@ -265,18 +254,9 @@ export interface StNewProductStatus {
   updated_at: string;
 }
 
-export interface StStagesProgress {
-  completedCount: number;
-  totalCount: 7;
-  percentage: number;
-  allCompleted: boolean;
-  nextPendingStageKey: StStageKey | null;
-}
-
 export interface StProductWithStatus {
   product: StProduct;
   status: StNewProductStatus | null;
-  stageProgress: StStagesProgress;
   isCompleted: boolean;
   currentWaitingStep: StWorkflowStepKey | null;
   waitingLabel: string;
@@ -475,57 +455,12 @@ export function calculateCompletionDays(
   return diffDays >= 0 ? diffDays : 0;
 }
 
-export function hasEffectiveSigning(
-  status?: Partial<StNewProductStatus> | null
-): boolean {
-  if (!status) return false;
-  return Boolean(
-    status.has_signing || (status.has_st && toIsoDateOnly(status.st_date))
-  );
-}
-
-export function computeStagesProgress(
-  status?: Partial<StNewProductStatus> | null
-): StStagesProgress {
-  let completedCount = 0;
-  let nextPendingStageKey: StStageKey | null = null;
-  for (const stage of ST_PRODUCTION_STAGES) {
-    const done = Boolean(status?.[stage.boolField]);
-    if (done) {
-      completedCount += 1;
-    } else if (!nextPendingStageKey) {
-      nextPendingStageKey = stage.key;
-    }
-  }
-  const hasProcessErpScore = status?.has_process_erp ? 10 : 0;
-  const stagesScore = completedCount * 10;
-  const hasStDone = Boolean(status?.has_st && toIsoDateOnly(status?.st_date));
-  const hasSigningScore = status?.has_signing || hasStDone ? 10 : 0;
-  const hasStScore = hasStDone ? 10 : 0;
-  const percentage = Math.min(
-    100,
-    hasProcessErpScore + stagesScore + hasSigningScore + hasStScore
-  );
-  return {
-    completedCount,
-    totalCount: 7,
-    percentage,
-    allCompleted: completedCount === 7,
-    nextPendingStageKey,
-  };
-}
-
 export function isNewProductCompleted(
   status?: Partial<StNewProductStatus> | null
 ): boolean {
   if (!status) return false;
-  const stageProgress = computeStagesProgress(status);
   return Boolean(
-    status.has_process_erp &&
-      stageProgress.allCompleted &&
-      hasEffectiveSigning(status) &&
-      status.has_st &&
-      toIsoDateOnly(status.st_date)
+    status.has_process_erp && status.has_st && toIsoDateOnly(status.st_date)
   );
 }
 
@@ -536,14 +471,7 @@ export function getPendingWorkflowStep(
   if (!status?.has_process_erp) {
     return ST_WORKFLOW_STEPS[0];
   }
-  const stageProgress = computeStagesProgress(status);
-  if (!stageProgress.allCompleted) {
-    return ST_WORKFLOW_STEPS[1];
-  }
-  if (!hasEffectiveSigning(status)) {
-    return ST_WORKFLOW_STEPS[2];
-  }
-  return ST_WORKFLOW_STEPS[3];
+  return ST_WORKFLOW_STEPS[1];
 }
 
 export function getNewProductWaitingLabel(
@@ -566,7 +494,6 @@ export function mergeProductsWithStatus(
 
   return products.map((product) => {
     const status = statusByProductId.get(product.id) || null;
-    const stageProgress = computeStagesProgress(status);
     const isCompleted = isNewProductCompleted(status);
     const pendingStep = getPendingWorkflowStep(status);
     const completionDays = isCompleted
@@ -576,7 +503,6 @@ export function mergeProductsWithStatus(
     return {
       product,
       status,
-      stageProgress,
       isCompleted,
       currentWaitingStep: pendingStep ? pendingStep.key : null,
       waitingLabel: pendingStep ? pendingStep.waitingLabel : 'Hoàn thành',
@@ -1002,7 +928,7 @@ export function computeStReportComparison(params: {
       previousValue: donePrevList.length,
       delta: doneCurList.length - donePrevList.length,
       unit: 'mã',
-      note: 'Hoàn thành Quy trình ERP + 7 công đoạn (100%) + ST (theo Ngày áp dụng)',
+      note: 'Hoàn thành Quy trình ERP + ST (theo Ngày áp dụng)',
     },
     {
       key: 'avg_completion_days',
@@ -1275,16 +1201,17 @@ export function normalizeStNewProductStatusRow(
     : normDate(encodedSteps?.sgd);
 
   const legacyAppliedDate = normDate(row.price_applied_at);
+  const hasLegacyUnitPriceApplied = Boolean(row.has_unit_price && legacyAppliedDate);
   const has_st = hasNativeWorkflowColumns
     ? Boolean(row.has_st)
     : encodedSteps
-    ? Boolean(encodedSteps.hst)
+    ? Boolean(encodedSteps.hst) || hasLegacyUnitPriceApplied
     : Boolean((has_process_erp || row.has_unit_price) && legacyAppliedDate);
   const st_date = hasNativeWorkflowColumns
     ? normDate(row.st_date)
     : encodedSteps
     ? normDate(encodedSteps.std) ||
-      (encodedSteps.hst ? legacyAppliedDate : null)
+      (encodedSteps.hst || hasLegacyUnitPriceApplied ? legacyAppliedDate : null)
     : legacyAppliedDate;
 
   const readStageBool = (
@@ -1526,8 +1453,6 @@ export type StNewProductSortMode =
   | 'process_erp_desc'
   | 'process_erp_asc'
   | 'st_date_desc'
-  | 'progress_desc'
-  | 'progress_asc'
   | 'code_asc';
 
 export const ST_NEW_PRODUCT_SORT_OPTIONS: ReadonlyArray<{
@@ -1537,8 +1462,6 @@ export const ST_NEW_PRODUCT_SORT_OPTIONS: ReadonlyArray<{
   { value: 'process_erp_desc', label: 'Ngày tạo QT (Mới nhất trước)' },
   { value: 'process_erp_asc', label: 'Ngày tạo QT (Cũ nhất trước)' },
   { value: 'st_date_desc', label: 'Ngày áp dụng ST (Mới nhất trước)' },
-  { value: 'progress_desc', label: 'Tỷ lệ % hoàn thành (Cao → Thấp)' },
-  { value: 'progress_asc', label: 'Tỷ lệ % hoàn thành (Thấp → Cao)' },
   { value: 'code_asc', label: 'Mã hàng (A → Z)' },
 ] as const;
 
@@ -1587,6 +1510,68 @@ export function computeNewProductStatusCounts(
   };
 }
 
+export interface StCompanyWeekOption {
+  key: string;
+  weekIndex: number;
+  companyWeekNumber: number;
+  startDate: string;
+  endDate: string;
+  label: string;
+}
+
+export function getStNewProductWeekOptions(
+  yearFilter: string,
+  monthFilter: string
+): StCompanyWeekOption[] {
+  if (!yearFilter || yearFilter === 'ALL') return [];
+  const year = Number(yearFilter);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) return [];
+
+  if (!monthFilter || monthFilter === 'ALL') {
+    return getCompanyWeeksOfYear(year).map((w, idx) => ({
+      key: `${w.startDate}_${w.endDate}`,
+      weekIndex: idx + 1,
+      companyWeekNumber: w.weekNumber,
+      startDate: w.startDate,
+      endDate: w.endDate,
+      label: w.label,
+    }));
+  }
+
+  const month = Number(monthFilter);
+  if (!Number.isInteger(month) || month < 1 || month > 12) return [];
+
+  const deduped = new Map<
+    string,
+    { weekNumber: number; startDate: string; endDate: string; shortRange: string }
+  >();
+  for (const y of [year - 1, year, year + 1]) {
+    for (const w of getCompanyWeeksOfYear(y)) {
+      if (!deduped.has(w.startDate)) {
+        deduped.set(w.startDate, w);
+      }
+    }
+  }
+
+  const monthMatched = Array.from(deduped.values())
+    .sort((a, b) => a.startDate.localeCompare(b.startDate))
+    .filter((w) => {
+      // Thuộc tháng theo ngày đa số (Thứ 3 = startDate + 3 ngày) trong chu kỳ Thứ 7 -> Thứ 6
+      const tuesdayIso = addDaysToIsoDate(w.startDate, 3);
+      const [ty, tm] = tuesdayIso.split('-').map(Number);
+      return ty === year && tm === month;
+    });
+
+  return monthMatched.map((w, idx) => ({
+    key: `${w.startDate}_${w.endDate}`,
+    weekIndex: idx + 1,
+    companyWeekNumber: w.weekNumber,
+    startDate: w.startDate,
+    endDate: w.endDate,
+    label: `Tuần ${idx + 1} (${w.shortRange})`,
+  }));
+}
+
 export interface StNewProductListFilters {
   searchQuery?: string;
   lineFilter?: string;
@@ -1594,6 +1579,7 @@ export interface StNewProductListFilters {
   statusFilter?: 'all' | 'completed' | 'in_progress';
   yearFilter?: string;
   monthFilter?: string;
+  weekRange?: { startDate: string; endDate: string } | null;
 }
 
 export function filterNewProductsList(
@@ -1606,6 +1592,7 @@ export function filterNewProductsList(
   const statusFilter = filters.statusFilter || 'all';
   const yearFilter = filters.yearFilter || 'ALL';
   const monthFilter = filters.monthFilter || 'ALL';
+  const weekRange = filters.weekRange || null;
 
   const targetYear = yearFilter !== 'ALL' ? Number(yearFilter) : null;
   const targetMonth = monthFilter !== 'ALL' ? Number(monthFilter) : null;
@@ -1623,7 +1610,16 @@ export function filterNewProductsList(
     if (statusFilter === 'completed' && !item.isCompleted) return false;
     if (statusFilter === 'in_progress' && item.isCompleted) return false;
 
-    if (targetYear !== null || targetMonth !== null) {
+    if (weekRange && weekRange.startDate && weekRange.endDate) {
+      const effectiveDate = getStNewProductFilterDate(item);
+      if (
+        !effectiveDate ||
+        effectiveDate < weekRange.startDate ||
+        effectiveDate > weekRange.endDate
+      ) {
+        return false;
+      }
+    } else if (targetYear !== null || targetMonth !== null) {
       const effectiveDate = getStNewProductFilterDate(item);
       if (!effectiveDate) return false;
       const [yStr, mStr] = effectiveDate.split('-');
@@ -1691,24 +1687,6 @@ export function sortNewProductsList(
         if (da !== db) return db.localeCompare(da);
         return compareCreatedAtDesc(a, b);
       }
-      case 'progress_desc': {
-        const diff = b.stageProgress.percentage - a.stageProgress.percentage;
-        if (diff !== 0) return diff;
-        const compDiff = (b.isCompleted ? 1 : 0) - (a.isCompleted ? 1 : 0);
-        if (compDiff !== 0) return compDiff;
-        return compareCreatedAtDesc(a, b);
-      }
-      case 'progress_asc': {
-        const diff = a.stageProgress.percentage - b.stageProgress.percentage;
-        if (diff !== 0) return diff;
-        const compDiff = (a.isCompleted ? 1 : 0) - (b.isCompleted ? 1 : 0);
-        if (compDiff !== 0) return compDiff;
-        return a.product.product_code.localeCompare(
-          b.product.product_code,
-          'vi',
-          { numeric: true, sensitivity: 'base' }
-        );
-      }
       case 'code_asc': {
         return a.product.product_code.localeCompare(
           b.product.product_code,
@@ -1719,176 +1697,6 @@ export function sortNewProductsList(
     }
   });
   return copy;
-}
-
-export function formatStageBadgeTooltip(
-  stage: StProductionStageMeta,
-  done: boolean,
-  doneDate: string | null | undefined,
-  isCurrentNext: boolean
-): string {
-  if (done) {
-    return `${stage.name} (${stage.code}) - Hoàn thành${
-      doneDate ? `: ${formatStDateVN(doneDate)}` : ''
-    }`;
-  }
-  return `${stage.name} (${stage.code}) - ${
-    isCurrentNext ? 'Đang chờ' : 'Chưa thực hiện'
-  }`;
-}
-
-export function buildSingleStageInitialState(
-  status: StNewProductStatus | null | undefined,
-  stage: StProductionStageMeta,
-  todayIso: string = getLocalIsoDateToday()
-): { done: boolean; date: string } {
-  const existingDone = Boolean(status?.[stage.boolField]);
-  const existingDate = toIsoDateOnly(status?.[stage.dateField]);
-  if (existingDone) {
-    return {
-      done: true,
-      date: existingDate || todayIso,
-    };
-  }
-  return {
-    done: true,
-    date: todayIso,
-  };
-}
-
-export function buildSingleStageStatusPayload(
-  item: StProductWithStatus,
-  stage: StProductionStageMeta,
-  done: boolean,
-  dateIso: string,
-  fallbackTodayIso: string = getLocalIsoDateToday()
-) {
-  const st = item.status;
-  const cleanDate = done
-    ? toIsoDateOnly(dateIso) || fallbackTodayIso
-    : null;
-
-  const base = {
-    id: st?.id || null,
-    product_id: item.product.id,
-    has_process_erp: Boolean(st?.has_process_erp),
-    process_erp_date: st?.process_erp_date || null,
-    has_stage_win: Boolean(st?.has_stage_win),
-    stage_win_date: st?.stage_win_date || null,
-    has_stage_cut: Boolean(st?.has_stage_cut),
-    stage_cut_date: st?.stage_cut_date || null,
-    has_stage_sol: Boolean(st?.has_stage_sol),
-    stage_sol_date: st?.stage_sol_date || null,
-    has_stage_ass: Boolean(st?.has_stage_ass),
-    stage_ass_date: st?.stage_ass_date || null,
-    has_stage_imp: Boolean(st?.has_stage_imp),
-    stage_imp_date: st?.stage_imp_date || null,
-    has_stage_sol2: Boolean(st?.has_stage_sol2),
-    stage_sol2_date: st?.stage_sol2_date || null,
-    has_stage_fin: Boolean(st?.has_stage_fin),
-    stage_fin_date: st?.stage_fin_date || null,
-    has_signing: Boolean(st?.has_signing),
-    signing_date: st?.signing_date || null,
-    has_st: Boolean(st?.has_st),
-    st_date: st?.st_date || null,
-    unit_price: st?.unit_price ?? null,
-    currency: st?.currency || 'VND',
-    notes: st?.notes || null,
-  };
-
-  return {
-    ...base,
-    [stage.boolField]: done,
-    [stage.dateField]: cleanDate,
-  };
-}
-
-export type StSigningDisplayState = 'done' | 'waiting' | 'pending';
-
-export function getSigningDisplayState(
-  status: StNewProductStatus | null | undefined,
-  allStagesCompleted: boolean
-): { state: StSigningDisplayState; tooltip: string } {
-  const isDone = Boolean(status?.has_signing || status?.has_st);
-  if (isDone) {
-    const dt = toIsoDateOnly(status?.signing_date);
-    return {
-      state: 'done',
-      tooltip: dt
-        ? `Đã trình ký: ${formatStDateVN(dt)}`
-        : status?.has_signing
-        ? 'Đã hoàn thành bước trình ký'
-        : 'Đã áp dụng ST (hoàn thành trình ký)',
-    };
-  }
-  if (allStagesCompleted) {
-    return {
-      state: 'waiting',
-      tooltip: 'Chờ tạo file & trình ký',
-    };
-  }
-  return {
-    state: 'pending',
-    tooltip: 'Chưa tới bước trình ký (Bấm để cập nhật nhanh)',
-  };
-}
-
-export function buildSigningInitialState(
-  status: StNewProductStatus | null | undefined,
-  todayIso: string = getLocalIsoDateToday()
-): { done: boolean; date: string } {
-  const existingDone = Boolean(status?.has_signing);
-  const existingDate = toIsoDateOnly(status?.signing_date);
-  if (existingDone) {
-    return {
-      done: true,
-      date: existingDate || todayIso,
-    };
-  }
-  return {
-    done: true,
-    date: todayIso,
-  };
-}
-
-export function buildSigningStatusPayload(
-  item: StProductWithStatus,
-  done: boolean,
-  dateIso: string,
-  fallbackTodayIso: string = getLocalIsoDateToday()
-) {
-  const st = item.status;
-  const cleanDate = done
-    ? toIsoDateOnly(dateIso) || fallbackTodayIso
-    : null;
-
-  return {
-    id: st?.id || null,
-    product_id: item.product.id,
-    has_process_erp: Boolean(st?.has_process_erp),
-    process_erp_date: st?.process_erp_date || null,
-    has_stage_win: Boolean(st?.has_stage_win),
-    stage_win_date: st?.stage_win_date || null,
-    has_stage_cut: Boolean(st?.has_stage_cut),
-    stage_cut_date: st?.stage_cut_date || null,
-    has_stage_sol: Boolean(st?.has_stage_sol),
-    stage_sol_date: st?.stage_sol_date || null,
-    has_stage_ass: Boolean(st?.has_stage_ass),
-    stage_ass_date: st?.stage_ass_date || null,
-    has_stage_imp: Boolean(st?.has_stage_imp),
-    stage_imp_date: st?.stage_imp_date || null,
-    has_stage_sol2: Boolean(st?.has_stage_sol2),
-    stage_sol2_date: st?.stage_sol2_date || null,
-    has_stage_fin: Boolean(st?.has_stage_fin),
-    stage_fin_date: st?.stage_fin_date || null,
-    has_signing: done,
-    signing_date: cleanDate,
-    has_st: Boolean(st?.has_st),
-    st_date: st?.st_date || null,
-    unit_price: st?.unit_price ?? null,
-    currency: st?.currency || 'VND',
-    notes: st?.notes || null,
-  };
 }
 
 // ==========================================

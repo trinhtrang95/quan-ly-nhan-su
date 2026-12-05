@@ -466,8 +466,8 @@ export async function syncLinesAndCustomersFromProducts(
 }
 
 export async function createStProduct(input: {
-  line_name: string;
-  customer_short_name: string;
+  line_name?: string | null;
+  customer_short_name?: string | null;
   product_name: string;
   product_code: string;
   specification?: string;
@@ -478,16 +478,14 @@ export async function createStProduct(input: {
   syncedLines: StLine[];
   syncedCustomers: StCustomer[];
 }> {
-  const cleanLine = input.line_name.trim();
-  const cleanCustomer = input.customer_short_name.trim();
+  const cleanLine = (input.line_name || '').trim();
+  const cleanCustomer = (input.customer_short_name || '').trim();
   const cleanName = input.product_name.trim();
   const cleanCode = input.product_code.trim();
   const cleanSpec = (input.specification || '').trim();
 
-  if (!cleanLine || !cleanCustomer || !cleanName || !cleanCode) {
-    throw new Error(
-      'Vui lòng nhập đầy đủ Line, Khách hàng, Tên hàng và Mã hàng.'
-    );
+  if (!cleanName || !cleanCode) {
+    throw new Error('Vui lòng nhập đầy đủ Mã hàng và Tên hàng.');
   }
 
   // Tự động đồng bộ Line và Khách hàng mới sang 2 bảng danh mục gốc trước khi lưu sản phẩm
@@ -664,8 +662,8 @@ export async function createStProduct(input: {
 }
 
 export async function createStProductWithInitialStatus(input: {
-  line_name: string;
-  customer_short_name: string;
+  line_name?: string | null;
+  customer_short_name?: string | null;
   product_name: string;
   product_code: string;
   specification?: string;
@@ -718,24 +716,22 @@ export async function createStProductWithInitialStatus(input: {
 export async function updateStProduct(
   id: string,
   input: {
-    line_name: string;
-    customer_short_name: string;
+    line_name?: string | null;
+    customer_short_name?: string | null;
     product_name: string;
     product_code: string;
     specification?: string;
     image_url?: string | null;
   }
 ): Promise<StProduct> {
-  const cleanLine = input.line_name.trim();
-  const cleanCustomer = input.customer_short_name.trim();
+  const cleanLine = (input.line_name || '').trim();
+  const cleanCustomer = (input.customer_short_name || '').trim();
   const cleanName = input.product_name.trim();
   const cleanCode = input.product_code.trim();
   const cleanSpec = (input.specification || '').trim();
 
-  if (!cleanLine || !cleanCustomer || !cleanName || !cleanCode) {
-    throw new Error(
-      'Line, Khách hàng, Tên hàng và Mã hàng không được để trống.'
-    );
+  if (!cleanName || !cleanCode) {
+    throw new Error('Mã hàng và Tên hàng không được để trống.');
   }
 
   await syncLinesAndCustomersFromProducts([

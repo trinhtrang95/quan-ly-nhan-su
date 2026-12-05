@@ -113,8 +113,8 @@ export const StNewProductQuickCreateModal: React.FC<
   useEffect(() => {
     if (!isOpen) return;
     setMode('single');
-    setLineName((prev) => prev || lines[0]?.name || '');
-    setCustomerShort((prev) => prev || customers[0]?.short_name || '');
+    setLineName('');
+    setCustomerShort('');
     setProductCode('');
     setProductName('');
     setSpecification('');
@@ -126,19 +126,16 @@ export const StNewProductQuickCreateModal: React.FC<
     setPasteDateTarget('process_erp_date');
     setPasteRowEdits({});
     setFormError(null);
-  }, [isOpen, lines, customers]);
-
-  const effectiveLine = lineName || lines[0]?.name || '';
-  const effectiveCustomer = customerShort || customers[0]?.short_name || '';
+  }, [isOpen]);
 
   const parsedPaste = useMemo(
     () =>
       parsePastedNewProductLines(pasteText, {
         existingItems: productsWithStatus,
-        defaultLineName: effectiveLine,
-        defaultCustomerShortName: effectiveCustomer,
+        defaultLineName: '',
+        defaultCustomerShortName: '',
       }),
-    [pasteText, productsWithStatus, effectiveLine, effectiveCustomer]
+    [pasteText, productsWithStatus]
   );
 
   if (!isOpen) return null;
@@ -223,16 +220,6 @@ export const StNewProductQuickCreateModal: React.FC<
       return;
     }
 
-    const needsDefaults = validRows.some((r) => !r.existsInCatalog);
-    if (needsDefaults && !effectiveLine) {
-      setFormError('Vui lòng chọn hoặc thêm Line mặc định cho mã hàng mới.');
-      return;
-    }
-    if (needsDefaults && !effectiveCustomer) {
-      setFormError('Vui lòng chọn hoặc thêm Khách hàng mặc định cho mã hàng mới.');
-      return;
-    }
-
     const payloadRows = validRows.map((row) => {
       const edit = pasteRowEdits[row.rowNumber];
       const finalName = !row.existsInCatalog
@@ -245,10 +232,8 @@ export const StNewProductQuickCreateModal: React.FC<
         productCode: row.productCode,
         productName: finalName,
         specification: finalSpec,
-        lineName: row.existsInCatalog ? row.lineName : effectiveLine,
-        customerShortName: row.existsInCatalog
-          ? row.customerShortName
-          : effectiveCustomer,
+        lineName: row.existsInCatalog ? row.lineName : '',
+        customerShortName: row.existsInCatalog ? row.customerShortName : '',
         existingProductId: row.existingProduct ? row.existingProduct.id : null,
         existingStatus: row.existingStatus,
         isoDate: row.isoDate || getLocalIsoDateToday(),
@@ -300,14 +285,6 @@ export const StNewProductQuickCreateModal: React.FC<
 
     const cleanCode = productCode.trim();
     const cleanName = productName.trim();
-    if (!effectiveLine) {
-      setFormError('Vui lòng chọn hoặc nhấn "+" để thêm Line sản xuất.');
-      return;
-    }
-    if (!effectiveCustomer) {
-      setFormError('Vui lòng chọn hoặc nhấn "+" để thêm Khách hàng.');
-      return;
-    }
     if (!cleanCode) {
       setFormError('Vui lòng nhập Mã hàng.');
       return;
@@ -325,8 +302,8 @@ export const StNewProductQuickCreateModal: React.FC<
     setIsSaving(true);
     try {
       const result = await createStProductWithInitialStatus({
-        line_name: effectiveLine,
-        customer_short_name: effectiveCustomer,
+        line_name: lineName.trim(),
+        customer_short_name: customerShort.trim(),
         product_code: cleanCode,
         product_name: cleanName,
         specification: specification.trim(),
@@ -438,25 +415,22 @@ export const StNewProductQuickCreateModal: React.FC<
                 {/* Line + Quick Add */}
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Line sản xuất <span className="text-rose-500">*</span>
+                    Line sản xuất
                   </label>
                   <div className="flex items-center gap-1.5">
                     <select
                       data-testid="st-quick-create-line"
-                      value={effectiveLine}
+                      value={lineName}
                       onChange={(e) => setLineName(e.target.value)}
                       aria-label="Chọn Line sản xuất"
                       className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
                     >
-                      {lines.length === 0 ? (
-                        <option value="">-- Chưa có Line --</option>
-                      ) : (
-                        lines.map((l) => (
-                          <option key={l.id} value={l.name}>
-                            {l.name}
-                          </option>
-                        ))
-                      )}
+                      <option value="">-- Chưa chọn --</option>
+                      {lines.map((l) => (
+                        <option key={l.id} value={l.name}>
+                          {l.name}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="button"
@@ -474,25 +448,22 @@ export const StNewProductQuickCreateModal: React.FC<
                 {/* Khách hàng + Quick Add */}
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Khách hàng <span className="text-rose-500">*</span>
+                    Khách hàng
                   </label>
                   <div className="flex items-center gap-1.5">
                     <select
                       data-testid="st-quick-create-customer"
-                      value={effectiveCustomer}
+                      value={customerShort}
                       onChange={(e) => setCustomerShort(e.target.value)}
                       aria-label="Chọn Khách hàng"
                       className="flex-1 min-w-0 h-8 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
                     >
-                      {customers.length === 0 ? (
-                        <option value="">-- Chưa có Khách hàng --</option>
-                      ) : (
-                        customers.map((c) => (
-                          <option key={c.id} value={c.short_name}>
-                            {c.short_name}
-                          </option>
-                        ))
-                      )}
+                      <option value="">-- Chưa chọn --</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.short_name}>
+                          {c.short_name}
+                        </option>
+                      ))}
                     </select>
                     <button
                       type="button"
@@ -709,109 +680,36 @@ export const StNewProductQuickCreateModal: React.FC<
                   />
                 </div>
 
-                {/* 2. Tùy chọn mặc định & Ánh xạ cột 4 */}
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                  {/* Line mặc định */}
-                  <div className="lg:col-span-3">
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Line mặc định (mã mới)
+                {/* 2. Ánh xạ cột 4 (Ngày) */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 flex flex-wrap items-center justify-between gap-3">
+                  <span className="font-semibold text-slate-700">
+                    Ánh xạ Cột 4 (Ngày) vào cột tiến độ:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 font-medium">
+                      <input
+                        type="radio"
+                        name="st-paste-date-target"
+                        value="process_erp_date"
+                        data-testid="st-paste-target-erp"
+                        checked={pasteDateTarget === 'process_erp_date'}
+                        onChange={() => setPasteDateTarget('process_erp_date')}
+                        className="accent-[#14539E] cursor-pointer"
+                      />
+                      <span>Ngày tạo QT (Quy trình ERP)</span>
                     </label>
-                    <div className="flex items-center gap-1">
-                      <select
-                        data-testid="st-paste-default-line"
-                        value={effectiveLine}
-                        onChange={(e) => setLineName(e.target.value)}
-                        aria-label="Line mặc định cho mã hàng mới"
-                        className="flex-1 min-w-0 h-8 px-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-                      >
-                        {lines.length === 0 ? (
-                          <option value="">-- Chưa có Line --</option>
-                        ) : (
-                          lines.map((l) => (
-                            <option key={l.id} value={l.name}>
-                              {l.name}
-                            </option>
-                          ))
-                        )}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => setQuickLineOpen(true)}
-                        title="Thêm nhanh Line mới"
-                        aria-label="Thêm nhanh Line mới"
-                        className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Khách hàng mặc định */}
-                  <div className="lg:col-span-3">
-                    <label className="block font-semibold text-slate-700 mb-1">
-                      Khách hàng mặc định (mã mới)
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 font-medium">
+                      <input
+                        type="radio"
+                        name="st-paste-date-target"
+                        value="price_applied_at"
+                        data-testid="st-paste-target-st"
+                        checked={pasteDateTarget === 'price_applied_at'}
+                        onChange={() => setPasteDateTarget('price_applied_at')}
+                        className="accent-[#14539E] cursor-pointer"
+                      />
+                      <span>Ngày áp dụng ST</span>
                     </label>
-                    <div className="flex items-center gap-1">
-                      <select
-                        data-testid="st-paste-default-customer"
-                        value={effectiveCustomer}
-                        onChange={(e) => setCustomerShort(e.target.value)}
-                        aria-label="Khách hàng mặc định cho mã hàng mới"
-                        className="flex-1 min-w-0 h-8 px-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-                      >
-                        {customers.length === 0 ? (
-                          <option value="">-- Chưa có KH --</option>
-                        ) : (
-                          customers.map((c) => (
-                            <option key={c.id} value={c.short_name}>
-                              {c.short_name}
-                            </option>
-                          ))
-                        )}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => setQuickCustOpen(true)}
-                        title="Thêm nhanh Khách hàng mới"
-                        aria-label="Thêm nhanh Khách hàng mới"
-                        className="w-8 h-8 rounded-lg bg-white border border-slate-300 hover:border-[#14539E] text-[#14539E] inline-flex items-center justify-center shrink-0 cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Ánh xạ Cột 4 (Ngày) */}
-                  <div className="lg:col-span-6">
-                    <span className="block font-semibold text-slate-700 mb-1.5">
-                      Ánh xạ Cột 4 (Ngày) vào cột tiến độ:
-                    </span>
-                    <div className="flex flex-wrap items-center gap-3 h-8">
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 font-medium">
-                        <input
-                          type="radio"
-                          name="st-paste-date-target"
-                          value="process_erp_date"
-                          data-testid="st-paste-target-erp"
-                          checked={pasteDateTarget === 'process_erp_date'}
-                          onChange={() => setPasteDateTarget('process_erp_date')}
-                          className="accent-[#14539E] cursor-pointer"
-                        />
-                        <span>Ngày tạo QT (Quy trình ERP)</span>
-                      </label>
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-800 font-medium">
-                        <input
-                          type="radio"
-                          name="st-paste-date-target"
-                          value="price_applied_at"
-                          data-testid="st-paste-target-st"
-                          checked={pasteDateTarget === 'price_applied_at'}
-                          onChange={() => setPasteDateTarget('price_applied_at')}
-                          className="accent-[#14539E] cursor-pointer"
-                        />
-                        <span>Ngày áp dụng ST</span>
-                      </label>
-                    </div>
                   </div>
                 </div>
 
