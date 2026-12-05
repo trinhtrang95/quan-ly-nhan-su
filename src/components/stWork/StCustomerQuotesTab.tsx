@@ -296,7 +296,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
           (q.product_query || '').toLowerCase().includes(query) ||
           (q.spec_info || '').toLowerCase().includes(query) ||
           (q.notes || '').toLowerCase().includes(query) ||
-          (q.status || '').toLowerCase().includes(query);
+          normalizeStCustomerQuoteStatus(q.status, q.quoted_at)
+            .toLowerCase()
+            .includes(query);
         if (!hit) return false;
       }
       return true;
@@ -307,8 +309,6 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     const counts: Record<StCustomerQuoteStatus, number> = {
       'Chờ báo giá': 0,
       'Đã báo giá': 0,
-      'Khách chốt đơn': 0,
-      'Từ chối / Hủy': 0,
     };
     for (const q of baseFilteredQuotes) {
       const st = normalizeStCustomerQuoteStatus(q.status, q.quoted_at);
@@ -338,18 +338,15 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   const footerSummary = useMemo(() => {
     let quoted = 0;
     let pending = 0;
-    let won = 0;
     for (const q of filteredQuotes) {
       const st = normalizeStCustomerQuoteStatus(q.status, q.quoted_at);
       if (st === 'Đã báo giá') quoted += 1;
-      else if (st === 'Chờ báo giá') pending += 1;
-      else if (st === 'Khách chốt đơn') won += 1;
+      else pending += 1;
     }
     return {
       total: filteredQuotes.length,
       quoted,
       pending,
-      won,
     };
   }, [filteredQuotes]);
 
@@ -579,15 +576,24 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     setEditBatchDueDate(toIsoDateOnly(firstNonEmpty((i) => i.due_date)) || '');
     setEditBatchAttachmentUrl(firstNonEmpty((i) => i.attachment_url));
     setEditBatchLines(
-      batchRows.map((item) => ({
-        localKey: `existing-${item.id}`,
-        existingId: item.id,
-        product_query: item.product_query || '',
-        spec_info: item.spec_info || '',
-        quoted_at: toIsoDateOnly(item.quoted_at) || '',
-        status: normalizeStCustomerQuoteStatus(item.status, item.quoted_at),
-        notes: item.notes || '',
-      }))
+      batchRows.map((item) => {
+        const normalizedStatus = normalizeStCustomerQuoteStatus(
+          item.status,
+          item.quoted_at
+        );
+        return {
+          localKey: `existing-${item.id}`,
+          existingId: item.id,
+          product_query: item.product_query || '',
+          spec_info: item.spec_info || '',
+          quoted_at:
+            normalizedStatus === 'Chờ báo giá'
+              ? ''
+              : toIsoDateOnly(item.quoted_at) || '',
+          status: normalizedStatus,
+          notes: item.notes || '',
+        };
+      })
     );
     setEditErrorMsg('');
   };
@@ -600,11 +606,16 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       prev.map((item) => {
         if (item.localKey !== localKey) return item;
         const next: BatchEditQuoteLine = { ...item, ...patch };
-        if (
+        if (patch.status !== undefined) {
+          if (patch.status === 'Đã báo giá' && !next.quoted_at) {
+            next.quoted_at = getLocalIsoDateToday();
+          } else if (patch.status === 'Chờ báo giá') {
+            next.quoted_at = '';
+          }
+        } else if (
           patch.quoted_at !== undefined &&
           patch.quoted_at &&
-          item.status === 'Chờ báo giá' &&
-          patch.status === undefined
+          item.status === 'Chờ báo giá'
         ) {
           next.status = 'Đã báo giá';
         }
@@ -685,7 +696,10 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       spec_info: line.spec_info.trim() || null,
       received_at: effectiveReceivedAt,
       due_date: editBatchDueDate.trim() || null,
-      quoted_at: line.quoted_at.trim() || null,
+      quoted_at:
+        line.status === 'Chờ báo giá'
+          ? null
+          : line.quoted_at.trim() || getLocalIsoDateToday(),
       status: line.status,
       notes: line.notes.trim() || null,
     });
@@ -746,10 +760,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     setQuickStatusQuote(quote);
     setQuickStatusVal(currentStatus);
     setQuickQuotedAt(
-      toIsoDateOnly(quote.quoted_at) ||
-        (currentStatus === 'Đã báo giá' || currentStatus === 'Khách chốt đơn'
-          ? getLocalIsoDateToday()
-          : '')
+      currentStatus === 'Đã báo giá'
+        ? toIsoDateOnly(quote.quoted_at) || getLocalIsoDateToday()
+        : ''
     );
     setQuickStatusNotes(quote.notes || '');
   };
@@ -1098,30 +1111,6 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               >
                 Đã báo giá ({formatNumberVN(statusCounts['Đã báo giá'])})
               </button>
-              <button
-                type="button"
-                data-testid="st-quotes-filter-won"
-                onClick={() => setStatusFilter('Khách chốt đơn')}
-                className={`h-full px-2 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  statusFilter === 'Khách chốt đơn'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Khách chốt đơn ({formatNumberVN(statusCounts['Khách chốt đơn'])})
-              </button>
-              <button
-                type="button"
-                data-testid="st-quotes-filter-cancelled"
-                onClick={() => setStatusFilter('Từ chối / Hủy')}
-                className={`h-full px-2 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  statusFilter === 'Từ chối / Hủy'
-                    ? 'bg-slate-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Từ chối / Hủy ({formatNumberVN(statusCounts['Từ chối / Hủy'])})
-              </button>
             </div>
           </>
         }
@@ -1195,11 +1184,6 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               <span className="font-mono text-amber-700">
                 Chờ báo giá:{' '}
                 <strong>{formatNumberVN(footerSummary.pending)}</strong>
-              </span>
-              <span className="text-slate-300">|</span>
-              <span className="font-mono text-emerald-700">
-                Khách chốt đơn:{' '}
-                <strong>{formatNumberVN(footerSummary.won)}</strong>
               </span>
             </div>
           ),
@@ -2353,10 +2337,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                   onChange={(e) => {
                     const nextSt = e.target.value as StCustomerQuoteStatus;
                     setQuickStatusVal(nextSt);
-                    if (
-                      (nextSt === 'Đã báo giá' || nextSt === 'Khách chốt đơn') &&
-                      !quickQuotedAt
-                    ) {
+                    if (nextSt === 'Đã báo giá' && !quickQuotedAt) {
                       setQuickQuotedAt(getLocalIsoDateToday());
                     } else if (nextSt === 'Chờ báo giá') {
                       setQuickQuotedAt('');

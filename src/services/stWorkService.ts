@@ -27,6 +27,7 @@ import {
   StRealtimeChangeEvent,
   StVerification,
   StVerificationStatus,
+  toIsoDateOnly,
 } from '../utils/stWorkLogic';
 
 export {
@@ -2087,11 +2088,16 @@ function buildQuotePayloads(
   const cleanSpec = input.spec_info?.trim() || null;
   const cleanReceivedAt = input.received_at?.trim() || getLocalIsoDateToday();
   const cleanDueDate = input.due_date?.trim() || null;
-  const cleanQuotedAt = input.quoted_at?.trim() || null;
+  const rawQuotedAt =
+    toIsoDateOnly(input.quoted_at) || input.quoted_at?.trim() || null;
   const cleanStatus = normalizeStCustomerQuoteStatus(
     input.status,
-    cleanQuotedAt
+    rawQuotedAt
   );
+  const cleanQuotedAt =
+    cleanStatus === 'Chờ báo giá'
+      ? null
+      : rawQuotedAt || getLocalIsoDateToday();
   const cleanNotes = input.notes?.trim() || null;
 
   const richPayload: Record<string, unknown> = {

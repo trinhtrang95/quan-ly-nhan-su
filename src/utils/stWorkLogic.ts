@@ -284,17 +284,11 @@ export interface StChangeRequest {
   updated_at: string;
 }
 
-export type StCustomerQuoteStatus =
-  | 'Chờ báo giá'
-  | 'Đã báo giá'
-  | 'Khách chốt đơn'
-  | 'Từ chối / Hủy';
+export type StCustomerQuoteStatus = 'Chờ báo giá' | 'Đã báo giá';
 
 export const ST_CUSTOMER_QUOTE_STATUSES: readonly StCustomerQuoteStatus[] = [
   'Chờ báo giá',
   'Đã báo giá',
-  'Khách chốt đơn',
-  'Từ chối / Hủy',
 ] as const;
 
 export const ST_CUSTOMER_QUOTE_STATUS_META: Record<
@@ -310,16 +304,6 @@ export const ST_CUSTOMER_QUOTE_STATUS_META: Record<
     bgClass: 'bg-blue-50',
     textClass: 'text-[#14539E]',
     borderClass: 'border-blue-200',
-  },
-  'Khách chốt đơn': {
-    bgClass: 'bg-emerald-50',
-    textClass: 'text-emerald-700',
-    borderClass: 'border-emerald-200',
-  },
-  'Từ chối / Hủy': {
-    bgClass: 'bg-slate-100',
-    textClass: 'text-rose-700',
-    borderClass: 'border-rose-200',
   },
 };
 
@@ -925,25 +909,6 @@ export function normalizeStCustomerQuoteStatus(
 ): StCustomerQuoteStatus {
   const st = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (
-    st === 'khách chốt đơn' ||
-    st === 'khach chot don' ||
-    st === 'chốt đơn' ||
-    st === 'chot don' ||
-    st === 'won'
-  ) {
-    return 'Khách chốt đơn';
-  }
-  if (
-    st === 'từ chối / hủy' ||
-    st === 'tu choi / huy' ||
-    st === 'từ chối' ||
-    st === 'hủy' ||
-    st === 'rejected' ||
-    st === 'cancelled'
-  ) {
-    return 'Từ chối / Hủy';
-  }
-  if (
     st === 'đã báo giá' ||
     st === 'da bao gia' ||
     st === 'quoted' ||
@@ -951,7 +916,12 @@ export function normalizeStCustomerQuoteStatus(
     st === 'hoàn thành' ||
     st === 'hoan thanh' ||
     st === 'hoàn tất' ||
-    st === 'hoan tat'
+    st === 'hoan tat' ||
+    st === 'khách chốt đơn' ||
+    st === 'khach chot don' ||
+    st === 'chốt đơn' ||
+    st === 'chot don' ||
+    st === 'won'
   ) {
     return 'Đã báo giá';
   }
@@ -963,7 +933,7 @@ export function normalizeStCustomerQuoteStatus(
 
 export function isQuoteCompleted(quote: StCustomerQuote): boolean {
   const normalized = normalizeStCustomerQuoteStatus(quote.status, quote.quoted_at);
-  if (normalized === 'Đã báo giá' || normalized === 'Khách chốt đơn') {
+  if (normalized === 'Đã báo giá') {
     return true;
   }
   return Boolean(quote.quoted_at && toIsoDateOnly(quote.quoted_at));

@@ -1578,10 +1578,11 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(normalizeStCustomerQuoteStatus('Đang chờ'), 'Chờ báo giá');
     assert.equal(normalizeStCustomerQuoteStatus('Đã báo giá'), 'Đã báo giá');
     assert.equal(normalizeStCustomerQuoteStatus('Hoàn tất'), 'Đã báo giá');
-    assert.equal(normalizeStCustomerQuoteStatus('Chốt đơn'), 'Khách chốt đơn');
-    assert.equal(normalizeStCustomerQuoteStatus('Khách chốt đơn'), 'Khách chốt đơn');
-    assert.equal(normalizeStCustomerQuoteStatus('Hủy'), 'Từ chối / Hủy');
-    assert.equal(normalizeStCustomerQuoteStatus('Từ chối / Hủy'), 'Từ chối / Hủy');
+    assert.equal(normalizeStCustomerQuoteStatus('Chốt đơn'), 'Đã báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Khách chốt đơn'), 'Đã báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Hủy'), 'Chờ báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Từ chối / Hủy'), 'Chờ báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Từ chối / Hủy', '2026-12-05'), 'Đã báo giá');
     assert.equal(normalizeStCustomerQuoteStatus('Chờ báo giá', '2026-12-05'), 'Đã báo giá');
 
     // 2. [ST_QUOTE_META] encoding & row normalization (both fallback and native precedence + unsafe URL blocking)
@@ -1658,7 +1659,7 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(nativeRow.spec_info, 'ABS chống cháy');
     assert.equal(nativeRow.received_at, '2026-12-02');
     assert.equal(nativeRow.due_date, '2026-12-05');
-    assert.equal(nativeRow.status, 'Khách chốt đơn');
+    assert.equal(nativeRow.status, 'Đã báo giá');
     assert.equal(isQuoteCompleted(nativeRow), true);
 
     // 3. Source department & assignee options + batch grouping
@@ -1850,7 +1851,8 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(sheet.getCell(5, 3).value, 'Ban Giám Đốc / Sếp trực tiếp');
     assert.equal(sheet.getCell(5, 7).value, 'Trần Thị Kỹ Thuật');
     assert.equal(sheet.getCell(5, 11).value, '2 ngày');
-    assert.equal(sheet.getCell(5, 12).value, 'Khách chốt đơn');
+    assert.equal(sheet.getCell(5, 12).value, 'Đã báo giá');
+    assert.equal(sheet.getCell(6, 5).value, 'Đã báo giá: 1 | Chờ báo giá: 1');
   });
 });
 

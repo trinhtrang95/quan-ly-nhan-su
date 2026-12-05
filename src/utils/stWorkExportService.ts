@@ -730,15 +730,11 @@ export function buildCustomerQuotesWorkbook(
   let rowIdx = 4;
   let pendingCount = 0;
   let quotedCount = 0;
-  let wonCount = 0;
-  let cancelledCount = 0;
 
   quotes.forEach((quote, idx) => {
     const status = normalizeStCustomerQuoteStatus(quote.status, quote.quoted_at);
     if (status === 'Chờ báo giá') pendingCount += 1;
-    else if (status === 'Đã báo giá') quotedCount += 1;
-    else if (status === 'Khách chốt đơn') wonCount += 1;
-    else cancelledCount += 1;
+    else quotedCount += 1;
 
     const waitInfo = computeQuoteWaitDays(quote, todayIso);
     const excelRow = sheet.getRow(rowIdx);
@@ -778,11 +774,9 @@ export function buildCustomerQuotesWorkbook(
   totalRow.getCell(1).value = '';
   totalRow.getCell(2).value = 'Tổng hợp';
   totalRow.getCell(4).value = `${formatNumberVN(quotes.length)} hồ sơ`;
-  totalRow.getCell(5).value = `Chờ báo giá: ${formatNumberVN(
-    pendingCount
-  )} | Đã báo giá: ${formatNumberVN(quotedCount)} | Chốt đơn: ${formatNumberVN(
-    wonCount
-  )} | Từ chối/Hủy: ${formatNumberVN(cancelledCount)}`;
+  totalRow.getCell(5).value = `Đã báo giá: ${formatNumberVN(
+    quotedCount
+  )} | Chờ báo giá: ${formatNumberVN(pendingCount)}`;
   styleTotalRow(totalRow, 14, []);
 
   autoFitWorksheetColumns(sheet, 8, 46);

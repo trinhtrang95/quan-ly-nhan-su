@@ -953,3 +953,87 @@ test('saveStVerificationForProduct creates missing row when id is empty and patc
   assert.equal(updated.st_status, 'Đã kiểm tra');
   assert.equal(updated.conclusion, 'Cố định ST ở LOT 2');
 });
+
+test('fetchStCustomerQuotes and updateStCustomerQuote normalize statuses to 2 canonical values and sync quoted_at', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{ method: string; path: string; body: Record<string, unknown> | null }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const body =
+      typeof options.body === 'string'
+        ? (JSON.parse(options.body) as Record<string, unknown>)
+        : null;
+    calls.push({ method, path, body });
+
+    if (method === 'GET' && path.startsWith('st_customer_quotes')) {
+      return [
+        {
+          id: 'q-legacy-1',
+          customer_short_name: 'SAMSUNG',
+          product_query: 'Coil 1',
+          status: 'Khách chốt đơn',
+          quoted_at: '2026-12-01',
+          created_at: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: 'q-legacy-2',
+          customer_short_name: 'LG',
+          product_query: 'Coil 2',
+          status: 'Từ chối / Hủy',
+          quoted_at: null,
+          created_at: '2026-12-02T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    if (method === 'PATCH' && path.startsWith('st_customer_quotes')) {
+      return [
+        {
+          id: 'q-legacy-1',
+          ...body,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const list = await stWorkService.fetchStCustomerQuotes();
+  assert.equal(list.length, 2);
+  assert.equal(list[0].status, 'Đã báo giá');
+  assert.equal(list[1].status, 'Chờ báo giá');
+
+  const reverted = await stWorkService.updateStCustomerQuote('q-legacy-1', {
+    quote_code: 'BG-0112-01',
+    customer_short_name: 'SAMSUNG',
+    product_query: 'Coil 1',
+    received_at: '2026-12-01',
+    quoted_at: null,
+    status: 'Chờ báo giá',
+  });
+  assert.equal(reverted.status, 'Chờ báo giá');
+  assert.equal(reverted.quoted_at, null);
+  assert.equal(calls[1].body?.status, 'Chờ báo giá');
+  assert.equal(calls[1].body?.quoted_at, null);
+
+  const quoted = await stWorkService.updateStCustomerQuote('q-legacy-1', {
+    quote_code: 'BG-0112-01',
+    customer_short_name: 'SAMSUNG',
+    product_query: 'Coil 1',
+    received_at: '2026-12-01',
+    quoted_at: null,
+    status: 'Đã báo giá',
+  });
+  assert.equal(quoted.status, 'Đã báo giá');
+  assert.ok(quoted.quoted_at && /^\d{4}-\d{2}-\d{2}$/.test(quoted.quoted_at));
+});
+
