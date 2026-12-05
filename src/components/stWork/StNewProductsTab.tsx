@@ -70,6 +70,7 @@ import {
   ICON_ACTION_BTN_CLASS,
   PRIMARY_ADD_BTN_CLASS,
 } from '../common/DataTableCardShell';
+import { ViewModeSwitcherBar } from '../common/ViewModeSwitcherBar';
 
 function formatStSaveError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err || '').trim();
@@ -827,6 +828,28 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col font-sans overflow-hidden">
+      {/* Standalone View Mode Switcher Bar (Danh sách | Kanban) matching LeaveLateLogView */}
+      <ViewModeSwitcherBar
+        ariaLabel="Chế độ xem đơn giá mới"
+        dataTestId="st-new-products-view-switcher"
+        activeId={viewMode}
+        onChange={setViewMode}
+        items={[
+          {
+            id: 'list',
+            label: 'Danh sách',
+            icon: <LayoutList className="w-3.5 h-3.5" />,
+            testId: 'st-view-mode-list',
+          },
+          {
+            id: 'kanban',
+            label: 'Kanban',
+            icon: <Columns3 className="w-3.5 h-3.5" />,
+            testId: 'st-view-mode-kanban',
+          },
+        ]}
+      />
+
       <DataTableCardShell
         dataTestId="st-new-products-card"
         toolbarTestId="st-new-products-toolbar"
@@ -987,42 +1010,6 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         }
         rightActions={
           <>
-            {/* Thanh chuyển đổi View Mode: Danh sách | Kanban */}
-            <div
-              role="group"
-              aria-label="Chế độ hiển thị Đơn giá mới"
-              className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg shrink-0"
-            >
-              <button
-                type="button"
-                data-testid="st-view-mode-list"
-                aria-pressed={viewMode === 'list'}
-                onClick={() => setViewMode('list')}
-                className={`h-full px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  viewMode === 'list'
-                    ? 'bg-[#14539E] text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                <LayoutList className="w-3.5 h-3.5" />
-                <span>Danh sách</span>
-              </button>
-              <button
-                type="button"
-                data-testid="st-view-mode-kanban"
-                aria-pressed={viewMode === 'kanban'}
-                onClick={() => setViewMode('kanban')}
-                className={`h-full px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  viewMode === 'kanban'
-                    ? 'bg-[#14539E] text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                }`}
-              >
-                <Columns3 className="w-3.5 h-3.5" />
-                <span>Kanban</span>
-              </button>
-            </div>
-
             {/* Icon-only Sắp xếp theo (chỉ ở chế độ Danh sách) */}
             {viewMode === 'list' && (
               <div className="relative shrink-0" ref={sortMenuRef}>
