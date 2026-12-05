@@ -5,8 +5,10 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Columns3,
   FileSpreadsheet,
   Image as ImageIcon,
+  LayoutList,
   Loader2,
   Maximize2,
   PackageOpen,
@@ -19,6 +21,7 @@ import {
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
   calculateCompletionDays,
+  classifyNewProductKanbanColumn,
   computeAutoVerificationStatus,
   computeNewProductStatusCounts,
   extractAvailableYearsFromNewProducts,
@@ -36,6 +39,7 @@ import {
   ST_NEW_PRODUCT_SORT_OPTIONS,
   StCustomer,
   StLine,
+  StNewProductKanbanColumnKey,
   StNewProductSortMode,
   StNewProductStatus,
   StProduct,
@@ -58,6 +62,7 @@ import {
 import { exportStVerificationExcel } from '../../utils/stVerificationExportService';
 import { StNewProductProgressImportModal } from './StNewProductProgressImportModal';
 import { StNewProductQuickCreateModal } from './StNewProductQuickCreateModal';
+import { StNewProductsKanbanBoard } from './StNewProductsKanbanBoard';
 import { StVerificationModal } from './StVerificationModal';
 import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
 import {
@@ -144,6 +149,10 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   quickActionSeq = 0,
   onShowToast,
 }) => {
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const [savingKanbanProductId, setSavingKanbanProductId] = useState<
+    string | null
+  >(null);
   const [verificationModalItem, setVerificationModalItem] =
     useState<StVerificationWithProduct | null>(null);
   const [isExportingVerification, setIsExportingVerification] =
@@ -643,9 +652,13 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     return map;
   }, [verifications]);
 
-  const handleOpenVerificationModal = (item: StProductWithStatus) => {
+  const handleOpenVerificationModal = (
+    item: StProductWithStatus,
+    verificationOverride?: StVerification | null
+  ) => {
     const p = item.product;
-    const existing = verificationByProductId.get(p.id);
+    const existing =
+      verificationOverride || verificationByProductId.get(p.id);
     const nowIso = new Date().toISOString();
     const verification: StVerification = existing ?? {
       id: '',
@@ -682,6 +695,111 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     });
   };
 
+  const handleKanbanMoveToColumn = async (
+    item: StProductWithStatus,
+    targetColumn: StNewProductKanbanColumnKey
+  ) => {
+    const p = item.product;
+    const st = item.status;
+    if (savingKanbanProductId === p.id) return;
+
+    const currentColumn = classifyNewProductKanbanColumn(
+      item,
+      verificationByProductId.get(p.id) || null
+    );
+    if (currentColumn === targetColumn) return;
+
+    if (currentColumn === 'st_verifying' && targetColumn === 'st_completed') {
+      onShowToast?.(
+        'Mã hàng đã có kết quả kiểm chứng LOT. Vui lòng mở Kiểm chứng ST nếu muốn đặt lại về Chưa kiểm tra.'
+      );
+      return;
+    }
+
+    if (targetColumn === 'st_verifying' && item.isCompleted) {
+      handleOpenVerificationModal(item);
+      return;
+    }
+
+    const todayIso = getLocalIsoDateToday();
+    let nextProcessErp = Boolean(st?.has_process_erp);
+    let nextProcessDate: string | null = st?.process_erp_date || null;
+    let nextSt = Boolean(st?.has_st);
+    let nextStDate: string | null = st?.st_date || null;
+
+    if (targetColumn === 'new_product') {
+      nextProcessErp = false;
+      nextProcessDate = null;
+      nextSt = false;
+      nextStDate = null;
+    } else if (targetColumn === 'process_created') {
+      nextProcessErp = true;
+      nextProcessDate = nextProcessDate || todayIso;
+      nextSt = false;
+      nextStDate = null;
+    } else if (
+      targetColumn === 'st_completed' ||
+      targetColumn === 'st_verifying'
+    ) {
+      nextProcessErp = true;
+      nextProcessDate = nextProcessDate || todayIso;
+      nextSt = true;
+      nextStDate = nextStDate || todayIso;
+    }
+
+    setSavingKanbanProductId(p.id);
+    try {
+      const savedStatus = await upsertStNewProductStatus({
+        id: st?.id || null,
+        product_id: p.id,
+        has_process_erp: nextProcessErp,
+        process_erp_date: nextProcessDate,
+        has_st: nextSt,
+        st_date: nextStDate,
+        unit_price: st?.unit_price ?? null,
+        currency: st?.currency || 'VND',
+        notes: st?.notes ?? null,
+      });
+
+      onStatusUpdated(savedStatus);
+
+      let pushedVerification: StVerification | null = null;
+      if (isNewProductCompleted(savedStatus)) {
+        pushedVerification = await ensureStVerificationForProduct(p.id).catch(
+          () => null
+        );
+        if (pushedVerification) {
+          onVerificationsCreated?.([pushedVerification]);
+        }
+      }
+
+      await onRefresh();
+
+      if (targetColumn === 'st_verifying') {
+        const nextItem: StProductWithStatus = {
+          ...item,
+          status: savedStatus,
+          isCompleted: true,
+          currentWaitingStep: null,
+          waitingLabel: 'Hoàn thành',
+        };
+        handleOpenVerificationModal(nextItem, pushedVerification);
+      } else {
+        const msg =
+          targetColumn === 'new_product'
+            ? `Đã hoàn tác mã "${p.product_code}" về Mã hàng mới.`
+            : targetColumn === 'process_created'
+            ? `Đã cập nhật mã "${p.product_code}" sang Đã tạo quy trình.`
+            : `Đã hoàn thành ST cho mã "${p.product_code}" và chuyển sang Đã có ST.`;
+        onShowToast?.(msg);
+      }
+    } catch (err) {
+      onShowToast?.(formatStSaveError(err));
+    } finally {
+      setSavingKanbanProductId(null);
+    }
+  };
+
   const handleExportVerificationExcel = async () => {
     if (isExportingVerification) return;
     setIsExportingVerification(true);
@@ -714,6 +832,11 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         toolbarTestId="st-new-products-toolbar"
         bodyTestId="st-new-products-table-wrapper"
         toolbarClassName="xl:flex-nowrap"
+        bodyClassName={
+          viewMode === 'kanban'
+            ? 'flex-1 min-h-0 overflow-y-auto xl:overflow-hidden p-3 bg-slate-50/40'
+            : 'flex-1 min-h-0 overflow-auto'
+        }
         leftControls={
           <>
             {/* 1. Ô tìm kiếm */}
@@ -794,7 +917,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               value={lineFilter}
               onChange={(e) => setLineFilter(e.target.value)}
               aria-label="Lọc theo Line"
-              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[88px] shrink-0"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[104px] shrink-0"
             >
               <option value="ALL">Tất cả Line</option>
               {lineNames.map((name) => (
@@ -819,104 +942,144 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               ))}
             </select>
 
-            {/* 7. Hiện trạng */}
-            <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
-              <button
-                type="button"
-                data-testid="st-status-filter-all"
-                onClick={() => setStatusFilter('all')}
-                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  statusFilter === 'all'
-                    ? 'bg-[#14539E] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tất cả ({formatNumberVN(summaryCounts.total)})
-              </button>
-              <button
-                type="button"
-                data-testid="st-status-filter-completed"
-                onClick={() => setStatusFilter('completed')}
-                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  statusFilter === 'completed'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Hoàn thành ({formatNumberVN(summaryCounts.completed)})
-              </button>
-              <button
-                type="button"
-                data-testid="st-status-filter-in_progress"
-                onClick={() => setStatusFilter('in_progress')}
-                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  statusFilter === 'in_progress'
-                    ? 'bg-amber-600 text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Đang làm ({formatNumberVN(summaryCounts.inProgress)})
-              </button>
-            </div>
+            {/* 7. Hiện trạng (chỉ hiển thị ở chế độ Danh sách) */}
+            {viewMode === 'list' && (
+              <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
+                <button
+                  type="button"
+                  data-testid="st-status-filter-all"
+                  onClick={() => setStatusFilter('all')}
+                  className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    statusFilter === 'all'
+                      ? 'bg-[#14539E] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Tất cả ({formatNumberVN(summaryCounts.total)})
+                </button>
+                <button
+                  type="button"
+                  data-testid="st-status-filter-completed"
+                  onClick={() => setStatusFilter('completed')}
+                  className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    statusFilter === 'completed'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Hoàn thành ({formatNumberVN(summaryCounts.completed)})
+                </button>
+                <button
+                  type="button"
+                  data-testid="st-status-filter-in_progress"
+                  onClick={() => setStatusFilter('in_progress')}
+                  className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                    statusFilter === 'in_progress'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Đang làm ({formatNumberVN(summaryCounts.inProgress)})
+                </button>
+              </div>
+            )}
           </>
         }
         rightActions={
           <>
-            {/* Icon-only Sắp xếp theo */}
-            <div className="relative shrink-0" ref={sortMenuRef}>
+            {/* Thanh chuyển đổi View Mode: Danh sách | Kanban */}
+            <div
+              role="group"
+              aria-label="Chế độ hiển thị Đơn giá mới"
+              className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg shrink-0"
+            >
               <button
                 type="button"
-                data-testid="st-new-products-sort-btn"
-                onClick={() => setIsSortMenuOpen((prev) => !prev)}
-                aria-haspopup="menu"
-                aria-expanded={isSortMenuOpen}
-                aria-label="Sắp xếp theo"
-                title={`Sắp xếp theo (${activeSortOption.label})`}
-                className={`${ICON_ACTION_BTN_CLASS} ${
-                  isSortMenuOpen
-                    ? 'border-[#14539E] bg-blue-50 text-[#14539E]'
-                    : ''
+                data-testid="st-view-mode-list"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'list'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                 }`}
               >
-                <ArrowUpDown className="w-3.5 h-3.5" />
+                <LayoutList className="w-3.5 h-3.5" />
+                <span>Danh sách</span>
               </button>
-
-              {isSortMenuOpen && (
-                <div
-                  role="menu"
-                  data-testid="st-new-products-sort-menu"
-                  className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30"
-                >
-                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                    Sắp xếp danh sách
-                  </div>
-                  {ST_NEW_PRODUCT_SORT_OPTIONS.map((opt) => {
-                    const active = sortMode === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={active}
-                        data-testid={`st-sort-option-${opt.value}`}
-                        onClick={() => {
-                          setSortMode(opt.value);
-                          setIsSortMenuOpen(false);
-                        }}
-                        className={`w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-blue-50/80 text-[#14539E] font-semibold'
-                            : 'text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>{opt.label}</span>
-                        {active && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              <button
+                type="button"
+                data-testid="st-view-mode-kanban"
+                aria-pressed={viewMode === 'kanban'}
+                onClick={() => setViewMode('kanban')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === 'kanban'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                }`}
+              >
+                <Columns3 className="w-3.5 h-3.5" />
+                <span>Kanban</span>
+              </button>
             </div>
+
+            {/* Icon-only Sắp xếp theo (chỉ ở chế độ Danh sách) */}
+            {viewMode === 'list' && (
+              <div className="relative shrink-0" ref={sortMenuRef}>
+                <button
+                  type="button"
+                  data-testid="st-new-products-sort-btn"
+                  onClick={() => setIsSortMenuOpen((prev) => !prev)}
+                  aria-haspopup="menu"
+                  aria-expanded={isSortMenuOpen}
+                  aria-label="Sắp xếp theo"
+                  title={`Sắp xếp theo (${activeSortOption.label})`}
+                  className={`${ICON_ACTION_BTN_CLASS} ${
+                    isSortMenuOpen
+                      ? 'border-[#14539E] bg-blue-50 text-[#14539E]'
+                      : ''
+                  }`}
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                </button>
+
+                {isSortMenuOpen && (
+                  <div
+                    role="menu"
+                    data-testid="st-new-products-sort-menu"
+                    className="absolute right-0 mt-1.5 w-64 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-30"
+                  >
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Sắp xếp danh sách
+                    </div>
+                    {ST_NEW_PRODUCT_SORT_OPTIONS.map((opt) => {
+                      const active = sortMode === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          data-testid={`st-sort-option-${opt.value}`}
+                          onClick={() => {
+                            setSortMode(opt.value);
+                            setIsSortMenuOpen(false);
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-blue-50/80 text-[#14539E] font-semibold'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Icon-only Xuất Excel Kiểm chứng ST (Hàn – Việt) */}
             <button
@@ -948,36 +1111,42 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             </button>
           </>
         }
-        footerProps={{
-          dataTestId: 'st-new-products-table-footer',
-          totalItems: filteredItems.length,
-          currentPage: paginationMeta.currentPage,
-          pageSize,
-          onPageChange: setPage,
-          onPageSizeChange: (size) => {
-            setPageSize(size);
-            setPage(1);
-          },
-          itemLabel: 'mã hàng',
-          summaryItems: (
-            <div className="flex flex-wrap items-center gap-3 text-[11px]">
-              <span className="font-mono text-slate-700">
-                Tổng mã hàng:{' '}
-                <strong className="text-[#14539E]">
-                  {formatNumberVN(summaryCounts.total)}
-                </strong>
-              </span>
-              <span className="text-slate-300">|</span>
-              <span className="font-mono text-emerald-700">
-                Hoàn thành: <strong>{formatNumberVN(summaryCounts.completed)}</strong>
-              </span>
-              <span className="text-slate-300">|</span>
-              <span className="font-mono text-amber-700">
-                Đang làm: <strong>{formatNumberVN(summaryCounts.inProgress)}</strong>
-              </span>
-            </div>
-          ),
-        }}
+        footerProps={
+          viewMode === 'list'
+            ? {
+                dataTestId: 'st-new-products-table-footer',
+                totalItems: filteredItems.length,
+                currentPage: paginationMeta.currentPage,
+                pageSize,
+                onPageChange: setPage,
+                onPageSizeChange: (size) => {
+                  setPageSize(size);
+                  setPage(1);
+                },
+                itemLabel: 'mã hàng',
+                summaryItems: (
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    <span className="font-mono text-slate-700">
+                      Tổng mã hàng:{' '}
+                      <strong className="text-[#14539E]">
+                        {formatNumberVN(summaryCounts.total)}
+                      </strong>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span className="font-mono text-emerald-700">
+                      Hoàn thành:{' '}
+                      <strong>{formatNumberVN(summaryCounts.completed)}</strong>
+                    </span>
+                    <span className="text-slate-300">|</span>
+                    <span className="font-mono text-amber-700">
+                      Đang làm:{' '}
+                      <strong>{formatNumberVN(summaryCounts.inProgress)}</strong>
+                    </span>
+                  </div>
+                ),
+              }
+            : undefined
+        }
       >
         {isLoading && productsWithStatus.length === 0 ? (
           <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
@@ -1013,6 +1182,17 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               )}
             </div>
           </div>
+        ) : viewMode === 'kanban' ? (
+          <StNewProductsKanbanBoard
+            items={preStatusFilteredItems}
+            verifications={verifications}
+            savingProductId={savingKanbanProductId}
+            onOpenDetailModal={handleOpenDetailModal}
+            onOpenVerificationModal={(item) =>
+              handleOpenVerificationModal(item)
+            }
+            onMoveToColumn={handleKanbanMoveToColumn}
+          />
         ) : filteredItems.length === 0 ? (
           <div className="p-10 text-center text-xs text-slate-500">
             Không có mã hàng nào khớp bộ lọc hiện tại.

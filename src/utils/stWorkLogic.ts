@@ -1510,6 +1510,7 @@ export function getStNewProductFilterDate(item: StProductWithStatus): string {
   return (
     toIsoDateOnly(item.status?.process_erp_date) ||
     toIsoDateOnly(item.status?.st_date) ||
+    toIsoDateOnly(item.product?.created_at) ||
     ''
   );
 }
@@ -2299,4 +2300,150 @@ export function filterCompletedVerificationsForExport(
   return verifications.filter((v) => completedProductIds.has(v.product_id));
 }
 
+// ==========================================
+// Kanban View (`Đơn giá mới`) Logic
+// ==========================================
 
+export type StNewProductKanbanColumnKey =
+  | 'new_product'
+  | 'process_created'
+  | 'st_completed'
+  | 'st_verifying';
+
+export interface StNewProductKanbanCardEntry {
+  item: StProductWithStatus;
+  verification: StVerification | null;
+  verificationStatus: StVerificationStatus;
+}
+
+export function resolveEffectiveVerificationStatus(
+  verification: StVerification | null | undefined
+): StVerificationStatus {
+  if (!verification) return 'Chưa kiểm tra';
+  const sanitized = sanitizeSequentialLotValues({
+    lot1Result: verification.lot1_result,
+    lot2Result: verification.lot2_result,
+    lot3Result: verification.lot3_result,
+    lot1Note: verification.lot1_note || '',
+    lot2Note: verification.lot2_note || '',
+    lot3Note: verification.lot3_note || '',
+  });
+  return computeAutoVerificationStatus(
+    sanitized.lot1Result,
+    sanitized.lot2Result,
+    sanitized.lot3Result
+  );
+}
+
+/**
+ * Phân loại mã hàng vào đúng 1 trong 4 cột Kanban:
+ * 1) `new_product` (Mã hàng mới): chưa có Quy trình ERP (!has_process) và chưa có ST (!has_unit_price)
+ * 2) `process_created` (Đã tạo quy trình): đã có Quy trình ERP nhưng chưa hoàn thành ST
+ * 3) `st_completed` (Đã có ST): HIỆN TRẠNG === 'Hoàn thành' và kiểm chứng ST đang 'Chưa kiểm tra'
+ * 4) `st_verifying` (ST kiểm chứng): HIỆN TRẠNG === 'Hoàn thành' và kiểm chứng ST là 'Đang kiểm tra' hoặc 'Đã kiểm tra'
+ */
+export function classifyNewProductKanbanColumn(
+  item: StProductWithStatus,
+  verification?: StVerification | null
+): StNewProductKanbanColumnKey {
+  if (item.isCompleted) {
+    const verStatus = resolveEffectiveVerificationStatus(verification);
+    if (verStatus === 'Đang kiểm tra' || verStatus === 'Đã kiểm tra') {
+      return 'st_verifying';
+    }
+    return 'st_completed';
+  }
+  const hasProcessErp = Boolean(item.status?.has_process_erp);
+  if (hasProcessErp) {
+    return 'process_created';
+  }
+  return 'new_product';
+}
+
+export function groupNewProductsByKanbanColumn(
+  items: StProductWithStatus[],
+  verifications: StVerification[]
+): Record<StNewProductKanbanColumnKey, StNewProductKanbanCardEntry[]> {
+  const verMap = new Map<string, StVerification>();
+  for (const v of verifications) {
+    if (v.product_id && !verMap.has(v.product_id)) {
+      verMap.set(v.product_id, v);
+    }
+  }
+
+  const grouped: Record<
+    StNewProductKanbanColumnKey,
+    StNewProductKanbanCardEntry[]
+  > = {
+    new_product: [],
+    process_created: [],
+    st_completed: [],
+    st_verifying: [],
+  };
+
+  for (const item of items) {
+    const verification = verMap.get(item.product.id) || null;
+    const verificationStatus = resolveEffectiveVerificationStatus(verification);
+    const col = classifyNewProductKanbanColumn(item, verification);
+    grouped[col].push({
+      item,
+      verification,
+      verificationStatus,
+    });
+  }
+
+  const getEntryActivityTimestamp = (
+    entry: StNewProductKanbanCardEntry
+  ): string => {
+    const candidates = [
+      entry.verification?.updated_at || '',
+      entry.item.status?.updated_at || '',
+      entry.item.product.updated_at || '',
+      entry.item.product.created_at || '',
+    ];
+    let latest = '';
+    for (const c of candidates) {
+      if (c && c > latest) latest = c;
+    }
+    return latest;
+  };
+
+  for (const key of Object.keys(grouped) as StNewProductKanbanColumnKey[]) {
+    grouped[key].sort((a, b) => {
+      const ta = getEntryActivityTimestamp(a);
+      const tb = getEntryActivityTimestamp(b);
+      if (ta !== tb) return tb.localeCompare(ta);
+      return 0;
+    });
+  }
+
+  return grouped;
+}
+
+export function formatShortDayMonthVN(dateStr?: string | null): string {
+  const iso = toIsoDateOnly(dateStr);
+  if (!iso) return '—';
+  const [, m, d] = iso.split('-');
+  return `${d}/${m}`;
+}
+
+export function formatKanbanColumn4Summary(
+  verification: StVerification | null | undefined
+): string {
+  if (!verification) return 'Đang kiểm chứng';
+  const sanitized = sanitizeSequentialLotValues({
+    lot1Result: verification.lot1_result,
+    lot2Result: verification.lot2_result,
+    lot3Result: verification.lot3_result,
+    lot1Note: verification.lot1_note || '',
+    lot2Note: verification.lot2_note || '',
+    lot3Note: verification.lot3_note || '',
+  });
+  if (sanitized.lot1Result === 'Đạt') return 'Cố định ST ở LOT 1';
+  if (sanitized.lot2Result === 'Đạt') return 'Cố định ST ở LOT 2';
+  if (sanitized.lot3Result === 'Đạt') return 'Cố định ST ở LOT 3';
+  if (sanitized.lot3Result === 'Chưa đạt') return 'LOT 3: Chưa đạt';
+  if (sanitized.lot2Result === 'Chưa đạt') return 'LOT 2: Chưa đạt';
+  if (sanitized.lot1Result === 'Chưa đạt') return 'LOT 1: Chưa đạt';
+  return verification.conclusion || 'Đang kiểm chứng';
+}

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyRealtimeStRow,
   calculateCompletionDays,
+  classifyNewProductKanbanColumn,
   computeAutoVerificationConclusion,
   computeAutoVerificationStatus,
   computeChangeRequestStatusCounts,
@@ -18,10 +19,13 @@ import {
   filterCompletedVerificationsForExport,
   filterNewProductsList,
   filterVerificationsList,
+  formatKanbanColumn4Summary,
+  formatShortDayMonthVN,
   generateNextRequestCode,
   getNewProductWaitingLabel,
   getPendingWorkflowStep,
   getStNewProductWeekOptions,
+  groupNewProductsByKanbanColumn,
   isNewProductCompleted,
   mergeProductsWithStatus,
   mergeVerificationsWithProducts,
@@ -44,6 +48,7 @@ import {
   type StCustomerQuote,
   type StNewProductStatus,
   type StProduct,
+  type StProductWithStatus,
   type StVerification,
 } from './stWorkLogic';
 import { buildStReportWorkbook } from './stWorkExportService';
@@ -1344,5 +1349,165 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       'Nội dung thay đổi / 변경 내용',
       'Kết luận / 결론',
     ]);
+  });
+
+  it('classifies items into the 4 Kanban columns and formats dates and LOT summaries accurately', () => {
+    const makeProduct = (id: string, code: string): StProduct => ({
+      id,
+      line_name: 'S',
+      customer_short_name: 'ARTRON',
+      product_name: `Model ${code}`,
+      product_code: code,
+      specification: 'EED1312',
+      image_url: null,
+      created_at: '2026-12-03T08:00:00Z',
+      updated_at: '2026-12-03T08:00:00Z',
+    });
+
+    const itemCol1: StProductWithStatus = {
+      product: makeProduct('k1', 'K-001'),
+      status: buildFullCompletedStatus({
+        id: 'st-k1',
+        product_id: 'k1',
+        has_process_erp: false,
+        process_erp_date: null,
+        has_st: false,
+        st_date: null,
+      }),
+      isCompleted: false,
+      currentWaitingStep: 'process_erp',
+      waitingLabel: 'Chờ QT ERP',
+      completionDays: null,
+    };
+
+    const itemCol2: StProductWithStatus = {
+      product: makeProduct('k2', 'K-002'),
+      status: buildFullCompletedStatus({
+        id: 'st-k2',
+        product_id: 'k2',
+        has_process_erp: true,
+        process_erp_date: '2026-12-04',
+        has_st: false,
+        st_date: null,
+      }),
+      isCompleted: false,
+      currentWaitingStep: 'st',
+      waitingLabel: 'Chờ ST',
+      completionDays: null,
+    };
+
+    const itemCol3: StProductWithStatus = {
+      product: makeProduct('k3', 'K-003'),
+      status: buildFullCompletedStatus({
+        id: 'st-k3',
+        product_id: 'k3',
+        has_process_erp: true,
+        process_erp_date: '2026-12-04',
+        has_st: true,
+        st_date: '2026-12-05',
+      }),
+      isCompleted: true,
+      currentWaitingStep: null,
+      waitingLabel: 'Hoàn thành',
+      completionDays: 2,
+    };
+
+    const itemCol4: StProductWithStatus = {
+      product: makeProduct('k4', 'K-004'),
+      status: buildFullCompletedStatus({
+        id: 'st-k4',
+        product_id: 'k4',
+        has_process_erp: true,
+        process_erp_date: '2026-12-04',
+        has_st: true,
+        st_date: '2026-12-05',
+      }),
+      isCompleted: true,
+      currentWaitingStep: null,
+      waitingLabel: 'Hoàn thành',
+      completionDays: 2,
+    };
+
+    const verifications: StVerification[] = [
+      // Even if k2 has a stale verification row, !isCompleted stays in Column 2
+      normalizeStVerificationRow({
+        id: 'v-k2',
+        product_id: 'k2',
+        st_status: 'Đã kiểm tra',
+        lot1_result: 'Đạt',
+      }),
+      normalizeStVerificationRow({
+        id: 'v-k3',
+        product_id: 'k3',
+        st_status: 'Chưa kiểm tra',
+        lot1_result: null,
+      }),
+      normalizeStVerificationRow({
+        id: 'v-k4',
+        product_id: 'k4',
+        st_status: 'Đang kiểm tra',
+        lot1_result: 'Chưa đạt',
+        lot2_result: 'Đạt',
+      }),
+    ];
+
+    assert.equal(classifyNewProductKanbanColumn(itemCol1, null), 'new_product');
+    assert.equal(
+      classifyNewProductKanbanColumn(itemCol2, verifications[0]),
+      'process_created'
+    );
+    assert.equal(
+      classifyNewProductKanbanColumn(itemCol3, verifications[1]),
+      'st_completed'
+    );
+    assert.equal(
+      classifyNewProductKanbanColumn(itemCol4, verifications[2]),
+      'st_verifying'
+    );
+
+    const grouped = groupNewProductsByKanbanColumn(
+      [itemCol1, itemCol2, itemCol3, itemCol4],
+      verifications
+    );
+    assert.deepEqual(
+      grouped.new_product.map((c) => c.item.product.product_code),
+      ['K-001']
+    );
+    assert.deepEqual(
+      grouped.process_created.map((c) => c.item.product.product_code),
+      ['K-002']
+    );
+    assert.deepEqual(
+      grouped.st_completed.map((c) => c.item.product.product_code),
+      ['K-003']
+    );
+    assert.deepEqual(
+      grouped.st_verifying.map((c) => c.item.product.product_code),
+      ['K-004']
+    );
+
+    assert.equal(formatShortDayMonthVN('2026-12-03T08:00:00Z'), '03/12');
+    assert.equal(formatShortDayMonthVN(null), '—');
+    assert.equal(formatKanbanColumn4Summary(verifications[2]), 'Cố định ST ở LOT 2');
+    assert.equal(
+      formatKanbanColumn4Summary(
+        normalizeStVerificationRow({
+          id: 'v-fail1',
+          product_id: 'k5',
+          lot1_result: 'Chưa đạt',
+        })
+      ),
+      'LOT 1: Chưa đạt'
+    );
+
+    // Column 1 (Mã hàng mới) without process_erp_date/st_date uses created_at so it remains visible under Year/Month filter
+    const decFiltered = filterNewProductsList(
+      [itemCol1, itemCol2, itemCol3, itemCol4],
+      { yearFilter: '2026', monthFilter: '12' }
+    );
+    assert.deepEqual(
+      decFiltered.map((x) => x.product.product_code),
+      ['K-001', 'K-002', 'K-003', 'K-004']
+    );
   });
 });
