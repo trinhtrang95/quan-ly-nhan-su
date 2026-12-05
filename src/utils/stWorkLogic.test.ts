@@ -3,27 +3,34 @@ import assert from 'node:assert/strict';
 import {
   applyRealtimeStRow,
   calculateCompletionDays,
+  computeAutoVerificationStatus,
   computeChangeRequestStatusCounts,
   computeNewProductStatusCounts,
   computeStOverviewMetrics,
   computeStReportComparison,
+  computeVerificationStatusCounts,
   countUniqueChangeRequestSheets,
   encodeStepsIntoNotes,
   extractAvailableYearsFromChangeRequests,
   extractAvailableYearsFromNewProducts,
   filterChangeRequestsList,
   filterNewProductsList,
+  filterVerificationsList,
   generateNextRequestCode,
   getNewProductWaitingLabel,
   getPendingWorkflowStep,
   getStNewProductWeekOptions,
   isNewProductCompleted,
   mergeProductsWithStatus,
+  mergeVerificationsWithProducts,
   normalizeChangeRequestProcessStage,
   normalizeStChangeRequestRow,
   normalizeStChangeRequestStatus,
+  normalizeStLotResult,
   normalizeStNewProductStatusRow,
   normalizeStProductRow,
+  normalizeStVerificationRow,
+  normalizeStVerificationStatus,
   resolveOverviewPeriodRange,
   resolveReportPeriodRange,
   sortChangeRequestsList,
@@ -34,8 +41,14 @@ import {
   type StCustomerQuote,
   type StNewProductStatus,
   type StProduct,
+  type StVerification,
 } from './stWorkLogic';
 import { buildStReportWorkbook } from './stWorkExportService';
+import {
+  buildStVerificationWorkbook,
+  mapLotResultToBilingual,
+  mapVerificationStatusToBilingual,
+} from './stVerificationExportService';
 
 function buildFullCompletedStatus(
   overrides: Partial<StNewProductStatus> = {}
@@ -899,5 +912,253 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       sortChangeRequestsList(reqList, 'product_code_asc').map((r) => r.id),
       ['cr-3', 'cr-2', 'cr-1']
     );
+  });
+
+  it('normalizes st_verification rows, computes auto status from 3 LOTs, counts, and filters accurately', () => {
+    assert.equal(normalizeStVerificationStatus(null), 'Chưa kiểm tra');
+    assert.equal(normalizeStVerificationStatus('미점검'), 'Chưa kiểm tra');
+    assert.equal(normalizeStVerificationStatus('점검 중'), 'Đang kiểm tra');
+    assert.equal(normalizeStVerificationStatus('점검 완료'), 'Đã kiểm tra');
+
+    assert.equal(normalizeStLotResult('Đạt'), 'Đạt');
+    assert.equal(normalizeStLotResult('합격'), 'Đạt');
+    assert.equal(normalizeStLotResult('Chưa đạt'), 'Chưa đạt');
+    assert.equal(normalizeStLotResult('불합격'), 'Chưa đạt');
+    assert.equal(normalizeStLotResult('—'), null);
+
+    // Auto status rules across 3 LOTs
+    assert.equal(computeAutoVerificationStatus(null, null, null), 'Chưa kiểm tra');
+    assert.equal(computeAutoVerificationStatus('Chưa đạt', null, null), 'Đang kiểm tra');
+    assert.equal(computeAutoVerificationStatus(null, 'Chưa đạt', null), 'Đang kiểm tra');
+    assert.equal(computeAutoVerificationStatus('Chưa đạt', 'Chưa đạt', null), 'Đang kiểm tra');
+    assert.equal(computeAutoVerificationStatus('Đạt', null, null), 'Đã kiểm tra');
+    assert.equal(computeAutoVerificationStatus('Chưa đạt', 'Đạt', null), 'Đã kiểm tra');
+    assert.equal(computeAutoVerificationStatus('Chưa đạt', 'Chưa đạt', 'Đạt'), 'Đã kiểm tra');
+    assert.equal(computeAutoVerificationStatus('Đạt', 'Chưa đạt', null), 'Đang kiểm tra');
+
+    const normalized = normalizeStVerificationRow({
+      id: 'ver-1',
+      product_id: 'prod-1',
+      st_status: 'Đang kiểm tra',
+      lot1_result: 'Chưa đạt',
+      lot2_result: null,
+      lot3_result: '',
+      lot1_note: '  Thiếu người công đoạn hàn  ',
+      lot2_note: ' ',
+      standard_st: '45.5',
+      actual_st: 51,
+      standard_workers: 4,
+      actual_workers: 5,
+      conclusion: 'Theo dõi tiếp LOT 2',
+      st_products: {
+        id: 'prod-1',
+        name: 'Motor Coil X',
+        code: 'MC-100',
+        customer_short_name: 'SAMSUNG',
+      },
+    });
+    assert.equal(normalized.st_status, 'Đang kiểm tra');
+    assert.equal(normalized.lot1_result, 'Chưa đạt');
+    assert.equal(normalized.lot2_result, null);
+    assert.equal(normalized.lot1_note, 'Thiếu người công đoạn hàn');
+    assert.equal(normalized.lot2_note, null);
+    assert.equal(normalized.standard_st, 45.5);
+    assert.equal(normalized.actual_workers, 5);
+    assert.equal(normalized.product?.product_name, 'Motor Coil X');
+    assert.equal(normalized.product?.product_code, 'MC-100');
+
+    const products: StProduct[] = [
+      {
+        id: 'prod-1',
+        line_name: 'S Line',
+        customer_short_name: 'SAMSUNG',
+        product_name: 'Motor Coil X',
+        product_code: 'MC-100',
+        specification: 'Spec X',
+        image_url: null,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+      {
+        id: 'prod-2',
+        line_name: 'M Line',
+        customer_short_name: 'LG',
+        product_name: 'Sensor Y',
+        product_code: 'SN-200',
+        specification: 'Spec Y',
+        image_url: null,
+        created_at: '2026-12-02T00:00:00Z',
+        updated_at: '2026-12-02T00:00:00Z',
+      },
+    ];
+    const verifications: StVerification[] = [
+      normalized,
+      normalizeStVerificationRow({
+        id: 'ver-2',
+        product_id: 'prod-2',
+        st_status: 'Đã kiểm tra',
+        lot1_result: 'Đạt',
+        standard_st: 30,
+        actual_st: 29,
+        standard_workers: 3,
+        actual_workers: 3,
+        conclusion: 'Cố định ST ở LOT 1',
+      }),
+      normalizeStVerificationRow({
+        id: 'ver-3',
+        product_id: 'prod-3',
+        st_status: 'Chưa kiểm tra',
+        st_products: {
+          product_name: 'Relay Z',
+          product_code: 'RL-300',
+          customer_short_name: 'CANON',
+        },
+      }),
+    ];
+
+    const merged = mergeVerificationsWithProducts(verifications, products);
+    assert.equal(merged.length, 3);
+    assert.equal(merged[0].modelName, 'Motor Coil X');
+    assert.equal(merged[1].productCode, 'SN-200');
+    assert.equal(merged[2].customerShortName, 'CANON');
+
+    assert.deepEqual(computeVerificationStatusCounts(merged), {
+      total: 3,
+      notChecked: 1,
+      checking: 1,
+      checked: 1,
+    });
+
+    assert.deepEqual(
+      filterVerificationsList(merged, { searchQuery: 'lg' }).map(
+        (x) => x.productCode
+      ),
+      ['SN-200']
+    );
+    assert.deepEqual(
+      filterVerificationsList(merged, { statusFilter: 'Đã kiểm tra' }).map(
+        (x) => x.productCode
+      ),
+      ['SN-200']
+    );
+  });
+
+  it('builds bilingual Korean-Vietnamese ST verification Excel workbook with 2 sheets and required headers', () => {
+    assert.equal(
+      mapVerificationStatusToBilingual('Đã kiểm tra'),
+      'Đã kiểm tra / 점검 완료'
+    );
+    assert.equal(
+      mapVerificationStatusToBilingual('Đang kiểm tra'),
+      'Đang kiểm tra / 점검 중'
+    );
+    assert.equal(
+      mapVerificationStatusToBilingual('Chưa kiểm tra'),
+      'Chưa kiểm tra / 미점검'
+    );
+    assert.equal(mapLotResultToBilingual('Đạt'), 'Đạt / 합격');
+    assert.equal(mapLotResultToBilingual('Chưa đạt'), 'Chưa đạt / 불합격');
+    assert.equal(mapLotResultToBilingual(null), '');
+
+    const items = mergeVerificationsWithProducts(
+      [
+        normalizeStVerificationRow({
+          id: 'ver-exp-1',
+          product_id: 'p-exp-1',
+          st_status: 'Đã kiểm tra',
+          lot1_result: 'Chưa đạt',
+          lot2_result: 'Đạt',
+          lot3_result: null,
+          lot1_note: 'Cải tiến đồ gá kẹp',
+          lot2_note: 'Ổn định thao tác',
+          lot3_note: null,
+          standard_st: 45,
+          actual_st: 43.5,
+          standard_workers: 4,
+          actual_workers: 4,
+          conclusion: 'Cố định ST ở LOT 2',
+        }),
+      ],
+      [
+        {
+          id: 'p-exp-1',
+          line_name: 'S Line',
+          customer_short_name: 'POWERNET',
+          product_name: 'Transformer A',
+          product_code: 'TR-901',
+          specification: 'EE25',
+          image_url: null,
+          created_at: '2026-12-01T00:00:00Z',
+          updated_at: '2026-12-01T00:00:00Z',
+        },
+      ]
+    );
+
+    const wb = buildStVerificationWorkbook(items);
+    assert.deepEqual(
+      wb.worksheets.map((ws) => ws.name),
+      ['ST 검증현황', 'Hướng dẫn sử dụng']
+    );
+
+    const s1 = wb.getWorksheet('ST 검증현황');
+    assert.ok(s1);
+    assert.equal(
+      s1.getCell(1, 1).value,
+      'ST 검증현황 / HIỆN TRẠNG KIỂM CHỨNG ST SẢN PHẨM SẢN XUẤT LẦN ĐẦU'
+    );
+    assert.equal(s1.getCell(2, 1).value, 'No.');
+    assert.equal(s1.getCell(2, 5).value, 'ST Status');
+    assert.equal(
+      s1.getCell(2, 6).value,
+      'Kết quả kiểm chứng sau 3 LOT / 3 LOT 검증 결과'
+    );
+    assert.equal(
+      s1.getCell(2, 9).value,
+      'Nội dung thay đổi / điều chỉnh / 변경 및 조정 내용'
+    );
+    assert.equal(s1.getCell(2, 12).value, 'ST tiêu chuẩn / 표준 ST (sec)');
+    assert.equal(s1.getCell(2, 13).value, 'ST thực tế / 실제 ST (sec)');
+    assert.equal(s1.getCell(2, 14).value, 'Số người ST / 기준 인원');
+    assert.equal(s1.getCell(2, 15).value, 'Số người thực tế / 실제 인원');
+    assert.equal(s1.getCell(2, 16).value, 'Kết luận / 결론');
+    assert.equal(s1.getCell(3, 6).value, 'LOT 1');
+    assert.equal(s1.getCell(3, 11).value, 'LOT 3');
+
+    // Data row 4 bilingual values
+    assert.equal(s1.getCell(4, 1).value, 1);
+    assert.equal(s1.getCell(4, 2).value, 'Transformer A');
+    assert.equal(s1.getCell(4, 3).value, 'TR-901');
+    assert.equal(s1.getCell(4, 4).value, 'POWERNET');
+    assert.equal(s1.getCell(4, 5).value, 'Đã kiểm tra / 점검 완료');
+    assert.equal(s1.getCell(4, 6).value, 'Chưa đạt / 불합격');
+    assert.equal(s1.getCell(4, 7).value, 'Đạt / 합격');
+    assert.equal(s1.getCell(4, 8).value, '');
+    assert.equal(s1.getCell(4, 9).value, 'Cải tiến đồ gá kẹp');
+    assert.equal(s1.getCell(4, 12).value, 45);
+    assert.equal(s1.getCell(4, 13).value, 43.5);
+    assert.equal(s1.getCell(4, 16).value, 'Cố định ST ở LOT 2');
+
+    const s2 = wb.getWorksheet('Hướng dẫn sử dụng');
+    assert.ok(s2);
+    assert.equal(
+      s2.getCell(1, 1).value,
+      'HƯỚNG DẪN SỬ DỤNG BÁO CÁO KIỂM TRA ST / ST 점검 보고서 작성 안내'
+    );
+    const guideTopics = [
+      s2.getCell(3, 1).value,
+      s2.getCell(4, 1).value,
+      s2.getCell(5, 1).value,
+      s2.getCell(6, 1).value,
+      s2.getCell(7, 1).value,
+      s2.getCell(8, 1).value,
+    ];
+    assert.deepEqual(guideTopics, [
+      'ST Status',
+      'LOT 1',
+      'LOT 2',
+      'LOT 3',
+      'Nội dung thay đổi / 변경 내용',
+      'Kết luận / 결론',
+    ]);
   });
 });

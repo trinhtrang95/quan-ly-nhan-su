@@ -22,6 +22,7 @@ import {
   StNewProductStatus,
   StProduct,
   StProductWithStatus,
+  toIsoDateOnly,
 } from '../../utils/stWorkLogic';
 import {
   parsePastedNewProductLines,
@@ -32,6 +33,7 @@ import {
   createStCustomer,
   createStLine,
   createStProductWithInitialStatus,
+  ensureStVerificationForProducts,
   uploadImageToHrBucket,
 } from '../../services/stWorkService';
 
@@ -247,6 +249,15 @@ export const StNewProductQuickCreateModal: React.FC<
         rows: payloadRows,
         dateTargetField: pasteDateTarget,
       });
+
+      const completedStProductIds = result.savedStatuses
+        .filter((s) => s.has_st && Boolean(toIsoDateOnly(s.st_date)))
+        .map((s) => s.product_id);
+      if (completedStProductIds.length > 0) {
+        await ensureStVerificationForProducts(completedStProductIds).catch(
+          () => undefined
+        );
+      }
 
       onLinesAndCustomersSynced?.({
         lines: result.syncedLines,

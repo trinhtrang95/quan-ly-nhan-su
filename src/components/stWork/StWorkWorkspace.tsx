@@ -10,6 +10,7 @@ import {
   StLine,
   StNewProductStatus,
   StProduct,
+  StVerification,
   StWorkSubTab,
 } from '../../utils/stWorkLogic';
 import {
@@ -18,6 +19,7 @@ import {
   fetchCompanyDepartments,
   fetchStCustomers,
   fetchStLines,
+  fetchStVerifications,
 } from '../../services/stWorkService';
 import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { StChangeRequestsTab } from './StChangeRequestsTab';
@@ -58,6 +60,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   >([]);
   const [changeRequests, setChangeRequests] = useState<StChangeRequest[]>([]);
   const [customerQuotes, setCustomerQuotes] = useState<StCustomerQuote[]>([]);
+  const [stVerifications, setStVerifications] = useState<StVerification[]>([]);
   const [companyDepartments, setCompanyDepartments] = useState<
     CompanyDepartment[]
   >(DEFAULT_COMPANY_DEPARTMENTS);
@@ -76,6 +79,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
       setNewProductStatuses(snapshot.newProductStatuses);
       setChangeRequests(snapshot.changeRequests);
       setCustomerQuotes(snapshot.customerQuotes);
+      setStVerifications(snapshot.stVerifications);
       setLoadError(null);
     } catch (err) {
       setLoadError(getFriendlyErrorMessage(err));
@@ -99,6 +103,15 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     }
   }, []);
 
+  const refreshVerificationsSilent = useCallback(async () => {
+    try {
+      const freshVerifications = await fetchStVerifications();
+      setStVerifications(freshVerifications);
+    } catch {
+      // Non-fatal background sync
+    }
+  }, []);
+
   useEffect(() => {
     void loadSnapshot(false);
     let active = true;
@@ -115,8 +128,13 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             event.events.every(
               (ev) => ev.table === 'st_lines' || ev.table === 'st_customers'
             );
+          const isVerificationOnly =
+            event.events.length > 0 &&
+            event.events.every((ev) => ev.table === 'st_verification');
           if (isLineCustomerOnly) {
             void refreshLinesAndCustomersSilent();
+          } else if (isVerificationOnly) {
+            void refreshVerificationsSilent();
           } else {
             void loadSnapshot(true);
           }
@@ -132,7 +150,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
       active = false;
       unsub();
     };
-  }, [loadSnapshot, refreshLinesAndCustomersSilent]);
+  }, [loadSnapshot, refreshLinesAndCustomersSilent, refreshVerificationsSilent]);
 
   const handleSelectTab = useCallback(
     (tab: StWorkSubTab) => {
@@ -212,6 +230,30 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     );
   }, []);
 
+  const handleVerificationUpdated = useCallback((saved: StVerification) => {
+    setStVerifications((prev) => {
+      const exists = prev.some(
+        (v) => v.id === saved.id || v.product_id === saved.product_id
+      );
+      if (!exists) return [saved, ...prev];
+      return prev.map((v) =>
+        v.id === saved.id || v.product_id === saved.product_id ? saved : v
+      );
+    });
+  }, []);
+
+  const handleVerificationsCreated = useCallback(
+    (createdList: StVerification[]) => {
+      if (createdList.length === 0) return;
+      setStVerifications((prev) => {
+        const seen = new Set(prev.map((v) => v.product_id));
+        const additions = createdList.filter((v) => !seen.has(v.product_id));
+        return additions.length > 0 ? [...additions, ...prev] : prev;
+      });
+    },
+    []
+  );
+
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col bg-slate-50 overflow-hidden">
       {/* Main Sub-Tab Body */}
@@ -263,7 +305,9 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
           <StNewProductsTab
             lines={lines}
             customers={customers}
+            products={products}
             productsWithStatus={productsWithStatus}
+            verifications={stVerifications}
             isLoading={isLoading}
             quickActionSeq={
               quickAction?.type === 'new_product' ? quickAction.seq : 0
@@ -271,6 +315,8 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             onStatusUpdated={handleStatusUpdated}
             onProductAndStatusCreated={handleProductAndStatusCreated}
             onProductUpdated={handleProductUpdated}
+            onVerificationUpdated={handleVerificationUpdated}
+            onVerificationsCreated={handleVerificationsCreated}
             onLinesAndCustomersSynced={handleLinesAndCustomersSynced}
             onRefresh={() => loadSnapshot(true)}
             onNavigateToCatalog={() => handleSelectTab('products_catalog')}

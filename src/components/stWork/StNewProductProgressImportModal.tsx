@@ -16,6 +16,7 @@ import {
   formatNumberVN,
   formatStDateVN,
   StProductWithStatus,
+  toIsoDateOnly,
 } from '../../utils/stWorkLogic';
 import {
   buildSampleProgressExcelArrayBuffer,
@@ -26,6 +27,7 @@ import {
 } from '../../utils/stProgressImportLogic';
 import {
   batchUpsertStNewProductStatuses,
+  ensureStVerificationForProducts,
   UpsertStNewProductStatusInput,
 } from '../../services/stWorkService';
 
@@ -194,7 +196,15 @@ export const StNewProductProgressImportModal: React.FC<
 
     setIsSubmitting(true);
     try {
-      await batchUpsertStNewProductStatuses(payloads);
+      const savedStatuses = await batchUpsertStNewProductStatuses(payloads);
+      const completedStProductIds = savedStatuses
+        .filter((s) => s.has_st && Boolean(toIsoDateOnly(s.st_date)))
+        .map((s) => s.product_id);
+      if (completedStProductIds.length > 0) {
+        await ensureStVerificationForProducts(completedStProductIds).catch(
+          () => undefined
+        );
+      }
       await onImported();
       resetFileState();
       onClose();

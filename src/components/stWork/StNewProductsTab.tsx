@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  FileSpreadsheet,
   Image as ImageIcon,
   Loader2,
   Maximize2,
@@ -27,6 +28,7 @@ import {
   getPendingWorkflowStep,
   getStNewProductWeekOptions,
   isNewProductCompleted,
+  mergeVerificationsWithProducts,
   sortNewProductsList,
   ST_NEW_PRODUCT_SORT_OPTIONS,
   StCustomer,
@@ -35,6 +37,9 @@ import {
   StNewProductStatus,
   StProduct,
   StProductWithStatus,
+  StVerification,
+  StVerificationStatus,
+  StVerificationWithProduct,
   StWorkflowBoolField,
   StWorkflowDateField,
   toIsoDateOnly,
@@ -42,12 +47,15 @@ import {
 import {
   createStCustomer,
   createStLine,
+  ensureStVerificationForProduct,
   updateStProduct,
   uploadImageToHrBucket,
   upsertStNewProductStatus,
 } from '../../services/stWorkService';
+import { exportStVerificationExcel } from '../../utils/stVerificationExportService';
 import { StNewProductProgressImportModal } from './StNewProductProgressImportModal';
 import { StNewProductQuickCreateModal } from './StNewProductQuickCreateModal';
+import { StVerificationModal } from './StVerificationModal';
 import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
 import {
   DataTableCardShell,
@@ -73,7 +81,9 @@ function formatStSaveError(err: unknown): string {
 export interface StNewProductsTabProps {
   lines: StLine[];
   customers: StCustomer[];
+  products?: StProduct[];
   productsWithStatus: StProductWithStatus[];
+  verifications?: StVerification[];
   isLoading: boolean;
   onStatusUpdated: (saved: StNewProductStatus) => void;
   onProductAndStatusCreated?: (
@@ -81,6 +91,8 @@ export interface StNewProductsTabProps {
     status: StNewProductStatus
   ) => void;
   onProductUpdated?: (product: StProduct) => void;
+  onVerificationUpdated?: (saved: StVerification) => void;
+  onVerificationsCreated?: (created: StVerification[]) => void;
   onLinesAndCustomersSynced?: (payload: {
     lines?: StLine[];
     customers?: StCustomer[];
@@ -114,17 +126,26 @@ function toModalProgressState(
 export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   lines,
   customers,
+  products,
   productsWithStatus,
+  verifications = [],
   isLoading,
   onStatusUpdated,
   onProductAndStatusCreated,
   onProductUpdated,
+  onVerificationUpdated,
+  onVerificationsCreated,
   onLinesAndCustomersSynced,
   onRefresh,
   onNavigateToCatalog,
   quickActionSeq = 0,
   onShowToast,
 }) => {
+  const [verificationModalItem, setVerificationModalItem] =
+    useState<StVerificationWithProduct | null>(null);
+  const [isExportingVerification, setIsExportingVerification] =
+    useState<boolean>(false);
+
   // Filter, Search & Sort state
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [lineFilter, setLineFilter] = useState<string>('ALL');
@@ -417,9 +438,28 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
       });
 
       onStatusUpdated(savedStatus);
+
+      let pushedVerification: StVerification | null = null;
+      if (savedStatus.has_st && Boolean(toIsoDateOnly(savedStatus.st_date))) {
+        try {
+          pushedVerification = await ensureStVerificationForProduct(pid);
+          if (pushedVerification) {
+            onVerificationsCreated?.([pushedVerification]);
+          }
+        } catch (verifErr) {
+          onShowToast?.(
+            `Đã lưu tiến độ ST nhưng chưa thể tạo bản ghi Kiểm chứng ST: ${getFriendlyErrorMessage(
+              verifErr
+            )}`
+          );
+        }
+      }
+
       await onRefresh();
       onShowToast?.(
-        `Đã cập nhật tiến độ đơn giá mới cho mã "${progressModalItem.product.product_code}".`
+        pushedVerification
+          ? `Đã cập nhật tiến độ đơn giá mới cho mã "${progressModalItem.product.product_code}" và chuyển sang Kiểm chứng ST.`
+          : `Đã cập nhật tiến độ đơn giá mới cho mã "${progressModalItem.product.product_code}".`
       );
       setProgressModalItem(null);
     } catch (err) {
@@ -585,24 +625,100 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     [sortMode]
   );
 
+  const resolvedProducts = useMemo(
+    () => products ?? productsWithStatus.map((item) => item.product),
+    [products, productsWithStatus]
+  );
+
+  const verificationByProductId = useMemo(() => {
+    const map = new Map<string, StVerification>();
+    for (const v of verifications) {
+      if (v.product_id && !map.has(v.product_id)) {
+        map.set(v.product_id, v);
+      }
+    }
+    return map;
+  }, [verifications]);
+
+  const handleOpenVerificationModal = (item: StProductWithStatus) => {
+    const p = item.product;
+    const existing = verificationByProductId.get(p.id);
+    const nowIso = new Date().toISOString();
+    const verification: StVerification = existing ?? {
+      id: '',
+      product_id: p.id,
+      st_status: 'Chưa kiểm tra',
+      lot1_result: null,
+      lot2_result: null,
+      lot3_result: null,
+      lot1_note: null,
+      lot2_note: null,
+      lot3_note: null,
+      standard_st: null,
+      actual_st: null,
+      standard_workers: null,
+      actual_workers: null,
+      conclusion: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+      product: {
+        id: p.id,
+        line_name: p.line_name,
+        customer_short_name: p.customer_short_name,
+        product_name: p.product_name,
+        product_code: p.product_code,
+        specification: p.specification,
+      },
+    };
+    setVerificationModalItem({
+      verification,
+      product: p,
+      modelName: p.product_name,
+      productCode: p.product_code,
+      customerShortName: p.customer_short_name,
+    });
+  };
+
+  const handleExportVerificationExcel = async () => {
+    if (isExportingVerification) return;
+    setIsExportingVerification(true);
+    try {
+      const items = mergeVerificationsWithProducts(
+        verifications,
+        resolvedProducts
+      );
+      const filename = await exportStVerificationExcel(items);
+      onShowToast?.(
+        `Đã xuất file Excel "${filename}" (${formatNumberVN(
+          items.length
+        )} mã kiểm chứng ST).`
+      );
+    } catch (err) {
+      onShowToast?.(getFriendlyErrorMessage(err));
+    } finally {
+      setIsExportingVerification(false);
+    }
+  };
+
   return (
     <div className="flex-1 min-h-0 flex flex-col font-sans overflow-hidden">
       <DataTableCardShell
         dataTestId="st-new-products-card"
         toolbarTestId="st-new-products-toolbar"
         bodyTestId="st-new-products-table-wrapper"
+        toolbarClassName="xl:flex-nowrap"
         leftControls={
           <>
             {/* 1. Ô tìm kiếm */}
-            <div className="relative w-40 xl:w-44 2xl:w-52 shrink-0">
+            <div className="relative w-32 xl:w-36 2xl:w-44 shrink-0">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã hàng, tên, quy cách..."
+                placeholder="Tìm mã, tên, QC..."
                 aria-label="Tìm kiếm đơn giá mới"
-                className="w-full h-8 pl-8 pr-7 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                className="w-full h-8 pl-7 pr-6 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
               />
               {searchQuery && (
                 <button
@@ -622,7 +738,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               value={yearFilter}
               onChange={(e) => setYearFilter(e.target.value)}
               aria-label="Lọc theo Năm"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
               <option value="ALL">Tất cả Năm</option>
               {availableYears.map((yr) => (
@@ -638,7 +754,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               value={monthFilter}
               onChange={(e) => setMonthFilter(e.target.value)}
               aria-label="Lọc theo Tháng"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
               <option value="ALL">Tất cả Tháng</option>
               {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
@@ -656,7 +772,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               onChange={(e) => setWeekFilter(e.target.value)}
               aria-label="Lọc theo Tuần (Thứ 7 – Thứ 6)"
               title="Lọc theo Tuần (chu kỳ Thứ 7 – Thứ 6)"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed max-w-[168px] shrink-0"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed max-w-[138px] shrink-0"
             >
               <option value="ALL">Tất cả Tuần</option>
               {weekOptions.map((wk) => (
@@ -671,7 +787,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               value={lineFilter}
               onChange={(e) => setLineFilter(e.target.value)}
               aria-label="Lọc theo Line"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[100px] shrink-0"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[88px] shrink-0"
             >
               <option value="ALL">Tất cả Line</option>
               {lineNames.map((name) => (
@@ -686,7 +802,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               value={customerFilter}
               onChange={(e) => setCustomerFilter(e.target.value)}
               aria-label="Lọc theo Khách hàng"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[92px] max-w-[112px] shrink-0"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[78px] max-w-[96px] shrink-0"
             >
               <option value="ALL">Tất cả KH</option>
               {customerNames.map((name) => (
@@ -794,6 +910,23 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Icon-only Xuất Excel Kiểm chứng ST (Hàn – Việt) */}
+            <button
+              type="button"
+              data-testid="st-verification-export-btn"
+              disabled={isExportingVerification}
+              onClick={() => void handleExportVerificationExcel()}
+              title="Xuất Excel Kiểm chứng ST (Hàn – Việt)"
+              aria-label="Xuất Excel Kiểm chứng ST (Hàn – Việt)"
+              className="w-9 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-emerald-700 hover:text-emerald-800 hover:border-emerald-300 inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isExportingVerification ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
+              ) : (
+                <FileSpreadsheet className="w-4 h-4" />
+              )}
+            </button>
 
             {/* + Thêm */}
             <button
@@ -917,6 +1050,9 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                 <th className="px-2.5 py-2.5 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
                   HIỆN TRẠNG
                 </th>
+                <th className="px-2.5 py-2.5 text-center border-r border-b border-slate-200 bg-slate-100 whitespace-nowrap">
+                  KIỂM TRA ST
+                </th>
                 <th className="px-2 py-2.5 w-[66px] text-center border-b border-slate-200 bg-slate-100 whitespace-nowrap">
                   THAO TÁC
                 </th>
@@ -931,6 +1067,19 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                   st?.has_st && toIsoDateOnly(st?.st_date)
                 );
                 const isWaitingSt = hasProcessErp && !hasStCompleted;
+                const existingVerification =
+                  verificationByProductId.get(p.id) || null;
+                const canVerifySt = Boolean(
+                  item.isCompleted || hasStCompleted || existingVerification
+                );
+                const verificationStatus: StVerificationStatus =
+                  existingVerification?.st_status || 'Chưa kiểm tra';
+                const verificationBtnClass =
+                  verificationStatus === 'Đã kiểm tra'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100/80 hover:border-emerald-300'
+                    : verificationStatus === 'Đang kiểm tra'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100/80 hover:border-amber-300'
+                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200/80 hover:border-slate-300';
                 const stickyCellBg = item.isCompleted
                   ? 'bg-[#F4FBF7] group-hover:bg-[#EAF7F0]'
                   : 'bg-white group-hover:bg-[#F3F8FF]';
@@ -1076,7 +1225,31 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                       )}
                     </td>
 
-                    {/* 12. THAO TÁC (Icon-only Cập nhật tiến độ, NO delete button) */}
+                    {/* 12. KIỂM TRA ST */}
+                    <td className="px-2.5 py-2 border-r border-slate-100 text-center align-middle whitespace-nowrap">
+                      {canVerifySt ? (
+                        <button
+                          type="button"
+                          data-testid={`st-row-verification-btn-${p.product_code}`}
+                          onClick={() => handleOpenVerificationModal(item)}
+                          title="Bấm để xem / cập nhật kiểm chứng ST"
+                          aria-label={`Kiểm chứng ST ${p.product_code}: ${verificationStatus}`}
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${verificationBtnClass}`}
+                        >
+                          {verificationStatus}
+                        </button>
+                      ) : (
+                        <span
+                          data-testid={`st-row-verification-empty-${p.product_code}`}
+                          aria-label="Chưa hoàn thành ST"
+                          className="text-slate-300 font-medium select-none"
+                        >
+                          —
+                        </span>
+                      )}
+                    </td>
+
+                    {/* 13. THAO TÁC (Icon-only Cập nhật tiến độ, NO delete button) */}
                     <td className="px-2 py-2 text-center align-middle">
                       <button
                         type="button"
@@ -2006,6 +2179,15 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         onLinesAndCustomersSynced={onLinesAndCustomersSynced}
         onRefresh={onRefresh}
         onOpenImport={() => setIsProgressImportOpen(true)}
+        onShowToast={onShowToast}
+      />
+
+      {/* MODAL E: Kiểm chứng ST sản phẩm sản xuất lần đầu */}
+      <StVerificationModal
+        item={verificationModalItem}
+        onClose={() => setVerificationModalItem(null)}
+        onSaved={(saved) => onVerificationUpdated?.(saved)}
+        onRefresh={onRefresh}
         onShowToast={onShowToast}
       />
     </div>

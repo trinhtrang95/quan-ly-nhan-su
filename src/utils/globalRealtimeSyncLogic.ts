@@ -57,6 +57,7 @@ export const TABLE_TO_SYNC_DOMAINS: Record<string, readonly SyncDomain[]> = {
   st_customers: ['st_work'],
   st_change_requests: ['st_work'],
   st_customer_quotes: ['st_work'],
+  st_verification: ['st_work'],
 };
 
 export const GLOBAL_SYNC_TABLES: readonly string[] = Object.keys(

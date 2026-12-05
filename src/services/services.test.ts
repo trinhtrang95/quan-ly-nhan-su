@@ -39,7 +39,12 @@ test('services layer exposes HR, Settings, and ST Work CRUD & Realtime APIs', ()
   assert.equal(typeof stWorkService.upsertStNewProductStatus, 'function');
   assert.equal(typeof stWorkService.createStChangeRequest, 'function');
   assert.equal(typeof stWorkService.batchCreateStChangeRequests, 'function');
+  assert.equal(typeof stWorkService.fetchStVerifications, 'function');
+  assert.equal(typeof stWorkService.ensureStVerificationForProducts, 'function');
+  assert.equal(typeof stWorkService.ensureStVerificationForProduct, 'function');
+  assert.equal(typeof stWorkService.updateStVerification, 'function');
   assert.equal(typeof stWorkService.subscribeToStWorkRealtime, 'function');
+  assert.ok(stWorkService.ST_WORK_TABLES.includes('st_verification'));
   assert.equal(typeof stWorkService.compressImageClientSide, 'function');
   assert.equal(typeof stWorkService.uploadImageToHrBucket, 'function');
   assert.equal(typeof stWorkService.deleteImageFromHrBucket, 'function');
@@ -695,5 +700,256 @@ test('createStProduct and updateStProduct allow blank line_name and customer_sho
   assert.equal(updated.customer_short_name, '');
 });
 
+test('ensureStVerificationForProducts creates rows only for missing product_ids and never overwrites existing rows', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{
+    path: string;
+    method: string;
+    prefer?: string;
+    body: unknown;
+  }> = [];
 
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
 
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const headers = (options.headers || {}) as Record<string, string>;
+    const body =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({
+      path,
+      method: (options.method || 'GET').toUpperCase(),
+      prefer: headers.Prefer,
+      body,
+    });
+
+    if (path.startsWith('st_verification?product_id=in.')) {
+      // p-existing already exists in st_verification -> must NOT be overwritten
+      return [{ product_id: 'p-existing' }] as unknown as T;
+    }
+    if (path.startsWith('st_verification?on_conflict=product_id')) {
+      const arr = Array.isArray(body) ? body : [];
+      return arr.map((item, idx) => ({
+        id: `ver-new-${idx + 1}`,
+        ...item,
+        created_at: '2026-12-04T00:00:00Z',
+        st_products: {
+          id: item.product_id,
+          product_name: 'Prod New',
+          product_code: 'PN-01',
+          customer_short_name: 'LG',
+        },
+      })) as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const created = await stWorkService.ensureStVerificationForProducts([
+    'p-existing',
+    'p-new-1',
+    'p-new-1',
+  ]);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[1].method, 'POST');
+  assert.equal(
+    calls[1].prefer,
+    'resolution=ignore-duplicates,return=representation'
+  );
+  const posted = calls[1].body as Record<string, unknown>[];
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].product_id, 'p-new-1');
+  assert.equal(posted[0].st_status, 'Chưa kiểm tra');
+  assert.equal(posted[0].lot1_result, null);
+  assert.equal(posted[0].lot2_result, null);
+  assert.equal(posted[0].lot3_result, null);
+  assert.equal(posted[0].lot1_note, null);
+  assert.equal(posted[0].lot2_note, null);
+  assert.equal(posted[0].lot3_note, null);
+  assert.equal(posted[0].standard_st, null);
+  assert.equal(posted[0].actual_st, null);
+  assert.equal(posted[0].standard_workers, null);
+  assert.equal(posted[0].actual_workers, null);
+  assert.equal(posted[0].conclusion, null);
+
+  assert.equal(created.length, 1);
+  assert.equal(created[0].product_id, 'p-new-1');
+  assert.equal(created[0].st_status, 'Chưa kiểm tra');
+});
+
+test('updateStVerification patches verified fields and normalizes returned row', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const captured: {
+    method: string;
+    path: string;
+    body: Record<string, unknown> | null;
+  } = {
+    method: '',
+    path: '',
+    body: null,
+  };
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    captured.method = (options.method || 'GET').toUpperCase();
+    captured.path = path;
+    captured.body =
+      typeof options.body === 'string'
+        ? (JSON.parse(options.body) as Record<string, unknown>)
+        : null;
+
+    return [
+      {
+        id: 'ver-1',
+        product_id: 'prod-1',
+        ...captured.body,
+        created_at: '2026-12-01T00:00:00Z',
+        st_products: {
+          id: 'prod-1',
+          product_name: 'Coil A',
+          product_code: 'CA-01',
+          customer_short_name: 'SAMSUNG',
+        },
+      },
+    ] as unknown as T;
+  }) as typeof originalRequest;
+
+  const saved = await stWorkService.updateStVerification('ver-1', {
+    st_status: 'Đã kiểm tra',
+    lot1_result: 'Chưa đạt',
+    lot2_result: 'Đạt',
+    lot3_result: null,
+    lot1_note: ' Điều chỉnh đồ gá ',
+    lot2_note: ' Đạt yêu cầu ',
+    lot3_note: null,
+    standard_st: 42.5,
+    actual_st: 41,
+    standard_workers: 4,
+    actual_workers: 4,
+    conclusion: ' Cố định ST ở LOT 2 ',
+  });
+
+  assert.equal(captured.method, 'PATCH');
+  assert.ok(captured.path.startsWith('st_verification?id=eq.ver-1'));
+  assert.ok(captured.body);
+  assert.equal(captured.body.st_status, 'Đã kiểm tra');
+  assert.equal(captured.body.lot1_result, 'Chưa đạt');
+  assert.equal(captured.body.lot2_result, 'Đạt');
+  assert.equal(captured.body.lot3_result, null);
+  assert.equal(captured.body.lot1_note, 'Điều chỉnh đồ gá');
+  assert.equal(captured.body.conclusion, 'Cố định ST ở LOT 2');
+
+  assert.equal(saved.st_status, 'Đã kiểm tra');
+  assert.equal(saved.lot2_result, 'Đạt');
+  assert.equal(saved.standard_st, 42.5);
+  assert.equal(saved.product?.product_code, 'CA-01');
+});
+
+test('saveStVerificationForProduct creates missing row when id is empty and patches when id exists', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{ method: string; path: string; body: Record<string, unknown> | null }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const body =
+      typeof options.body === 'string'
+        ? (JSON.parse(options.body) as Record<string, unknown>)
+        : null;
+    calls.push({ method, path, body });
+
+    if (method === 'GET') {
+      return [] as unknown as T;
+    }
+    if (method === 'POST') {
+      return [
+        {
+          id: 'ver-created-1',
+          ...body,
+          created_at: '2026-12-04T00:00:00Z',
+          st_products: {
+            id: 'prod-old-1',
+            product_name: 'Model Old',
+            product_code: 'OLD-01',
+            customer_short_name: 'PATRON',
+          },
+        },
+      ] as unknown as T;
+    }
+    if (method === 'PATCH') {
+      return [
+        {
+          id: 'ver-created-1',
+          product_id: 'prod-old-1',
+          ...body,
+          created_at: '2026-12-04T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const created = await stWorkService.saveStVerificationForProduct(
+    { id: '', product_id: 'prod-old-1' },
+    {
+      st_status: 'Đang kiểm tra',
+      lot1_result: 'Chưa đạt',
+      lot2_result: null,
+      lot3_result: null,
+      lot1_note: 'Điều chỉnh gá',
+      lot2_note: null,
+      lot3_note: null,
+      standard_st: 30,
+      actual_st: 34,
+      standard_workers: 3,
+      actual_workers: 3,
+      conclusion: 'Chờ LOT 2',
+    }
+  );
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[1].method, 'POST');
+  assert.equal(created.id, 'ver-created-1');
+  assert.equal(created.st_status, 'Đang kiểm tra');
+
+  const updated = await stWorkService.saveStVerificationForProduct(
+    { id: 'ver-created-1', product_id: 'prod-old-1' },
+    {
+      st_status: 'Đã kiểm tra',
+      lot1_result: 'Chưa đạt',
+      lot2_result: 'Đạt',
+      lot3_result: null,
+      lot1_note: 'Điều chỉnh gá',
+      lot2_note: 'Đạt ST',
+      lot3_note: null,
+      standard_st: 30,
+      actual_st: 29.5,
+      standard_workers: 3,
+      actual_workers: 3,
+      conclusion: 'Cố định ST ở LOT 2',
+    }
+  );
+
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].method, 'PATCH');
+  assert.equal(updated.st_status, 'Đã kiểm tra');
+  assert.equal(updated.conclusion, 'Cố định ST ở LOT 2');
+});

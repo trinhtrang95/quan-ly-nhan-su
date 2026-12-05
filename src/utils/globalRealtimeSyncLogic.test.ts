@@ -35,6 +35,7 @@ test('GLOBAL_REALTIME_CHANNEL_NAME and table registry include all required busin
     'st_customers',
     'st_change_requests',
     'st_customer_quotes',
+    'st_verification',
   ];
 
   for (const table of requiredTables) {
@@ -51,6 +52,7 @@ test('GLOBAL_REALTIME_CHANNEL_NAME and table registry include all required busin
 
 test('mapTableToSyncDomains isolates unrelated subsystems cleanly', () => {
   assert.deepEqual(mapTableToSyncDomains('st_products'), ['st_work']);
+  assert.deepEqual(mapTableToSyncDomains('st_verification'), ['st_work']);
   assert.deepEqual(mapTableToSyncDomains('overtime_form_items'), ['overtime']);
   assert.deepEqual(mapTableToSyncDomains('overtime_forms'), ['overtime']);
   assert.deepEqual(mapTableToSyncDomains('employees'), ['hr_org', 'leave_logs']);

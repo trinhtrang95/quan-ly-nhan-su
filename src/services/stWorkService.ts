@@ -8,16 +8,22 @@ import {
   normalizeStCustomerQuoteRow,
   normalizeStCustomerRow,
   normalizeStLineRow,
+  normalizeStLotResult,
   normalizeStNewProductStatusRow,
   normalizeStProductRow,
+  normalizeStVerificationRow,
+  normalizeStVerificationStatus,
   StChangeRequest,
   StChangeRequestStatus,
   StCustomer,
   StCustomerQuote,
   StLine,
+  StLotResult,
   StNewProductStatus,
   StProduct,
   StRealtimeChangeEvent,
+  StVerification,
+  StVerificationStatus,
 } from '../utils/stWorkLogic';
 
 export {
@@ -42,6 +48,7 @@ export interface StWorkSnapshot {
   newProductStatuses: StNewProductStatus[];
   changeRequests: StChangeRequest[];
   customerQuotes: StCustomerQuote[];
+  stVerifications: StVerification[];
 }
 
 export const ST_WORK_TABLES = [
@@ -51,6 +58,7 @@ export const ST_WORK_TABLES = [
   'st_new_product_status',
   'st_change_requests',
   'st_customer_quotes',
+  'st_verification',
 ] as const;
 
 export type StWorkTableName = (typeof ST_WORK_TABLES)[number];
@@ -130,6 +138,20 @@ export async function fetchStCustomerQuotes(): Promise<StCustomerQuote[]> {
   return Array.isArray(rows) ? rows.map(normalizeStCustomerQuoteRow) : [];
 }
 
+export async function fetchStVerifications(): Promise<StVerification[]> {
+  try {
+    const rows = await fetchAllPaginatedRows(
+      'st_verification?select=*,st_products(id,line_name,customer_short_name,product_name,product_code,specification,image_url,created_at,updated_at)&order=created_at.desc'
+    );
+    return rows.map(normalizeStVerificationRow);
+  } catch {
+    const rows = await fetchAllPaginatedRows(
+      'st_verification?select=*&order=created_at.desc'
+    );
+    return rows.map(normalizeStVerificationRow);
+  }
+}
+
 export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
   const [
     lines,
@@ -138,6 +160,7 @@ export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
     newProductStatuses,
     changeRequests,
     customerQuotes,
+    stVerifications,
   ] = await Promise.all([
     fetchStLines(),
     fetchStCustomers(),
@@ -145,6 +168,7 @@ export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
     fetchStNewProductStatuses(),
     fetchStChangeRequests(),
     fetchStCustomerQuotes(),
+    fetchStVerifications(),
   ]);
 
   let syncedStatuses = newProductStatuses;
@@ -167,6 +191,7 @@ export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
     newProductStatuses: syncedStatuses,
     changeRequests,
     customerQuotes,
+    stVerifications,
   };
 }
 
@@ -1983,7 +2008,270 @@ export async function deleteStChangeRequest(id: string): Promise<void> {
 }
 
 // ==========================================
-// 6. REALTIME SUBSCRIPTION ACROSS ALL 6 TABLES
+// 6. ST VERIFICATION (`st_verification`)
+// ==========================================
+
+const ST_VERIFICATION_SELECT_WITH_PRODUCT =
+  'select=*,st_products(id,line_name,customer_short_name,product_name,product_code,specification,image_url,created_at,updated_at)';
+
+function buildInitialStVerificationPayload(
+  productId: string,
+  nowIso: string
+): Record<string, unknown> {
+  return {
+    product_id: productId,
+    st_status: 'Chưa kiểm tra',
+    lot1_result: null,
+    lot2_result: null,
+    lot3_result: null,
+    lot1_note: null,
+    lot2_note: null,
+    lot3_note: null,
+    standard_st: null,
+    actual_st: null,
+    standard_workers: null,
+    actual_workers: null,
+    conclusion: null,
+    updated_at: nowIso,
+  };
+}
+
+/**
+ * Tự động tạo bản ghi kiểm chứng ST trong bảng `st_verification` khi mã hàng
+ * ở View 1 (`ST mới`) hoàn thành ST. Nếu `product_id` đã tồn tại trong
+ * `st_verification`, tuyệt đối không ghi đè.
+ */
+export async function ensureStVerificationForProducts(
+  productIds: ReadonlyArray<string>
+): Promise<StVerification[]> {
+  const uniqueIds = Array.from(
+    new Set(productIds.map((id) => (id || '').trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return [];
+
+  const existingIds = new Set<string>();
+  for (const idChunk of chunkArray(uniqueIds, 50)) {
+    const inFilter = idChunk.map((pid) => encodeURIComponent(pid)).join(',');
+    const existingRows = await overtimeSupabase.request<Record<string, unknown>[]>(
+      `st_verification?product_id=in.(${inFilter})&select=product_id`
+    );
+    if (Array.isArray(existingRows)) {
+      for (const row of existingRows) {
+        if (row.product_id) {
+          existingIds.add(String(row.product_id));
+        }
+      }
+    }
+  }
+
+  const missingIds = uniqueIds.filter((pid) => !existingIds.has(pid));
+  if (missingIds.length === 0) return [];
+
+  const nowIso = new Date().toISOString();
+  const created: StVerification[] = [];
+
+  for (const chunk of chunkArray(missingIds, 50)) {
+    const payloads = chunk.map((pid) =>
+      buildInitialStVerificationPayload(pid, nowIso)
+    );
+    try {
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        `st_verification?on_conflict=product_id&${ST_VERIFICATION_SELECT_WITH_PRODUCT}`,
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'resolution=ignore-duplicates,return=representation',
+          },
+          body: JSON.stringify(payloads),
+        }
+      );
+      if (Array.isArray(rows)) {
+        created.push(...rows.map(normalizeStVerificationRow));
+      }
+    } catch (err) {
+      if (isOnConflictConstraintError(err)) {
+        try {
+          const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+            `st_verification?${ST_VERIFICATION_SELECT_WITH_PRODUCT}`,
+            {
+              method: 'POST',
+              headers: { Prefer: 'return=representation' },
+              body: JSON.stringify(payloads),
+            }
+          );
+          if (Array.isArray(rows)) {
+            created.push(...rows.map(normalizeStVerificationRow));
+          }
+        } catch (insertErr) {
+          if (!isUniqueViolationError(insertErr)) {
+            throw insertErr;
+          }
+        }
+      } else if (!isUniqueViolationError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  return created;
+}
+
+export async function ensureStVerificationForProduct(
+  productId: string
+): Promise<StVerification | null> {
+  const created = await ensureStVerificationForProducts([productId]);
+  return created[0] || null;
+}
+
+export interface UpdateStVerificationInput {
+  st_status: StVerificationStatus;
+  lot1_result: StLotResult | null;
+  lot2_result: StLotResult | null;
+  lot3_result: StLotResult | null;
+  lot1_note: string | null;
+  lot2_note: string | null;
+  lot3_note: string | null;
+  standard_st: number | null;
+  actual_st: number | null;
+  standard_workers: number | null;
+  actual_workers: number | null;
+  conclusion: string | null;
+}
+
+function toNullableFiniteNumber(val: number | null | undefined): number | null {
+  if (val === null || val === undefined) return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+}
+
+export async function updateStVerification(
+  id: string,
+  input: UpdateStVerificationInput
+): Promise<StVerification> {
+  if (!id) {
+    throw new Error('Thiếu mã bản ghi (id) để cập nhật kiểm chứng ST.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const payload = {
+    st_status: normalizeStVerificationStatus(input.st_status),
+    lot1_result: normalizeStLotResult(input.lot1_result),
+    lot2_result: normalizeStLotResult(input.lot2_result),
+    lot3_result: normalizeStLotResult(input.lot3_result),
+    lot1_note: input.lot1_note?.trim() || null,
+    lot2_note: input.lot2_note?.trim() || null,
+    lot3_note: input.lot3_note?.trim() || null,
+    standard_st: toNullableFiniteNumber(input.standard_st),
+    actual_st: toNullableFiniteNumber(input.actual_st),
+    standard_workers: toNullableFiniteNumber(input.standard_workers),
+    actual_workers: toNullableFiniteNumber(input.actual_workers),
+    conclusion: input.conclusion?.trim() || null,
+    updated_at: nowIso,
+  };
+
+  const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+    `st_verification?id=eq.${encodeURIComponent(id)}&${ST_VERIFICATION_SELECT_WITH_PRODUCT}`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!Array.isArray(rows) || !rows[0]) {
+    throw new Error('Không tìm thấy bản ghi kiểm chứng ST cần cập nhật.');
+  }
+  return normalizeStVerificationRow(rows[0]);
+}
+
+export async function saveStVerificationForProduct(
+  target: { id?: string | null; product_id: string },
+  input: UpdateStVerificationInput
+): Promise<StVerification> {
+  if (target.id) {
+    return updateStVerification(target.id, input);
+  }
+  const pid = (target.product_id || '').trim();
+  if (!pid) {
+    throw new Error('Thiếu mã sản phẩm (product_id) để lưu kiểm chứng ST.');
+  }
+
+  const existingRows = await overtimeSupabase
+    .request<Record<string, unknown>[]>(
+      `st_verification?product_id=eq.${encodeURIComponent(pid)}&select=id&limit=1`
+    )
+    .catch(() => []);
+  const existingId =
+    Array.isArray(existingRows) && existingRows[0]?.id
+      ? String(existingRows[0].id)
+      : '';
+  if (existingId) {
+    return updateStVerification(existingId, input);
+  }
+
+  const nowIso = new Date().toISOString();
+  const payload = {
+    product_id: pid,
+    st_status: normalizeStVerificationStatus(input.st_status),
+    lot1_result: normalizeStLotResult(input.lot1_result),
+    lot2_result: normalizeStLotResult(input.lot2_result),
+    lot3_result: normalizeStLotResult(input.lot3_result),
+    lot1_note: input.lot1_note?.trim() || null,
+    lot2_note: input.lot2_note?.trim() || null,
+    lot3_note: input.lot3_note?.trim() || null,
+    standard_st: toNullableFiniteNumber(input.standard_st),
+    actual_st: toNullableFiniteNumber(input.actual_st),
+    standard_workers: toNullableFiniteNumber(input.standard_workers),
+    actual_workers: toNullableFiniteNumber(input.actual_workers),
+    conclusion: input.conclusion?.trim() || null,
+    updated_at: nowIso,
+  };
+
+  try {
+    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+      `st_verification?on_conflict=product_id&${ST_VERIFICATION_SELECT_WITH_PRODUCT}`,
+      {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates,return=representation',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+    if (Array.isArray(rows) && rows[0]) {
+      return normalizeStVerificationRow(rows[0]);
+    }
+  } catch (err) {
+    if (!isOnConflictConstraintError(err)) {
+      if (isUniqueViolationError(err)) {
+        const retryRows = await overtimeSupabase.request<
+          Record<string, unknown>[]
+        >(
+          `st_verification?product_id=eq.${encodeURIComponent(pid)}&select=id&limit=1`
+        );
+        if (Array.isArray(retryRows) && retryRows[0]?.id) {
+          return updateStVerification(String(retryRows[0].id), input);
+        }
+      }
+      throw err;
+    }
+  }
+
+  const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+    `st_verification?${ST_VERIFICATION_SELECT_WITH_PRODUCT}`,
+    {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!Array.isArray(rows) || !rows[0]) {
+    throw new Error('Supabase không trả về bản ghi kiểm chứng ST sau khi lưu.');
+  }
+  return normalizeStVerificationRow(rows[0]);
+}
+
+// ==========================================
+// 7. REALTIME SUBSCRIPTION ACROSS ALL 7 TABLES
 // ==========================================
 
 export function subscribeToStWorkRealtime(

@@ -299,6 +299,47 @@ export interface StRealtimeChangeEvent {
   oldRow: Record<string, unknown> | null;
 }
 
+export type StVerificationStatus =
+  | 'Chưa kiểm tra'
+  | 'Đang kiểm tra'
+  | 'Đã kiểm tra';
+
+export type StLotResult = 'Đạt' | 'Chưa đạt';
+
+export const ST_VERIFICATION_STATUSES: readonly StVerificationStatus[] = [
+  'Chưa kiểm tra',
+  'Đang kiểm tra',
+  'Đã kiểm tra',
+] as const;
+
+export interface StVerification {
+  id: string;
+  product_id: string;
+  st_status: StVerificationStatus;
+  lot1_result: StLotResult | null;
+  lot2_result: StLotResult | null;
+  lot3_result: StLotResult | null;
+  lot1_note: string | null;
+  lot2_note: string | null;
+  lot3_note: string | null;
+  standard_st: number | null;
+  actual_st: number | null;
+  standard_workers: number | null;
+  actual_workers: number | null;
+  conclusion: string | null;
+  created_at: string;
+  updated_at: string;
+  product?: Partial<StProduct> | null;
+}
+
+export interface StVerificationWithProduct {
+  verification: StVerification;
+  product: StProduct | null;
+  modelName: string;
+  productCode: string;
+  customerShortName: string;
+}
+
 export type StOverviewPeriodMode = 'last_month' | 'this_month' | 'custom';
 export type StReportPeriodMode = 'day' | 'month' | 'year';
 
@@ -1928,6 +1969,254 @@ export function sortChangeRequestsList(
     }
   });
   return copy;
+}
+
+// ==========================================
+// ST Verification (`st_verification`) Logic
+// ==========================================
+
+function stripVietnameseTonesForMatch(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .trim();
+}
+
+export function normalizeStVerificationStatus(
+  raw: unknown
+): StVerificationStatus {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return 'Chưa kiểm tra';
+  if (ST_VERIFICATION_STATUSES.includes(s as StVerificationStatus)) {
+    return s as StVerificationStatus;
+  }
+  const lower = stripVietnameseTonesForMatch(s);
+  if (
+    lower === 'da kiem tra' ||
+    lower === 'checked' ||
+    lower === 'completed' ||
+    s === '점검 완료'
+  ) {
+    return 'Đã kiểm tra';
+  }
+  if (
+    lower === 'dang kiem tra' ||
+    lower === 'checking' ||
+    lower === 'in_progress' ||
+    s === '점검 중'
+  ) {
+    return 'Đang kiểm tra';
+  }
+  return 'Chưa kiểm tra';
+}
+
+export function normalizeStLotResult(raw: unknown): StLotResult | null {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s === '—' || s === '-') return null;
+  if (s === 'Đạt' || s === 'Chưa đạt') return s;
+  const lower = stripVietnameseTonesForMatch(s);
+  if (
+    lower === 'dat' ||
+    lower === 'ok' ||
+    lower === 'pass' ||
+    lower === 'passed' ||
+    s === '합격'
+  ) {
+    return 'Đạt';
+  }
+  if (
+    lower === 'chua dat' ||
+    lower === 'khong dat' ||
+    lower === 'ng' ||
+    lower === 'fail' ||
+    lower === 'failed' ||
+    s === '불합격'
+  ) {
+    return 'Chưa đạt';
+  }
+  return null;
+}
+
+function parseNullableNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : null;
+}
+
+function parseNullableText(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function normalizeStVerificationRow(
+  row: Record<string, unknown>
+): StVerification {
+  const nowIso = new Date().toISOString();
+  const rawProd =
+    row.st_products && typeof row.st_products === 'object'
+      ? (row.st_products as Record<string, unknown>)
+      : null;
+
+  return {
+    id: String(row.id || ''),
+    product_id: String(row.product_id || ''),
+    st_status: normalizeStVerificationStatus(row.st_status),
+    lot1_result: normalizeStLotResult(row.lot1_result),
+    lot2_result: normalizeStLotResult(row.lot2_result),
+    lot3_result: normalizeStLotResult(row.lot3_result),
+    lot1_note: parseNullableText(row.lot1_note),
+    lot2_note: parseNullableText(row.lot2_note),
+    lot3_note: parseNullableText(row.lot3_note),
+    standard_st: parseNullableNumber(row.standard_st),
+    actual_st: parseNullableNumber(row.actual_st),
+    standard_workers: parseNullableNumber(row.standard_workers),
+    actual_workers: parseNullableNumber(row.actual_workers),
+    conclusion: parseNullableText(row.conclusion),
+    created_at:
+      typeof row.created_at === 'string' && row.created_at
+        ? row.created_at
+        : nowIso,
+    updated_at:
+      typeof row.updated_at === 'string' && row.updated_at
+        ? row.updated_at
+        : nowIso,
+    product: rawProd
+      ? {
+          id: typeof rawProd.id === 'string' ? rawProd.id : undefined,
+          line_name:
+            typeof rawProd.line_name === 'string'
+              ? rawProd.line_name.trim()
+              : undefined,
+          customer_short_name:
+            typeof rawProd.customer_short_name === 'string'
+              ? rawProd.customer_short_name.trim()
+              : undefined,
+          product_name:
+            typeof rawProd.product_name === 'string'
+              ? rawProd.product_name.trim()
+              : typeof rawProd.name === 'string'
+              ? rawProd.name.trim()
+              : undefined,
+          product_code:
+            typeof rawProd.product_code === 'string'
+              ? rawProd.product_code.trim()
+              : typeof rawProd.code === 'string'
+              ? rawProd.code.trim()
+              : undefined,
+          specification:
+            typeof rawProd.specification === 'string'
+              ? rawProd.specification.trim()
+              : undefined,
+        }
+      : null,
+  };
+}
+
+/**
+ * Quy tắc tự động cập nhật `Trạng thái kiểm tra` (`st_status`) dựa theo kết quả 3 LOT:
+ * - Chọn `Chưa đạt` ở bất kỳ LOT nào mà chưa có LOT nào sau đó chọn `Đạt` -> `Đang kiểm tra`
+ * - Chọn `Đạt` ở bất kỳ LOT nào (và không có LOT sau đó `Chưa đạt`) -> `Đã kiểm tra`
+ * - Cả 3 LOT đều trống -> `Chưa kiểm tra`
+ */
+export function computeAutoVerificationStatus(
+  lot1Result: StLotResult | null,
+  lot2Result: StLotResult | null,
+  lot3Result: StLotResult | null
+): StVerificationStatus {
+  const lots = [lot1Result, lot2Result, lot3Result];
+  for (let i = lots.length - 1; i >= 0; i -= 1) {
+    if (lots[i] === 'Đạt') return 'Đã kiểm tra';
+    if (lots[i] === 'Chưa đạt') return 'Đang kiểm tra';
+  }
+  return 'Chưa kiểm tra';
+}
+
+export function mergeVerificationsWithProducts(
+  verifications: StVerification[],
+  products: StProduct[]
+): StVerificationWithProduct[] {
+  const productMap = new Map<string, StProduct>();
+  for (const prod of products) {
+    if (prod.id) {
+      productMap.set(prod.id, prod);
+    }
+  }
+
+  return verifications.map((verification) => {
+    const product = productMap.get(verification.product_id) || null;
+    const embedded = verification.product || null;
+    return {
+      verification,
+      product,
+      modelName: product?.product_name || embedded?.product_name || '',
+      productCode: product?.product_code || embedded?.product_code || '',
+      customerShortName:
+        product?.customer_short_name || embedded?.customer_short_name || '',
+    };
+  });
+}
+
+export function computeVerificationStatusCounts(
+  items: StVerificationWithProduct[]
+): {
+  total: number;
+  notChecked: number;
+  checking: number;
+  checked: number;
+} {
+  let notChecked = 0;
+  let checking = 0;
+  let checked = 0;
+  for (const item of items) {
+    const st = item.verification.st_status;
+    if (st === 'Đã kiểm tra') checked += 1;
+    else if (st === 'Đang kiểm tra') checking += 1;
+    else notChecked += 1;
+  }
+  return {
+    total: items.length,
+    notChecked,
+    checking,
+    checked,
+  };
+}
+
+export type StVerificationStatusFilter = 'ALL' | StVerificationStatus;
+
+export function filterVerificationsList(
+  items: StVerificationWithProduct[],
+  filters: {
+    searchQuery?: string;
+    statusFilter?: StVerificationStatusFilter;
+  }
+): StVerificationWithProduct[] {
+  const q = (filters.searchQuery || '').trim().toLowerCase();
+  const statusFilter = filters.statusFilter || 'ALL';
+
+  return items.filter((item) => {
+    if (
+      statusFilter !== 'ALL' &&
+      item.verification.st_status !== statusFilter
+    ) {
+      return false;
+    }
+    if (q) {
+      const v = item.verification;
+      const hit =
+        item.modelName.toLowerCase().includes(q) ||
+        item.productCode.toLowerCase().includes(q) ||
+        item.customerShortName.toLowerCase().includes(q) ||
+        (v.conclusion || '').toLowerCase().includes(q) ||
+        (v.lot1_note || '').toLowerCase().includes(q) ||
+        (v.lot2_note || '').toLowerCase().includes(q) ||
+        (v.lot3_note || '').toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    return true;
+  });
 }
 
 
