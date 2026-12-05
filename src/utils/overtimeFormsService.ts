@@ -440,6 +440,40 @@ export function shiftIsoDateDays(isoDate: string, deltaDays: number): string {
   return `${y}-${mo}-${d}`;
 }
 
+export function isValidIsoCalendarDate(isoDate: string): boolean {
+  const m = (isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() + 1 === month &&
+    dt.getUTCDate() === day
+  );
+}
+
+export function resolveValidPrevDayDate(
+  candidateDate: string,
+  shellOvertimeDate: string
+): string {
+  const cleanShell = (shellOvertimeDate || '').trim().slice(0, 10);
+  const effectiveShell = isValidIsoCalendarDate(cleanShell)
+    ? cleanShell
+    : getLocalTodayIsoDate();
+  const fallbackD1 = shiftIsoDateDays(effectiveShell, -1);
+  const cleanCandidate = (candidateDate || '').trim().slice(0, 10);
+  if (!isValidIsoCalendarDate(cleanCandidate)) {
+    return fallbackD1;
+  }
+  if (cleanCandidate >= effectiveShell) {
+    return fallbackD1;
+  }
+  return cleanCandidate;
+}
+
 export function normalizeOvertimeGroupKey(name?: string | null): string {
   return normalizeSearchText(name || '')
     .replace(/\s*\/\s*/g, '/')

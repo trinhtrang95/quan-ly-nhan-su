@@ -2,8 +2,10 @@ import { Employee } from '../types/hr';
 import {
   buildOnLeaveEmployeeMapForDate,
   findExactGlossaryMatch,
+  findVerifiedGlossaryMatch,
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
+  resolveAllVerifiedMultilineKorean,
 } from '../services/hrService';
 import { isEmployeeActiveOnDate } from './hrCalculations';
 
@@ -419,17 +421,62 @@ export function prepareScannedOvertimeBlock(params: {
     return null;
   }
 
-  // Prioritize exact glossary match over AI translation
-  const exactGlossary = findExactGlossaryMatch(glossaryEntries, cleanReasonVi);
-  const resolvedReasonKr = exactGlossary
-    ? exactGlossary.reasonKr
-    : alignMultilineBullets(cleanReasonVi, block.reasonKr || '');
+  // Prioritize verified glossary entries (single-line or multi-line) immediately after AI OCR
+  const alignedAiKr = alignMultilineBullets(cleanReasonVi, block.reasonKr || '');
+  const verifiedMultilineKr = resolveAllVerifiedMultilineKorean(
+    cleanReasonVi,
+    glossaryEntries
+  );
+  let resolvedReasonKr = alignedAiKr;
+  let usedGlossary = false;
+
+  if (verifiedMultilineKr !== null) {
+    resolvedReasonKr = verifiedMultilineKr;
+    usedGlossary = true;
+  } else if (cleanReasonVi.includes('\n')) {
+    const viLines = cleanReasonVi.split(/\r?\n/);
+    const aiKrLines = alignedAiKr.split(/\r?\n/);
+    let matchedCount = 0;
+    let nonEmptyCount = 0;
+    const mergedLines = viLines.map((rawLine, idx) => {
+      const trimmed = rawLine.trim();
+      if (!trimmed) return '';
+      nonEmptyCount += 1;
+      const directMatch = findVerifiedGlossaryMatch(glossaryEntries, trimmed);
+      if (directMatch) {
+        matchedCount += 1;
+        return directMatch.reasonKr;
+      }
+      const bulletMatch = trimmed.match(/^([-*•])\s+(.+)$/);
+      if (bulletMatch) {
+        const strippedMatch = findVerifiedGlossaryMatch(
+          glossaryEntries,
+          bulletMatch[2]
+        );
+        if (strippedMatch) {
+          matchedCount += 1;
+          return `${bulletMatch[1]} ${strippedMatch.reasonKr}`;
+        }
+      }
+      return aiKrLines[idx] ?? '';
+    });
+    if (matchedCount > 0) {
+      resolvedReasonKr = mergedLines.join('\n');
+      usedGlossary = nonEmptyCount > 0 && matchedCount === nonEmptyCount;
+    }
+  } else {
+    const exactGlossary = findExactGlossaryMatch(glossaryEntries, cleanReasonVi);
+    if (exactGlossary) {
+      resolvedReasonKr = exactGlossary.reasonKr;
+      usedGlossary = true;
+    }
+  }
 
   return {
     overtimeDate: resolvedDate,
     reasonVi: cleanReasonVi,
     reasonKr: resolvedReasonKr,
-    usedGlossary: Boolean(exactGlossary),
+    usedGlossary,
     startTime: resolvedCommonStart,
     endTime: resolvedCommonEnd,
     selectedEmployeeIds,

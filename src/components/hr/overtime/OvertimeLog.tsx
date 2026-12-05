@@ -131,7 +131,7 @@ export interface OvertimeLogProps {
   ) => Promise<OvertimeFormWithItems>;
   onGlossaryEntriesUpdated?: (entries: OvertimeGlossaryEntry[]) => void;
   onLeaveRecordsRefreshed?: (records: OvertimeLeaveCheckEntry[]) => void;
-  onEdit: (form: OvertimeFormWithItems) => void;
+  quickActionSeq?: number;
   onLockForm?: (form: OvertimeFormWithItems) => Promise<void>;
   onUnlockForm?: (form: OvertimeFormWithItems) => Promise<void>;
   onImportExcelForms?: (
@@ -139,7 +139,6 @@ export interface OvertimeLogProps {
     onProgress?: (progress: OvertimeExcelBatchProgress) => void
   ) => Promise<void>;
   onSoftDelete: (formIds: string[]) => Promise<void>;
-  onSwitchToCreate?: () => void;
   onShowToast?: (message: string) => void;
 }
 
@@ -160,12 +159,11 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   onUpdateFormBlocks,
   onGlossaryEntriesUpdated,
   onLeaveRecordsRefreshed,
-  onEdit,
+  quickActionSeq = 0,
   onLockForm,
   onUnlockForm,
   onImportExcelForms,
   onSoftDelete,
-  onSwitchToCreate,
   onShowToast,
 }) => {
   const todayIsoDate = useMemo(() => getLocalTodayIsoDate(), []);
@@ -211,6 +209,10 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   const [loadingViewFormId, setLoadingViewFormId] = useState<string | null>(
     null
   );
+  const [loadingEditFormId, setLoadingEditFormId] = useState<string | null>(
+    null
+  );
+  const lastQuickActionSeqRef = useRef<number>(0);
   const [deletingForms, setDeletingForms] = useState<OvertimeFormWithItems[]>(
     []
   );
@@ -486,11 +488,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
   };
 
   const handleCreateShellClick = async () => {
-    if (isCreatingShell) return;
-    if (!onCreateOrOpenShell) {
-      onSwitchToCreate?.();
-      return;
-    }
+    if (isCreatingShell || !onCreateOrOpenShell) return;
     setIsCreatingShell(true);
     try {
       const targetOvertimeDate = selectedDateFilter || getLocalTodayIsoDate();
@@ -501,6 +499,22 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
     } finally {
       setIsCreatingShell(false);
     }
+  };
+
+  const buildPresetFromStandardGroup = (
+    def: OvertimeStandardGroupDef
+  ): OvertimeModalPresetContext => {
+    if (def.presetType === 'prev_day') {
+      return { presetType: 'prev_day', label: def.label };
+    }
+    if (def.presetType === 'production_duty') {
+      return { presetType: 'production_duty', label: def.label };
+    }
+    return {
+      presetType: 'group',
+      targetGroupName: def.targetGroupName || def.label,
+      label: def.label,
+    };
   };
 
   const openRegistrationModal = (
@@ -534,21 +548,132 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
     setActiveRegModalMode('manual');
   };
 
-  const buildPresetFromStandardGroup = (
-    def: OvertimeStandardGroupDef
-  ): OvertimeModalPresetContext => {
-    if (def.presetType === 'prev_day') {
-      return { presetType: 'prev_day', label: def.label };
+  const handleEditFormDirectlyInLog = async (form: OvertimeFormWithItems) => {
+    if (loadingEditFormId) return;
+    setLoadingEditFormId(form.id);
+    let targetForm: OvertimeFormWithItems = form;
+    try {
+      const freshForm = await fetchOvertimeFormById(form.id);
+      if (!freshForm) {
+        onShowToast?.(
+          `Phiếu ${formatOvertimeFormCodeDisplay(
+            form.form_code
+          )} vừa bị xóa khỏi hệ thống.`
+        );
+        void onRefresh();
+        return;
+      }
+      targetForm = freshForm;
+    } catch {
+      targetForm = form;
+    } finally {
+      setLoadingEditFormId(null);
     }
-    if (def.presetType === 'production_duty') {
-      return { presetType: 'production_duty', label: def.label };
+
+    if (isOvertimeFormLocked(targetForm)) {
+      onShowToast?.(
+        `Phiếu ${formatOvertimeFormCodeDisplay(
+          targetForm.form_code
+        )} đã chốt nên không thể sửa. Vui lòng mở khóa khẩn cấp nếu cần cập nhật.`
+      );
+      void onRefresh();
+      return;
     }
-    return {
-      presetType: 'group',
-      targetGroupName: def.targetGroupName || def.label,
-      label: def.label,
-    };
+
+    const formDate = (targetForm.overtime_date || '').trim().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(formDate)) {
+      const parsed = parseYearMonthKey(formDate.slice(0, 7), formDate);
+      setCalendarYear(parsed.year);
+      setCalendarMonth(parsed.month);
+      setSelectedDateFilter(formDate);
+    }
+    setSelectedPreviewFormId(targetForm.id);
+
+    const shellDate = formDate || activeTargetDate;
+    const targetBlocks = reconstructBlocksFromItems(
+      targetForm.items || [],
+      employees
+    );
+    const targetStatusMap = analyzeOvertimeFormGroupStatus(
+      targetBlocks,
+      shellDate,
+      employeeMap
+    );
+
+    const candidateGroupDef =
+      (selectedStandardGroupDef &&
+      targetStatusMap[selectedStandardGroupDef.id]?.isRegistered
+        ? selectedStandardGroupDef
+        : null) ||
+      visibleStandardGroups.find((g) => targetStatusMap[g.id]?.isRegistered) ||
+      OVERTIME_STANDARD_GROUPS.find(
+        (g) => targetStatusMap[g.id]?.isRegistered
+      ) ||
+      null;
+
+    if (candidateGroupDef && onUpdateFormBlocks) {
+      const seed = extractStandardGroupEditSeed({
+        blocks: targetBlocks,
+        groupDef: candidateGroupDef,
+        shellOvertimeDate: shellDate,
+        employeeMap,
+      });
+      if (seed) {
+        setSelectedStandardGroupId(candidateGroupDef.id);
+        setActiveModalPreset(buildPresetFromStandardGroup(candidateGroupDef));
+        setEditingModalSeed(seed);
+        setActiveRegModalMode('manual');
+        return;
+      }
+    }
+
+    if (!onAppendBlocksToDate) return;
+    setEditingModalSeed(null);
+    setActiveModalPreset(
+      selectedStandardGroupDef
+        ? buildPresetFromStandardGroup(selectedStandardGroupDef)
+        : { presetType: 'custom' }
+    );
+    setActiveRegModalMode('manual');
   };
+
+  useEffect(() => {
+    if (!quickActionSeq || quickActionSeq === lastQuickActionSeqRef.current) {
+      return;
+    }
+    lastQuickActionSeqRef.current = quickActionSeq;
+    const parsedToday = parseYearMonthKey(todayIsoDate.slice(0, 7), todayIsoDate);
+    setCalendarYear(parsedToday.year);
+    setCalendarMonth(parsedToday.month);
+    setSelectedDateFilter(todayIsoDate);
+
+    const todayForm = forms.find(
+      (f) => !f.deleted_at && (f.overtime_date || '').trim() === todayIsoDate
+    );
+    if (todayForm && isOvertimeFormLocked(todayForm)) {
+      onShowToast?.(
+        `Phiếu ${formatOvertimeFormCodeDisplay(
+          todayForm.form_code
+        )} (Ngày ${formatDateToFormStyle(todayIsoDate)}) đã chốt.`
+      );
+      return;
+    }
+    if (!onAppendBlocksToDate) return;
+    setEditingModalSeed(null);
+    setActiveModalPreset(
+      selectedStandardGroupDef
+        ? buildPresetFromStandardGroup(selectedStandardGroupDef)
+        : { presetType: 'custom' }
+    );
+    setActiveRegModalMode('manual');
+  }, [
+    quickActionSeq,
+    todayIsoDate,
+    forms,
+    onAppendBlocksToDate,
+    selectedStandardGroupDef,
+    onShowToast,
+  ]);
 
   const handleReorderBlock = async (index: number, direction: 'up' | 'down') => {
     if (!activePreviewForm || !onUpdateFormBlocks || isReordering) return;
@@ -1612,7 +1737,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
                             Bấm <strong>+</strong> hoặc <strong>Camera</strong>{' '}
                             ở cột trái để thêm nhóm tăng ca ngay.
                           </p>
-                          {(onCreateOrOpenShell || onSwitchToCreate) && (
+                          {onCreateOrOpenShell && (
                             <button
                               type="button"
                               disabled={isCreatingShell}
@@ -1724,18 +1849,19 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
                                 )}
                               </button>
 
-                              {/* 2) Sửa phiếu */}
+                              {/* 2) Sửa phiếu trực tiếp trên Nhật ký */}
                               <button
                                 type="button"
-                                disabled={isLocked}
+                                disabled={isLocked || loadingEditFormId === form.id}
                                 onClick={() => {
-                                  if (!isLocked) onEdit(form);
+                                  if (!isLocked) void handleEditFormDirectlyInLog(form);
                                 }}
+                                data-testid={`edit-form-btn-${form.id}`}
                                 className="h-7 w-7 rounded-lg border border-[#14539E]/30 bg-blue-50/60 text-[#14539E] hover:bg-[#14539E] hover:text-white inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed"
                                 title={
                                   isLocked
                                     ? 'Phiếu đã chốt — không thể sửa'
-                                    : 'Sửa phiếu'
+                                    : 'Sửa phiếu trực tiếp trên Nhật ký'
                                 }
                                 aria-label={
                                   isLocked
@@ -1743,7 +1869,11 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
                                     : `Sửa phiếu ${displayCode}`
                                 }
                               >
-                                <Pencil className="w-3.5 h-3.5" />
+                                {loadingEditFormId === form.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Pencil className="w-3.5 h-3.5" />
+                                )}
                               </button>
 
                               {/* 3) Xuất Excel */}
@@ -1975,7 +2105,7 @@ export const OvertimeLog: React.FC<OvertimeLogProps> = ({
                     if (isOvertimeFormLocked(viewingForm)) return;
                     const target = viewingForm;
                     setViewingForm(null);
-                    onEdit(target);
+                    void handleEditFormDirectlyInLog(target);
                   }}
                   className="h-9 px-3.5 rounded-lg border border-[#14539E] text-[#14539E] hover:bg-blue-50 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-transparent disabled:cursor-not-allowed"
                 >

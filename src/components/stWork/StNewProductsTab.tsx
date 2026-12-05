@@ -162,7 +162,6 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   // Filter, Search & Sort state
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [lineFilter, setLineFilter] = useState<string>('ALL');
-  const [customerFilter, setCustomerFilter] = useState<string>('ALL');
   const [yearFilter, setYearFilter] = useState<string>(() =>
     new Date().getFullYear().toString()
   );
@@ -225,6 +224,8 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
 
   // Modal D: 2-in-1 Quick Create Product + Initial Status
   const [isQuickCreateOpen, setIsQuickCreateOpen] = useState<boolean>(false);
+  const [quickCreatePreset, setQuickCreatePreset] =
+    useState<StNewProductKanbanColumnKey | null>(null);
 
   useEffect(() => {
     if (!isSortMenuOpen) return;
@@ -249,6 +250,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
 
   useEffect(() => {
     if (quickActionSeq > 0) {
+      setQuickCreatePreset(null);
       setIsQuickCreateOpen(true);
     }
   }, [quickActionSeq]);
@@ -312,12 +314,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     [productsWithStatus]
   );
 
-  const preStatusFilteredItems = useMemo(
+  const preLineFilteredItems = useMemo(
     () =>
       filterNewProductsList(productsWithStatus, {
         searchQuery,
-        lineFilter,
-        customerFilter,
+        lineFilter: 'ALL',
+        customerFilter: 'ALL',
         yearFilter,
         monthFilter,
         weekRange: selectedWeekOption
@@ -328,16 +330,32 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
           : null,
         statusFilter: 'all',
       }),
-    [
-      productsWithStatus,
-      searchQuery,
-      lineFilter,
-      customerFilter,
-      yearFilter,
-      monthFilter,
-      selectedWeekOption,
-    ]
+    [productsWithStatus, searchQuery, yearFilter, monthFilter, selectedWeekOption]
   );
+
+  const linePillCounts = useMemo(() => {
+    const byLine = new Map<string, number>();
+    for (const name of lineNames) {
+      byLine.set(name, 0);
+    }
+    for (const item of preLineFilteredItems) {
+      const ln = item.product.line_name;
+      if (ln) {
+        byLine.set(ln, (byLine.get(ln) ?? 0) + 1);
+      }
+    }
+    return {
+      total: preLineFilteredItems.length,
+      byLine,
+    };
+  }, [lineNames, preLineFilteredItems]);
+
+  const preStatusFilteredItems = useMemo(() => {
+    if (!lineFilter || lineFilter === 'ALL') return preLineFilteredItems;
+    return preLineFilteredItems.filter(
+      (item) => item.product.line_name === lineFilter
+    );
+  }, [preLineFilteredItems, lineFilter]);
 
   const summaryCounts = useMemo(
     () => computeNewProductStatusCounts(preStatusFilteredItems),
@@ -359,7 +377,6 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   }, [
     searchQuery,
     lineFilter,
-    customerFilter,
     yearFilter,
     monthFilter,
     weekFilter,
@@ -445,6 +462,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         process_erp_date: miniState.process_erp_date || null,
         has_st: miniState.has_st,
         st_date: miniState.st_date || null,
+        ...(typeof progressModalItem.status?.has_kanban_verifying === 'boolean'
+          ? {
+              has_kanban_verifying:
+                progressModalItem.status.has_kanban_verifying,
+            }
+          : {}),
         unit_price: progressModalItem.status?.unit_price ?? null,
         currency: progressModalItem.status?.currency || 'VND',
         notes: miniNotes.trim() || null,
@@ -710,23 +733,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     );
     if (currentColumn === targetColumn) return;
 
-    if (currentColumn === 'st_verifying' && targetColumn === 'st_completed') {
-      onShowToast?.(
-        'Mã hàng đã có kết quả kiểm chứng LOT. Vui lòng mở Kiểm chứng ST nếu muốn đặt lại về Chưa kiểm tra.'
-      );
-      return;
-    }
-
-    if (targetColumn === 'st_verifying' && item.isCompleted) {
-      handleOpenVerificationModal(item);
-      return;
-    }
-
     const todayIso = getLocalIsoDateToday();
     let nextProcessErp = Boolean(st?.has_process_erp);
     let nextProcessDate: string | null = st?.process_erp_date || null;
     let nextSt = Boolean(st?.has_st);
     let nextStDate: string | null = st?.st_date || null;
+    const nextKanbanVerifying = targetColumn === 'st_verifying';
 
     if (targetColumn === 'new_product') {
       nextProcessErp = false;
@@ -757,6 +769,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
         process_erp_date: nextProcessDate,
         has_st: nextSt,
         st_date: nextStDate,
+        has_kanban_verifying: nextKanbanVerifying,
         unit_price: st?.unit_price ?? null,
         currency: st?.currency || 'VND',
         notes: st?.notes ?? null,
@@ -791,6 +804,8 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             ? `Đã hoàn tác mã "${p.product_code}" về Mã hàng mới.`
             : targetColumn === 'process_created'
             ? `Đã cập nhật mã "${p.product_code}" sang Đã tạo quy trình.`
+            : currentColumn === 'st_verifying'
+            ? `Đã đưa mã "${p.product_code}" về Đã có ST.`
             : `Đã hoàn thành ST cho mã "${p.product_code}" và chuyển sang Đã có ST.`;
         onShowToast?.(msg);
       }
@@ -935,37 +950,50 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               ))}
             </select>
 
-            {/* 5. Line */}
-            <select
-              value={lineFilter}
-              onChange={(e) => setLineFilter(e.target.value)}
+            {/* 5. Line (Segmented Pills) */}
+            <div
+              role="group"
               aria-label="Lọc theo Line"
-              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer max-w-[104px] shrink-0"
+              data-testid="st-new-products-line-pills"
+              className="h-8 inline-flex items-center p-0.5 rounded-full bg-white border border-slate-200 max-w-full overflow-x-auto shrink-0"
             >
-              <option value="ALL">Tất cả Line</option>
-              {lineNames.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              <button
+                type="button"
+                data-testid="st-line-pill-ALL"
+                onClick={() => setLineFilter('ALL')}
+                className={`h-full px-2.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  lineFilter === 'ALL'
+                    ? 'bg-[#14539E] text-white'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                Tất cả ({formatNumberVN(linePillCounts.total)})
+              </button>
+              {lineNames.map((name) => {
+                const active = lineFilter === name;
+                const count = linePillCounts.byLine.get(name) ?? 0;
+                const displayName = /\bline\b/i.test(name.trim())
+                  ? name.trim()
+                  : `Line ${name.trim()}`;
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    data-testid={`st-line-pill-${name}`}
+                    onClick={() => setLineFilter(name)}
+                    className={`h-full px-2.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[#14539E] text-white'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                    }`}
+                  >
+                    {displayName} ({formatNumberVN(count)})
+                  </button>
+                );
+              })}
+            </div>
 
-            {/* 6. Khách hàng */}
-            <select
-              value={customerFilter}
-              onChange={(e) => setCustomerFilter(e.target.value)}
-              aria-label="Lọc theo Khách hàng"
-              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer min-w-[78px] max-w-[96px] shrink-0"
-            >
-              <option value="ALL">Tất cả KH</option>
-              {customerNames.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-
-            {/* 7. Hiện trạng (chỉ hiển thị ở chế độ Danh sách) */}
+            {/* 6. Hiện trạng (chỉ hiển thị ở chế độ Danh sách) */}
             {viewMode === 'list' && (
               <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-white border border-slate-300 rounded-lg shrink-0">
                 <button
@@ -1009,9 +1037,9 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
           </>
         }
         rightActions={
-          <>
-            {/* Icon-only Sắp xếp theo (chỉ ở chế độ Danh sách) */}
-            {viewMode === 'list' && (
+          viewMode === 'list' ? (
+            <>
+              {/* Icon-only Sắp xếp theo */}
               <div className="relative shrink-0" ref={sortMenuRef}>
                 <button
                   type="button"
@@ -1066,37 +1094,40 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                   </div>
                 )}
               </div>
-            )}
 
-            {/* Icon-only Xuất Excel Kiểm chứng ST (Hàn – Việt) */}
-            <button
-              type="button"
-              data-testid="st-verification-export-btn"
-              disabled={isExportingVerification}
-              onClick={() => void handleExportVerificationExcel()}
-              title="Xuất Excel Kiểm chứng ST (Hàn – Việt)"
-              aria-label="Xuất Excel Kiểm chứng ST (Hàn – Việt)"
-              className="w-9 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-emerald-700 hover:text-emerald-800 hover:border-emerald-300 inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isExportingVerification ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
-              ) : (
-                <FileSpreadsheet className="w-4 h-4" />
-              )}
-            </button>
+              {/* Icon-only Xuất Excel Kiểm chứng ST (Hàn – Việt) */}
+              <button
+                type="button"
+                data-testid="st-verification-export-btn"
+                disabled={isExportingVerification}
+                onClick={() => void handleExportVerificationExcel()}
+                title="Xuất Excel Kiểm chứng ST (Hàn – Việt)"
+                aria-label="Xuất Excel Kiểm chứng ST (Hàn – Việt)"
+                className="w-9 h-9 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-emerald-700 hover:text-emerald-800 hover:border-emerald-300 inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isExportingVerification ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
+                ) : (
+                  <FileSpreadsheet className="w-4 h-4" />
+                )}
+              </button>
 
-            {/* + Thêm */}
-            <button
-              type="button"
-              data-testid="st-new-products-add-btn"
-              onClick={() => setIsQuickCreateOpen(true)}
-              title="Thêm mã hàng mới"
-              className={PRIMARY_ADD_BTN_CLASS}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Thêm</span>
-            </button>
-          </>
+              {/* + Thêm */}
+              <button
+                type="button"
+                data-testid="st-new-products-add-btn"
+                onClick={() => {
+                  setQuickCreatePreset(null);
+                  setIsQuickCreateOpen(true);
+                }}
+                title="Thêm mã hàng mới"
+                className={PRIMARY_ADD_BTN_CLASS}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Thêm</span>
+              </button>
+            </>
+          ) : undefined
         }
         footerProps={
           viewMode === 'list'
@@ -1152,7 +1183,10 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => setIsQuickCreateOpen(true)}
+                onClick={() => {
+                  setQuickCreatePreset(null);
+                  setIsQuickCreateOpen(true);
+                }}
                 className="h-8 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1178,6 +1212,10 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             onOpenVerificationModal={(item) =>
               handleOpenVerificationModal(item)
             }
+            onQuickAddForColumn={(col) => {
+              setQuickCreatePreset(col);
+              setIsQuickCreateOpen(true);
+            }}
             onMoveToColumn={handleKanbanMoveToColumn}
           />
         ) : filteredItems.length === 0 ? (
@@ -2355,14 +2393,19 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
       {/* MODAL D: Thêm mã hàng mới (2-trong-1: st_products + st_new_product_status) */}
       <StNewProductQuickCreateModal
         isOpen={isQuickCreateOpen}
+        initialPreset={quickCreatePreset}
         lines={lines}
         customers={customers}
         existingProductCodes={existingProductCodes}
         productsWithStatus={productsWithStatus}
-        onClose={() => setIsQuickCreateOpen(false)}
+        onClose={() => {
+          setIsQuickCreateOpen(false);
+          setQuickCreatePreset(null);
+        }}
         onCreated={(product, status) => {
           onProductAndStatusCreated?.(product, status);
         }}
+        onVerificationsCreated={onVerificationsCreated}
         onLinesAndCustomersSynced={onLinesAndCustomersSynced}
         onRefresh={onRefresh}
         onOpenImport={() => setIsProgressImportOpen(true)}

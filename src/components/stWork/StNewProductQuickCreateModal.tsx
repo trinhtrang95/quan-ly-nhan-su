@@ -20,9 +20,11 @@ import {
   isNewProductCompleted,
   StCustomer,
   StLine,
+  StNewProductKanbanColumnKey,
   StNewProductStatus,
   StProduct,
   StProductWithStatus,
+  StVerification,
 } from '../../utils/stWorkLogic';
 import {
   parsePastedNewProductLines,
@@ -39,12 +41,14 @@ import {
 
 export interface StNewProductQuickCreateModalProps {
   isOpen: boolean;
+  initialPreset?: StNewProductKanbanColumnKey | null;
   lines: StLine[];
   customers: StCustomer[];
   existingProductCodes: Set<string>;
   productsWithStatus?: StProductWithStatus[];
   onClose: () => void;
   onCreated: (product: StProduct, status: StNewProductStatus) => void;
+  onVerificationsCreated?: (created: StVerification[]) => void;
   onLinesAndCustomersSynced?: (payload: {
     lines?: StLine[];
     customers?: StCustomer[];
@@ -60,12 +64,14 @@ export const StNewProductQuickCreateModal: React.FC<
   StNewProductQuickCreateModalProps
 > = ({
   isOpen,
+  initialPreset = null,
   lines,
   customers,
   existingProductCodes,
   productsWithStatus = [],
   onClose,
   onCreated,
+  onVerificationsCreated,
   onLinesAndCustomersSynced,
   onRefresh,
   onOpenImport,
@@ -86,6 +92,8 @@ export const StNewProductQuickCreateModal: React.FC<
   const [processErpDate, setProcessErpDate] = useState<string>(() =>
     getLocalIsoDateToday()
   );
+  const [hasSt, setHasSt] = useState<boolean>(false);
+  const [stDate, setStDate] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
 
   // Batch paste mode state
@@ -114,6 +122,11 @@ export const StNewProductQuickCreateModal: React.FC<
 
   useEffect(() => {
     if (!isOpen) return;
+    const todayIso = getLocalIsoDateToday();
+    const presetErp = initialPreset !== 'new_product';
+    const presetSt =
+      initialPreset === 'st_completed' || initialPreset === 'st_verifying';
+
     setMode('single');
     setLineName('');
     setCustomerShort('');
@@ -121,14 +134,16 @@ export const StNewProductQuickCreateModal: React.FC<
     setProductName('');
     setSpecification('');
     setImageUrl('');
-    setHasProcessErp(true);
-    setProcessErpDate(getLocalIsoDateToday());
+    setHasProcessErp(presetErp);
+    setProcessErpDate(presetErp ? todayIso : '');
+    setHasSt(presetSt);
+    setStDate(presetSt ? todayIso : '');
     setNotes('');
     setPasteText('');
-    setPasteDateTarget('process_erp_date');
+    setPasteDateTarget(presetSt ? 'price_applied_at' : 'process_erp_date');
     setPasteRowEdits({});
     setFormError(null);
-  }, [isOpen]);
+  }, [isOpen, initialPreset]);
 
   const parsedPaste = useMemo(
     () =>
@@ -312,6 +327,14 @@ export const StNewProductQuickCreateModal: React.FC<
     setFormError(null);
     setIsSaving(true);
     try {
+      const effectiveHasErp = hasProcessErp || hasSt;
+      const effectiveErpDate = effectiveHasErp
+        ? processErpDate || getLocalIsoDateToday()
+        : processErpDate || null;
+      const effectiveStDate = hasSt
+        ? stDate || getLocalIsoDateToday()
+        : stDate || null;
+
       const result = await createStProductWithInitialStatus({
         line_name: lineName.trim(),
         customer_short_name: customerShort.trim(),
@@ -319,12 +342,23 @@ export const StNewProductQuickCreateModal: React.FC<
         product_name: cleanName,
         specification: specification.trim(),
         image_url: imageUrl.trim() || null,
-        has_process_erp: hasProcessErp,
-        process_erp_date: hasProcessErp
-          ? processErpDate || getLocalIsoDateToday()
-          : processErpDate || null,
+        has_process_erp: effectiveHasErp,
+        process_erp_date: effectiveErpDate,
+        has_st: hasSt,
+        st_date: effectiveStDate,
+        has_kanban_verifying:
+          hasSt && initialPreset === 'st_verifying' ? true : undefined,
         notes: notes.trim() || null,
       });
+
+      if (isNewProductCompleted(result.status)) {
+        const createdVerifications = await ensureStVerificationForProducts([
+          result.product.id,
+        ]).catch(() => []);
+        if (createdVerifications.length > 0) {
+          onVerificationsCreated?.(createdVerifications);
+        }
+      }
 
       onLinesAndCustomersSynced?.({
         lines: result.syncedLines,
@@ -607,6 +641,10 @@ export const StNewProductQuickCreateModal: React.FC<
                       setProcessErpDate((prev) =>
                         checked ? prev || getLocalIsoDateToday() : ''
                       );
+                      if (!checked) {
+                        setHasSt(false);
+                        setStDate('');
+                      }
                     }}
                     className="w-4 h-4 accent-[#14539E] rounded cursor-pointer"
                   />
@@ -627,6 +665,51 @@ export const StNewProductQuickCreateModal: React.FC<
                       if (val) setHasProcessErp(true);
                     }}
                     aria-label="Ngày tạo QT ban đầu"
+                    className="h-8 w-36 px-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-emerald-200/80 bg-white px-3 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="st-quick-create-st-check"
+                    checked={hasSt}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setHasSt(checked);
+                      if (checked) {
+                        setStDate((prev) => prev || getLocalIsoDateToday());
+                        setHasProcessErp(true);
+                        setProcessErpDate((prev) => prev || getLocalIsoDateToday());
+                      } else {
+                        setStDate('');
+                      }
+                    }}
+                    className="w-4 h-4 accent-[#14539E] rounded cursor-pointer"
+                  />
+                  <span>Đã có ST</span>
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
+                    Ngày áp dụng:
+                  </span>
+                  <input
+                    type="date"
+                    data-testid="st-quick-create-st-date"
+                    value={stDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setStDate(val);
+                      if (val) {
+                        setHasSt(true);
+                        setHasProcessErp(true);
+                        setProcessErpDate((prev) => prev || getLocalIsoDateToday());
+                      }
+                    }}
+                    aria-label="Ngày áp dụng ST ban đầu"
                     className="h-8 w-36 px-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
                   />
                 </div>

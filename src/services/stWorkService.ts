@@ -695,6 +695,9 @@ export async function createStProductWithInitialStatus(input: {
   image_url?: string | null;
   has_process_erp: boolean;
   process_erp_date?: string | null;
+  has_st?: boolean;
+  st_date?: string | null;
+  has_kanban_verifying?: boolean;
   notes?: string | null;
 }): Promise<{
   product: StProduct;
@@ -719,19 +722,33 @@ export async function createStProductWithInitialStatus(input: {
   const cleanDate = input.has_process_erp
     ? input.process_erp_date?.trim() || getLocalIsoDateToday()
     : input.process_erp_date?.trim() || null;
+  const cleanStDate = input.has_st
+    ? input.st_date?.trim() || getLocalIsoDateToday()
+    : input.st_date?.trim() || null;
   const cleanNotes = input.notes?.trim() || null;
 
-  if (!input.has_process_erp && !cleanDate && !cleanNotes) {
+  if (
+    !input.has_process_erp &&
+    !cleanDate &&
+    !input.has_st &&
+    !cleanStDate &&
+    !cleanNotes &&
+    typeof input.has_kanban_verifying !== 'boolean'
+  ) {
     return { product, status: initialStatus, syncedLines, syncedCustomers };
   }
 
   const updatedStatus = await upsertStNewProductStatus({
     id: initialStatus.id || null,
     product_id: product.id,
-    has_process_erp: Boolean(input.has_process_erp),
-    process_erp_date: cleanDate,
-    has_st: false,
-    st_date: null,
+    has_process_erp: Boolean(input.has_process_erp || input.has_st),
+    process_erp_date:
+      cleanDate || (input.has_st ? getLocalIsoDateToday() : null),
+    has_st: Boolean(input.has_st),
+    st_date: cleanStDate,
+    ...(typeof input.has_kanban_verifying === 'boolean'
+      ? { has_kanban_verifying: input.has_kanban_verifying }
+      : {}),
     notes: cleanNotes,
   });
 
@@ -1167,6 +1184,7 @@ export interface UpsertStNewProductStatusInput {
   signing_date?: string | null;
   has_st: boolean;
   st_date: string | null;
+  has_kanban_verifying?: boolean;
   has_bom_erp?: boolean;
   bom_erp_date?: string | null;
   has_spec_erp?: boolean;
@@ -1403,6 +1421,9 @@ function buildStatusPayloads(
       : {}),
     ...(typeof input.has_quote === 'boolean'
       ? { has_quote: input.has_quote, quote_date: input.quote_date || null }
+      : {}),
+    ...(typeof input.has_kanban_verifying === 'boolean'
+      ? { has_kanban_verifying: input.has_kanban_verifying }
       : {}),
   });
 

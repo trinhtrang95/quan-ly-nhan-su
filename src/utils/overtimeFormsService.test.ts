@@ -39,6 +39,7 @@ import {
   resolveDepartmentLabel,
   resolveOvertimeMainDepartment,
   resolveRepresentativeOvertimeDate,
+  resolveValidPrevDayDate,
   shiftIsoDateDays,
   buildPerPersonPayloadSummary,
   hydratePerPersonStateFromEditSeed,
@@ -2832,7 +2833,70 @@ describe('Inline Per-Person Mode (4 distinct, 2-2 pairs, 1 exception, reorder & 
       { isFirstInRun: true, rowSpan: 1, reasonVi: 'C', reasonKr: 'KR-C' },
     ]);
   });
+
+  it('resolveValidPrevDayDate allows any valid date strictly before shellOvertimeDate and clamps invalid or >= shell dates to D-1', () => {
+    const shell = '2026-12-05';
+    assert.equal(resolveValidPrevDayDate('2026-12-04', shell), '2026-12-04');
+    assert.equal(resolveValidPrevDayDate('2026-12-03', shell), '2026-12-03');
+    assert.equal(resolveValidPrevDayDate('2026-11-28', shell), '2026-11-28');
+    // Same day or future relative to shell date clamps back to D-1
+    assert.equal(resolveValidPrevDayDate('2026-12-05', shell), '2026-12-04');
+    assert.equal(resolveValidPrevDayDate('2026-12-06', shell), '2026-12-04');
+    // Invalid calendar dates or malformed strings clamp back to D-1
+    assert.equal(resolveValidPrevDayDate('2026-02-30', shell), '2026-12-04');
+    assert.equal(resolveValidPrevDayDate('', shell), '2026-12-04');
+  });
+
+  it('extractStandardGroupEditSeed switches cleanly to arbitrary older prev_day dates (e.g. D-5)', () => {
+    const shellDate = '2026-12-05';
+    const d5 = '2026-11-30';
+    const d1 = '2026-12-04';
+    const blocks: OvertimeBlockInput[] = [
+      {
+        id: 'b-d5',
+        overtimeDate: d5,
+        reasonVi: 'Sửa máy gấp D-5',
+        reasonKr: 'D-5 설비 긴급 수리',
+        startTime: '16:10',
+        endTime: '19:10',
+        selectedEmployeeIds: ['emp-1'],
+        participants: [{ employeeId: 'emp-1', startTime: '16:10', endTime: '19:10' }],
+      },
+      {
+        id: 'b-d1',
+        overtimeDate: d1,
+        reasonVi: 'Hỗ trợ sản xuất D-1',
+        reasonKr: 'D-1 생산 지원',
+        startTime: '16:10',
+        endTime: '18:10',
+        selectedEmployeeIds: ['emp-2'],
+        participants: [{ employeeId: 'emp-2', startTime: '16:10', endTime: '18:10' }],
+      },
+    ];
+    const prevDayDef = OVERTIME_STANDARD_GROUPS.find((g) => g.id === 'prev_day')!;
+    const seedDefault = extractStandardGroupEditSeed({
+      blocks,
+      groupDef: prevDayDef,
+      shellOvertimeDate: shellDate,
+      employeeMap: new Map(sampleEmployees.map((e) => [e.id, e])),
+    });
+    assert.equal(seedDefault?.overtimeDate, d1);
+    assert.deepEqual(seedDefault?.selectedEmployeeIds, ['emp-2']);
+
+    const seedD5 = extractStandardGroupEditSeed({
+      blocks,
+      groupDef: prevDayDef,
+      shellOvertimeDate: shellDate,
+      employeeMap: new Map(sampleEmployees.map((e) => [e.id, e])),
+      preferredPriorDate: d5,
+    });
+    assert.equal(seedD5?.overtimeDate, d5);
+    assert.deepEqual(seedD5?.selectedEmployeeIds, ['emp-1']);
+    assert.equal(seedD5?.reasonVi, 'Sửa máy gấp D-5');
+    assert.equal(seedD5?.endTime, '19:10');
+  });
 });
+
 
 
 

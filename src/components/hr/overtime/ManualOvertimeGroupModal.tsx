@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -34,6 +35,7 @@ import {
   OvertimeGroupEditSeed,
   OvertimeLeaveCheckEntry,
   resolveAllVerifiedMultilineKorean,
+  resolveValidPrevDayDate,
   saveBlockAndCustomReasonsToGlossary,
   shiftIsoDateDays,
 } from '../../../services/hrService';
@@ -108,12 +110,6 @@ function formatIsoToDDMMYYYY(isoDate: string): string {
   const m = (isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) return isoDate;
   return `${m[3]}/${m[2]}/${m[1]}`;
-}
-
-function formatIsoToDDMM(isoDate: string): string {
-  const m = (isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return isoDate;
-  return `${m[3]}/${m[2]}`;
 }
 
 function isPrevDaySelectionGroupedCleanly(
@@ -208,8 +204,6 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const [editingReasonEmpId, setEditingReasonEmpId] = useState<string | null>(
     null
   );
-  const [includeTwoConsecutivePrevDays, setIncludeTwoConsecutivePrevDays] =
-    useState(false);
   const [hasManuallyReordered, setHasManuallyReordered] = useState(false);
 
   const [startTime, setStartTime] = useState('16:10');
@@ -248,21 +242,16 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     () => shiftIsoDateDays(baseShellDate, -1),
     [baseShellDate]
   );
-  const prevDayD2 = useMemo(
-    () => shiftIsoDateDays(baseShellDate, -2),
-    [baseShellDate]
-  );
   const isPrevDayMode = presetContext?.presetType === 'prev_day';
 
   const allDateEligibleEmployees = useMemo(() => {
     const activeSeedSet = new Set(activeEditSeed?.selectedEmployeeIds || []);
     const selectedSet = new Set(selectedEmployeeIds);
     const subset = employees.filter((e) => {
-      const isEligibleOnTargetDates =
-        isPrevDayMode && includeTwoConsecutivePrevDays
-          ? isEmployeeActiveOnDate(e, prevDayD1) ||
-            isEmployeeActiveOnDate(e, prevDayD2)
-          : isEmployeeActiveOnDate(e, overtimeDate || baseShellDate);
+      const isEligibleOnTargetDates = isEmployeeActiveOnDate(
+        e,
+        overtimeDate || baseShellDate
+      );
       return (
         isEligibleOnTargetDates ||
         activeSeedSet.has(e.id) ||
@@ -274,10 +263,6 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     employees,
     activeEditSeed?.selectedEmployeeIds,
     selectedEmployeeIds,
-    isPrevDayMode,
-    includeTwoConsecutivePrevDays,
-    prevDayD1,
-    prevDayD2,
     overtimeDate,
     baseShellDate,
   ]);
@@ -405,10 +390,13 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
 
     if (editSeed) {
       setActiveEditSeed(editSeed);
-      setOvertimeDate(editSeed.overtimeDate || baseDate);
+      setOvertimeDate(
+        presetContext?.presetType === 'prev_day'
+          ? resolveValidPrevDayDate(editSeed.overtimeDate || prevDayD1, baseDate)
+          : editSeed.overtimeDate || baseDate
+      );
       setSelectedGroupFilter(initialGroup);
       setEmployeeSearchQuery('');
-      setIncludeTwoConsecutivePrevDays(false);
       setSelectedEmployeeIds([...editSeed.selectedEmployeeIds]);
       setHasManuallyReordered(
         presetContext?.presetType === 'prev_day'
@@ -508,7 +496,6 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     setOvertimeDate(targetDate);
     setSelectedGroupFilter(initialGroup);
     setEmployeeSearchQuery('');
-    setIncludeTwoConsecutivePrevDays(false);
     setSelectedEmployeeIds([]);
     setCustomTimes({});
     setEditingTimeEmpId(null);
@@ -673,50 +660,22 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
     return set;
   };
 
-  const alreadyRecordedIds = useMemo(() => {
-    if (isPrevDayMode && includeTwoConsecutivePrevDays) {
-      const s1 = getAlreadyRecordedIdsForDate(prevDayD1);
-      const s2 = getAlreadyRecordedIdsForDate(prevDayD2);
-      const both = new Set<string>();
-      for (const id of s1) {
-        if (s2.has(id)) both.add(id);
-      }
-      return both;
-    }
-    return getAlreadyRecordedIdsForDate(overtimeDate);
-  }, [
-    existingBlocks,
-    editingBlockIndexSet,
-    activeEditSeed,
-    editSeed,
-    baseShellDate,
-    overtimeDate,
-    isPrevDayMode,
-    includeTwoConsecutivePrevDays,
-    prevDayD1,
-    prevDayD2,
-  ]);
+  const alreadyRecordedIds = useMemo(
+    () => getAlreadyRecordedIdsForDate(overtimeDate),
+    [
+      existingBlocks,
+      editingBlockIndexSet,
+      activeEditSeed,
+      editSeed,
+      baseShellDate,
+      overtimeDate,
+    ]
+  );
 
-  const onLeaveMap = useMemo(() => {
-    if (isPrevDayMode && includeTwoConsecutivePrevDays) {
-      const m1 = buildOnLeaveEmployeeMapForDate(prevDayD1, leaveRecords, employees);
-      const m2 = buildOnLeaveEmployeeMapForDate(prevDayD2, leaveRecords, employees);
-      const both = new Map<string, (typeof leaveRecords)[number]>();
-      for (const [id, rec] of m1.entries()) {
-        if (m2.has(id)) both.set(id, rec);
-      }
-      return both;
-    }
-    return buildOnLeaveEmployeeMapForDate(overtimeDate, leaveRecords, employees);
-  }, [
-    overtimeDate,
-    leaveRecords,
-    employees,
-    isPrevDayMode,
-    includeTwoConsecutivePrevDays,
-    prevDayD1,
-    prevDayD2,
-  ]);
+  const onLeaveMap = useMemo(
+    () => buildOnLeaveEmployeeMapForDate(overtimeDate, leaveRecords, employees),
+    [overtimeDate, leaveRecords, employees]
+  );
 
   // Drop selected employees who have an active leave or were already recorded on date change
   useEffect(() => {
@@ -1332,8 +1291,8 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
   const isClearingGroupInEditMode =
     isEditMode && selectedEmployeeIds.length === 0;
 
-  const handleSwitchPrevDayDate = (targetDate: string) => {
-    setIncludeTwoConsecutivePrevDays(false);
+  const handleSwitchPrevDayDate = (rawTargetDate: string) => {
+    const targetDate = resolveValidPrevDayDate(rawTargetDate, baseShellDate);
     setErrorMessage(null);
     setContinueSuccessMessage(null);
     setEmployeeSearchQuery('');
@@ -1681,80 +1640,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             customReasons: p.customReasons || {},
           }));
 
-        if (isPrevDayMode && includeTwoConsecutivePrevDays) {
-          const targetDates = [prevDayD2, prevDayD1];
-          const payloadsToSave: ConfirmableOvertimeBlockPayload[] = [];
-          for (const d of targetDates) {
-            const leaveForDay = buildOnLeaveEmployeeMapForDate(
-              d,
-              activeLeaves,
-              employees
-            );
-            const dupForDay = getAlreadyRecordedIdsForDate(d);
-            const validForDay = selectedEmployeeIds.filter(
-              (id) => !leaveForDay.has(id) && !dupForDay.has(id)
-            );
-            if (validForDay.length > 0) {
-              if (groupSelectedEmployeesByDepartment(validForDay, employeeMap).length >= 2) {
-                const daySplit = buildPrevDaySplitPayloads({
-                  overtimeDate: d,
-                  selectedEmployeeIds: validForDay,
-                  employeeMap,
-                  sharedStartTime: normStart,
-                  sharedEndTime: normEnd,
-                  sharedReasonVi: '',
-                  sharedReasonKr: '',
-                  groupConfigs: {},
-                  customTimes: fullPerPersonTimes,
-                  customReasons: fullPerPersonReasons,
-                  preserveManualOrder: hasManuallyReordered,
-                });
-                payloadsToSave.push(...toConfirmableFromSplit(daySplit.payloads));
-              } else {
-                const daySummary = buildPerPersonPayloadSummary({
-                  selectedEmployeeIds: validForDay,
-                  customTimes: fullPerPersonTimes,
-                  customReasons: fullPerPersonReasons,
-                  defaultStartTime: normStart,
-                  defaultEndTime: normEnd,
-                });
-                payloadsToSave.push({
-                  overtimeDate: d,
-                  startTime: daySummary.startTime,
-                  endTime: daySummary.endTime,
-                  reasonVi: daySummary.reasonVi,
-                  reasonKr: daySummary.reasonKr,
-                  selectedEmployeeIds: [...validForDay],
-                  customTimes: daySummary.customTimes,
-                  customReasons: daySummary.customReasons,
-                });
-              }
-            }
-          }
-          if (payloadsToSave.length === 0) {
-            setErrorMessage(
-              `Tất cả nhân sự đã chọn đều đang nghỉ hoặc đã có lịch trong cả 2 ngày ${formatIsoToDDMM(
-                prevDayD2
-              )} & ${formatIsoToDDMM(prevDayD1)}.`
-            );
-            return;
-          }
-          const keepOpen = actionMode === 'continue';
-          if (onConfirmMultiple) {
-            await onConfirmMultiple(payloadsToSave, { keepModalOpen: keepOpen });
-          } else {
-            for (const p of payloadsToSave) {
-              await onConfirm(p, { keepModalOpen: keepOpen });
-            }
-          }
-          if (keepOpen) {
-            resetSelectionAfterContinueSave(payloadsToSave);
-          }
-          return;
-        }
-
-        const resolvedDate =
-          overtimeDate || defaultDate || getLocalTodayIsoDate();
+        const resolvedDate = isPrevDayMode
+          ? resolveValidPrevDayDate(overtimeDate, baseShellDate)
+          : overtimeDate || defaultDate || getLocalTodayIsoDate();
         const freshLeaveMap = buildOnLeaveEmployeeMapForDate(
           resolvedDate,
           activeLeaves,
@@ -1961,60 +1849,10 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
             customReasons: p.customReasons || {},
           }));
 
-        if (includeTwoConsecutivePrevDays) {
-          const targetDates = [prevDayD2, prevDayD1];
-          const payloadsToSave: ConfirmableOvertimeBlockPayload[] = [];
-          for (const d of targetDates) {
-            const leaveForDay = buildOnLeaveEmployeeMapForDate(
-              d,
-              activeLeaves,
-              employees
-            );
-            const dupForDay = getAlreadyRecordedIdsForDate(d);
-            const validForDay = selectedEmployeeIds.filter(
-              (id) => !leaveForDay.has(id) && !dupForDay.has(id)
-            );
-            if (validForDay.length > 0) {
-              const daySplit = buildPrevDaySplitPayloads({
-                overtimeDate: d,
-                selectedEmployeeIds: validForDay,
-                employeeMap,
-                sharedStartTime: normStart,
-                sharedEndTime: normEnd,
-                sharedReasonVi: cleanVi,
-                sharedReasonKr: finalKr,
-                groupConfigs: resolvedGroupConfigs,
-                customTimes,
-                customReasons: resolvedCustomReasons,
-                preserveManualOrder: hasManuallyReordered,
-              });
-              payloadsToSave.push(...toConfirmablePayloads(daySplit.payloads));
-            }
-          }
-          if (payloadsToSave.length === 0) {
-            setErrorMessage(
-              `Tất cả nhân sự đã chọn đều đang nghỉ hoặc đã có lịch trong cả 2 ngày ${formatIsoToDDMM(
-                prevDayD2
-              )} & ${formatIsoToDDMM(prevDayD1)}.`
-            );
-            return;
-          }
-          const keepOpen = actionMode === 'continue';
-          if (onConfirmMultiple) {
-            await onConfirmMultiple(payloadsToSave, { keepModalOpen: keepOpen });
-          } else {
-            for (const p of payloadsToSave) {
-              await onConfirm(p, { keepModalOpen: keepOpen });
-            }
-          }
-          if (keepOpen) {
-            resetSelectionAfterContinueSave(payloadsToSave);
-          }
-          return;
-        }
-
-        const resolvedDate =
-          overtimeDate || defaultDate || getLocalTodayIsoDate();
+        const resolvedDate = resolveValidPrevDayDate(
+          overtimeDate,
+          baseShellDate
+        );
         const freshLeaveMap = buildOnLeaveEmployeeMapForDate(
           resolvedDate,
           activeLeaves,
@@ -2125,56 +1963,9 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
         }).then((entries) => onGlossaryEntriesUpdated?.(entries));
       }
 
-      if (isPrevDayMode && includeTwoConsecutivePrevDays) {
-        const targetDates = [prevDayD2, prevDayD1]; // D-2 trước, D-1 sau (theo thứ tự thời gian)
-        const payloadsToSave: ConfirmableOvertimeBlockPayload[] = [];
-        for (const d of targetDates) {
-          const leaveForDay = buildOnLeaveEmployeeMapForDate(
-            d,
-            activeLeaves,
-            employees
-          );
-          const dupForDay = getAlreadyRecordedIdsForDate(d);
-          const validForDay = selectedEmployeeIds.filter(
-            (id) => !leaveForDay.has(id) && !dupForDay.has(id)
-          );
-          if (validForDay.length > 0) {
-            payloadsToSave.push(
-              await buildPayloadForDate(
-                d,
-                validForDay,
-                normStart,
-                normEnd,
-                cleanVi,
-                finalKr,
-                normalizedCustomReasons
-              )
-            );
-          }
-        }
-        if (payloadsToSave.length === 0) {
-          setErrorMessage(
-            `Tất cả nhân sự đã chọn đều đang nghỉ hoặc đã có lịch trong cả 2 ngày ${formatIsoToDDMM(
-              prevDayD2
-            )} & ${formatIsoToDDMM(prevDayD1)}.`
-          );
-          return;
-        }
-        const keepOpen = actionMode === 'continue';
-        if (onConfirmMultiple) {
-          await onConfirmMultiple(payloadsToSave, { keepModalOpen: keepOpen });
-        } else {
-          for (const p of payloadsToSave) {
-            await onConfirm(p, { keepModalOpen: keepOpen });
-          }
-        }
-        if (keepOpen) {
-          resetSelectionAfterContinueSave(payloadsToSave);
-        }
-        return;
-      }
-
-      const resolvedDate = overtimeDate || defaultDate || getLocalTodayIsoDate();
+      const resolvedDate = isPrevDayMode
+        ? resolveValidPrevDayDate(overtimeDate, baseShellDate)
+        : overtimeDate || defaultDate || getLocalTodayIsoDate();
       const freshLeaveMap = buildOnLeaveEmployeeMapForDate(
         resolvedDate,
         activeLeaves,
@@ -2282,18 +2073,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                       )}`}
               </h3>
               <p className="text-[11px] text-slate-500 truncate">
-                {isPrevDayMode && includeTwoConsecutivePrevDays ? (
-                  <>
-                    Ghi nhận phát sinh cả 2 ngày{' '}
-                    <strong className="font-mono text-[#14539E]">
-                      {formatIsoToDDMM(prevDayD2)} &amp; {formatIsoToDDMM(prevDayD1)}
-                    </strong>{' '}
-                    vào phiếu{' '}
-                    <strong className="font-mono text-slate-700">
-                      {formatIsoToDDMMYYYY(baseShellDate)}
-                    </strong>
-                  </>
-                ) : isPrevDayMode ? (
+                {isPrevDayMode ? (
                   <>
                     Ghi nhận phát sinh ngày{' '}
                     <strong className="font-mono text-[#14539E]">
@@ -2390,50 +2170,60 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
               {isPrevDayMode && (
                 <div
                   data-testid="manual-prev-day-bar"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-2.5 py-2 text-[11px]"
+                  className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2.5 space-y-1.5"
                 >
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="manual-prev-day-date-input"
+                      className="text-[11px] font-bold text-[#14539E] inline-flex items-center gap-1.5"
+                    >
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ngày phát sinh</span>
+                    </label>
+                    <span className="text-[11px] font-mono font-semibold text-[#14539E] bg-white border border-blue-200 px-2 py-0.5 rounded-md tabular-nums">
+                      {formatIsoToDDMMYYYY(overtimeDate)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="manual-prev-day-date-input"
+                      type="date"
+                      lang="vi"
+                      max={prevDayD1}
+                      value={overtimeDate}
+                      data-testid="manual-prev-day-date-input"
+                      aria-label="Ngày phát sinh"
+                      onChange={(e) => {
+                        const raw = (e.target.value || '').trim();
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return;
+                        const validDate = resolveValidPrevDayDate(
+                          raw,
+                          baseShellDate
+                        );
+                        handleSwitchPrevDayDate(validDate);
+                        if (raw >= baseShellDate) {
+                          setErrorMessage(
+                            `Ngày phát sinh phải nhỏ hơn ngày phiếu (${formatIsoToDDMMYYYY(
+                              baseShellDate
+                            )}).`
+                          );
+                        }
+                      }}
+                      className="flex-1 h-8 px-2.5 text-xs font-mono font-semibold text-slate-800 rounded-lg border border-blue-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer"
+                    />
                     <button
                       type="button"
-                      data-testid="manual-prev-d1-btn"
+                      data-testid="manual-prev-d1-quick-btn"
                       onClick={() => handleSwitchPrevDayDate(prevDayD1)}
-                      className={`px-2.5 py-1 rounded-lg font-mono font-semibold border cursor-pointer transition-colors ${
-                        !includeTwoConsecutivePrevDays && overtimeDate === prevDayD1
+                      className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                        overtimeDate === prevDayD1
                           ? 'bg-[#14539E] text-white border-[#14539E]'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E]'
+                          : 'bg-white text-[#14539E] border-blue-200 hover:border-[#14539E]'
                       }`}
                     >
-                      Hôm qua ({formatIsoToDDMM(prevDayD1)})
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="manual-prev-d2-btn"
-                      onClick={() => handleSwitchPrevDayDate(prevDayD2)}
-                      className={`px-2.5 py-1 rounded-lg font-mono font-semibold border cursor-pointer transition-colors ${
-                        !includeTwoConsecutivePrevDays && overtimeDate === prevDayD2
-                          ? 'bg-[#14539E] text-white border-[#14539E]'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E]'
-                      }`}
-                    >
-                      Hôm kia ({formatIsoToDDMM(prevDayD2)})
+                      Hôm qua
                     </button>
                   </div>
-                  {!isEditMode && (
-                    <label className="inline-flex items-center gap-1.5 font-semibold text-[#14539E] cursor-pointer select-none whitespace-nowrap">
-                      <input
-                        type="checkbox"
-                        data-testid="manual-prev-two-days-checkbox"
-                        checked={includeTwoConsecutivePrevDays}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setIncludeTwoConsecutivePrevDays(checked);
-                          if (checked) setOvertimeDate(prevDayD1);
-                        }}
-                        className="w-3.5 h-3.5 rounded border-blue-300 text-[#14539E] focus:ring-[#14539E] cursor-pointer"
-                      />
-                      <span>Cả 2 ngày</span>
-                    </label>
-                  )}
                 </div>
               )}
 
@@ -3475,9 +3265,7 @@ export const ManualOvertimeGroupModal: React.FC<ManualOvertimeGroupModalProps> =
                   ? 'Lưu (Không tăng ca)'
                   : isEditMode
                     ? 'Cập nhật & Lưu nhóm'
-                    : isPrevDayMode && includeTwoConsecutivePrevDays
-                      ? 'Ghi nhận 2 ngày liên tiếp'
-                      : 'Xác nhận & Ghi nhận nhóm'}
+                    : 'Xác nhận & Ghi nhận nhóm'}
               </span>
             </button>
           </div>

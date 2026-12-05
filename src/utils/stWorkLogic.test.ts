@@ -1428,6 +1428,23 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       completionDays: 2,
     };
 
+    const itemDoneVerified: StProductWithStatus = {
+      product: makeProduct('k5', 'K-005'),
+      status: buildFullCompletedStatus({
+        id: 'st-k5',
+        product_id: 'k5',
+        has_process_erp: true,
+        process_erp_date: '2026-12-04',
+        has_st: true,
+        st_date: '2026-12-05',
+        has_kanban_verifying: true,
+      }),
+      isCompleted: true,
+      currentWaitingStep: null,
+      waitingLabel: 'Hoàn thành',
+      completionDays: 2,
+    };
+
     const verifications: StVerification[] = [
       // Even if k2 has a stale verification row, !isCompleted stays in Column 2
       normalizeStVerificationRow({
@@ -1447,6 +1464,13 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
         product_id: 'k4',
         st_status: 'Đang kiểm tra',
         lot1_result: 'Chưa đạt',
+        lot2_result: null,
+      }),
+      normalizeStVerificationRow({
+        id: 'v-k5',
+        product_id: 'k5',
+        st_status: 'Đã kiểm tra',
+        lot1_result: 'Chưa đạt',
         lot2_result: 'Đạt',
       }),
     ];
@@ -1464,9 +1488,35 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       classifyNewProductKanbanColumn(itemCol4, verifications[2]),
       'st_verifying'
     );
+    // Đã kiểm tra is automatically hidden from Kanban (returns null)
+    assert.equal(
+      classifyNewProductKanbanColumn(itemDoneVerified, verifications[3]),
+      null
+    );
+    // Explicit kv=true puts Chưa kiểm tra into st_verifying; kv=false returns to st_completed
+    assert.equal(
+      classifyNewProductKanbanColumn(
+        {
+          ...itemCol3,
+          status: { ...itemCol3.status!, has_kanban_verifying: true },
+        },
+        verifications[1]
+      ),
+      'st_verifying'
+    );
+    assert.equal(
+      classifyNewProductKanbanColumn(
+        {
+          ...itemCol4,
+          status: { ...itemCol4.status!, has_kanban_verifying: false },
+        },
+        verifications[2]
+      ),
+      'st_completed'
+    );
 
     const grouped = groupNewProductsByKanbanColumn(
-      [itemCol1, itemCol2, itemCol3, itemCol4],
+      [itemCol1, itemCol2, itemCol3, itemCol4, itemDoneVerified],
       verifications
     );
     assert.deepEqual(
@@ -1488,15 +1538,12 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
 
     assert.equal(formatShortDayMonthVN('2026-12-03T08:00:00Z'), '03/12');
     assert.equal(formatShortDayMonthVN(null), '—');
-    assert.equal(formatKanbanColumn4Summary(verifications[2]), 'Cố định ST ở LOT 2');
     assert.equal(
-      formatKanbanColumn4Summary(
-        normalizeStVerificationRow({
-          id: 'v-fail1',
-          product_id: 'k5',
-          lot1_result: 'Chưa đạt',
-        })
-      ),
+      formatKanbanColumn4Summary(verifications[3]),
+      'Cố định ST ở LOT 2'
+    );
+    assert.equal(
+      formatKanbanColumn4Summary(verifications[2]),
       'LOT 1: Chưa đạt'
     );
 

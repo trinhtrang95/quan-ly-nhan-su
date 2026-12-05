@@ -277,4 +277,74 @@ test('normalizeVisionApiJsonPayload handles flat employees JSON and excludes Ghi
   );
 });
 
+test('prepareScannedOvertimeBlock immediately matches multiline verified glossary lines and overrides AI text', () => {
+  const richGlossary: OvertimeGlossaryEntry[] = [
+    ...MOCK_GLOSSARY,
+    {
+      id: 'gl-2',
+      reasonVi: 'Bảo trì máy hàn siêu âm',
+      reasonKr: '초음파 용접기 보전',
+      isVerified: true,
+      target_groups: ['Bảo trì'],
+      updatedAt: '2026-11-28T00:00:00.000Z',
+    },
+    {
+      id: 'gl-unverified',
+      reasonVi: 'Kiểm tra dây chuyền tạm',
+      reasonKr: '미승인 번역',
+      isVerified: false,
+      target_groups: ['Bảo trì'],
+      updatedAt: '2026-11-28T00:00:00.000Z',
+    },
+  ];
+
+  // Both lines verified -> 100% glossary override with usedGlossary = true
+  const allVerified = prepareScannedOvertimeBlock({
+    block: {
+      overtimeDate: '2026-12-03',
+      reasonVi: 'Hỗ trợ sản xuất gấp\nBảo trì máy hàn siêu âm',
+      reasonKr: 'AI sai 1\nAI sai 2',
+      startTime: '16:10',
+      endTime: '18:10',
+      matchedParticipants: [
+        { employeeId: 'emp-1', rawName: 'Nguyễn Văn An', startTime: '16:10', endTime: '18:10' },
+      ],
+      unmatchedNames: [],
+    },
+    employees: MOCK_EMPLOYEES,
+    glossaryEntries: richGlossary,
+    leaveRecords: [],
+    defaultDate: '2026-12-03',
+  });
+  assert.ok(allVerified);
+  assert.equal(allVerified.usedGlossary, true);
+  assert.equal(
+    allVerified.reasonKr,
+    '긴급 생산 지원 (Từ điển)\n초음파 용접기 보전'
+  );
+
+  // Mixed verified + unverified line -> verified line replaced, unverified keeps AI text
+  const mixed = prepareScannedOvertimeBlock({
+    block: {
+      overtimeDate: '2026-12-03',
+      reasonVi: 'Bảo trì máy hàn siêu âm\nKiểm tra dây chuyền tạm',
+      reasonKr: 'AI sai 1\n라인 임시 점검 (AI)',
+      startTime: '16:10',
+      endTime: '18:10',
+      matchedParticipants: [
+        { employeeId: 'emp-1', rawName: 'Nguyễn Văn An', startTime: '16:10', endTime: '18:10' },
+      ],
+      unmatchedNames: [],
+    },
+    employees: MOCK_EMPLOYEES,
+    glossaryEntries: richGlossary,
+    leaveRecords: [],
+    defaultDate: '2026-12-03',
+  });
+  assert.ok(mixed);
+  assert.equal(mixed.usedGlossary, false);
+  assert.equal(mixed.reasonKr, '초음파 용접기 보전\n라인 임시 점검 (AI)');
+});
+
+
 

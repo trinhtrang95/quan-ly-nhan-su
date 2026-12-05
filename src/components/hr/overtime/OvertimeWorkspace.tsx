@@ -1,29 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
-  Calendar,
   ClipboardList,
-  FilePlus2,
-  Loader2,
-  Pencil,
-  Plus,
 } from 'lucide-react';
 import { DepartmentGroup, Employee, LeaveRecord } from '../../../types/hr';
-import {
-  formatNumberVN,
-  getFriendlyErrorMessage,
-} from '../../../utils/errorAndSecurityService';
+import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 import { formatDateToFormStyle } from '../../../utils/overtimeExportService';
 import {
   batchReplaceOvertimeFormsFromExcel,
   createOrOpenOvertimeShell,
   DEFAULT_OVERTIME_DEPARTMENT,
   fetchActiveLeaveRecordsForOvertimeCheck,
-  fetchOvertimeFormById,
   fetchOvertimeForms,
   fetchOvertimeGlossary,
   formatOvertimeFormCodeDisplay,
-  generateOvertimeFormCode,
   getLocalTodayIsoDate,
   isOvertimeFormLocked,
   lockOvertimeForm,
@@ -62,10 +52,6 @@ import {
   fetchWorkShifts,
 } from '../../../services/settingsService';
 import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
-import {
-  CreateOvertimeForm,
-  CreateOvertimeFormPayload,
-} from './CreateOvertimeForm';
 import { GlossaryManagerModal } from './GlossaryManagerModal';
 import { OvertimeLog } from './OvertimeLog';
 import { ConfirmableOvertimeBlockPayload } from './ZaloScheduleScanModal';
@@ -75,7 +61,7 @@ import {
   ViewModeSwitcherItem,
 } from '../../common/ViewModeSwitcherBar';
 
-export type OvertimeTabId = 'create' | 'log' | 'glossary';
+export type OvertimeTabId = 'log' | 'glossary';
 
 export interface OvertimeWorkspaceProps {
   employees: Employee[];
@@ -98,13 +84,6 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
   const [forms, setForms] = useState<OvertimeFormWithItems[]>([]);
   const [isLoadingForms, setIsLoadingForms] = useState<boolean>(true);
   const [schemaNeedsMigration, setSchemaNeedsMigration] = useState<boolean>(false);
-  const [editingForm, setEditingForm] = useState<OvertimeFormWithItems | null>(
-    null
-  );
-  const [quickShellDate, setQuickShellDate] = useState<string>(() =>
-    getLocalTodayIsoDate()
-  );
-  const [isQuickCreating, setIsQuickCreating] = useState<boolean>(false);
   const [glossaryEntries, setGlossaryEntries] = useState<OvertimeGlossaryEntry[]>([]);
   const [isLoadingGlossary, setIsLoadingGlossary] = useState<boolean>(true);
   const [supabaseLeaveRecords, setSupabaseLeaveRecords] = useState<
@@ -159,10 +138,7 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
   const handleSelectTab = useCallback(
     (nextTab: OvertimeTabId) => {
       setActiveTab(nextTab);
-      if (
-        (nextTab === 'create' || nextTab === 'glossary') &&
-        glossaryEntries.length === 0
-      ) {
+      if (nextTab === 'glossary' && glossaryEntries.length === 0) {
         void loadGlossary({ silent: true });
       }
     },
@@ -171,10 +147,9 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
 
   useEffect(() => {
     if (quickActionSeq > 0) {
-      setEditingForm(null);
-      handleSelectTab('create');
+      setActiveTab('log');
     }
-  }, [quickActionSeq, handleSelectTab]);
+  }, [quickActionSeq]);
 
   const knownSubGroups = useMemo(() => {
     const names = new Set<string>();
@@ -258,13 +233,9 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
       }
       return [nextForm, ...prev];
     });
-    setEditingForm((prev) => (prev && prev.id === nextForm.id ? nextForm : prev));
   }, []);
 
-  const handleCreateOrOpenShell = async (
-    overtimeDate: string,
-    options?: { openInEditor?: boolean }
-  ) => {
+  const handleCreateOrOpenShell = async (overtimeDate: string) => {
     const res = await createOrOpenOvertimeShell(overtimeDate, {
       department: DEFAULT_OVERTIME_DEPARTMENT,
       knownSubGroups,
@@ -293,11 +264,6 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
       onShowToast?.(
         `Đã khôi phục vỏ phiếu ${displayCode} (Ngày ${displayDate}).`
       );
-    }
-
-    if (options?.openInEditor) {
-      setEditingForm(res.form);
-      handleSelectTab('create');
     }
   };
 
@@ -489,98 +455,12 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
     return updatedForm;
   };
 
-  const handleStartEditForm = async (form: OvertimeFormWithItems) => {
-    try {
-      const freshForm = await fetchOvertimeFormById(form.id);
-      if (!freshForm) {
-        onShowToast?.(
-          `Phiếu ${formatOvertimeFormCodeDisplay(
-            form.form_code
-          )} vừa bị xóa khỏi hệ thống.`
-        );
-        await loadForms({ silent: true });
-        return;
-      }
-      if (isOvertimeFormLocked(freshForm)) {
-        onShowToast?.(
-          `Phiếu ${formatOvertimeFormCodeDisplay(
-            freshForm.form_code
-          )} đã chốt nên không thể sửa. Vui lòng mở khóa khẩn cấp nếu cần cập nhật.`
-        );
-        await loadForms({ silent: true });
-        return;
-      }
-      setEditingForm(freshForm);
-      handleSelectTab('create');
-    } catch {
-      if (isOvertimeFormLocked(form)) {
-        onShowToast?.(
-          `Phiếu ${formatOvertimeFormCodeDisplay(
-            form.form_code
-          )} đã chốt nên không thể sửa.`
-        );
-        return;
-      }
-      setEditingForm(form);
-      handleSelectTab('create');
-    }
-  };
-
-  const handleSaveForm = async (payload: CreateOvertimeFormPayload, isAutoSave?: boolean) => {
-    if (!editingForm) {
-      throw new Error(
-        'Vui lòng tạo hoặc chọn một vỏ phiếu từ Nhật ký trước khi lưu chi tiết.'
-      );
-    }
-    if (isOvertimeFormLocked(editingForm)) {
-      throw new Error(
-        'Phiếu tăng ca đã chốt, không thể chỉnh sửa hoặc lưu lại.'
-      );
-    }
-
-    const mainDepartment = resolveOvertimeMainDepartment(
-      payload.department || editingForm.department,
-      knownSubGroups
-    );
-
-    const updated = await updateOvertimeFormInHistory(editingForm, {
-      department: mainDepartment,
-      overtimeDate: editingForm.overtime_date,
-      blocks: payload.blocks,
-      employees,
-      knownSubGroups,
-    });
-
-    upsertFormInState(updated);
-
-    onShowToast?.(
-      `Đã cập nhật phiếu ${formatOvertimeFormCodeDisplay(
-        updated.form_code
-      )} (${formatNumberVN(updated.total_participants)} lượt • ${formatNumberVN(
-        updated.total_hours
-      )} giờ).`
-    );
-
-    if (!isAutoSave) {
-      setEditingForm(null);
-      setActiveTab('log');
-    }
-  };
-
-  const handleCancelEdit = () => {
-    setEditingForm(null);
-    setActiveTab('log');
-  };
-
   const handleSoftDeleteForms = async (formIds: string[]) => {
     const result = await softDeleteOvertimeForms(formIds);
     if (result.itemsSchemaMissing) {
       setSchemaNeedsMigration(true);
     }
     const deletedSet = new Set(result.deletedIds);
-    if (editingForm && deletedSet.has(editingForm.id)) {
-      setEditingForm(null);
-    }
     setForms((prev) => prev.filter((f) => !deletedSet.has(f.id)));
   };
 
@@ -671,25 +551,12 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
         count: activeFormsCount,
       },
       {
-        id: 'create',
-        label: editingForm
-          ? `Biên tập: ${formatOvertimeFormCodeDisplay(
-              editingForm.form_code
-            )} (${formatDateToFormStyle(editingForm.overtime_date)})`
-          : 'Biên tập chi tiết phiếu',
-        icon: editingForm ? (
-          <Pencil className="w-3.5 h-3.5" />
-        ) : (
-          <FilePlus2 className="w-3.5 h-3.5" />
-        ),
-      },
-      {
         id: 'glossary',
         label: 'Quản lý từ điển (Việt - Hàn)',
         icon: <BookOpen className="w-3.5 h-3.5" />,
       },
     ],
-    [activeFormsCount, editingForm]
+    [activeFormsCount]
   );
 
   return (
@@ -724,15 +591,13 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
             overtimeSettings={overtimeSettings}
             isLoading={isLoadingForms}
             schemaNeedsMigration={schemaNeedsMigration}
+            quickActionSeq={quickActionSeq}
             onRefresh={() => loadForms({ silent: false })}
-            onCreateOrOpenShell={(dateStr) =>
-              handleCreateOrOpenShell(dateStr, { openInEditor: false })
-            }
+            onCreateOrOpenShell={(dateStr) => handleCreateOrOpenShell(dateStr)}
             onAppendBlocksToDate={handleAppendBlocksToDate}
             onUpdateFormBlocks={handleUpdateFormBlocks}
             onGlossaryEntriesUpdated={setGlossaryEntries}
             onLeaveRecordsRefreshed={setSupabaseLeaveRecords}
-            onEdit={(form) => void handleStartEditForm(form)}
             onLockForm={handleLockForm}
             onUnlockForm={handleUnlockForm}
             onImportExcelForms={handleImportExcelForms}
@@ -742,107 +607,7 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Tab 2: Biên tập chi tiết phiếu (giữ mount để không mất dữ liệu đang biên tập khi chuyển sang Quản lý từ điển) */}
-      {editingForm ? (
-        <div
-          className={
-            activeTab === 'create'
-              ? 'flex-1 min-h-0 flex flex-col overflow-y-auto xl:overflow-hidden'
-              : 'hidden'
-          }
-        >
-          <CreateOvertimeForm
-            key={editingForm.id}
-            employees={employees}
-            groups={groups}
-            leaveRecords={effectiveLeaveRecords}
-            existingForms={forms}
-            isCheckingExistingForms={isLoadingForms}
-            editingForm={editingForm}
-            glossaryEntries={glossaryEntries}
-            workShifts={workShifts}
-            companyHolidays={companyHolidays}
-            overtimeSettings={overtimeSettings}
-            onGlossaryEntriesUpdated={setGlossaryEntries}
-            onOpenExistingForm={(form) => void handleStartEditForm(form)}
-            onCancelEdit={handleCancelEdit}
-            onSaveOnly={handleSaveForm}
-            isActiveForPrint={activeTab === 'create'}
-          />
-        </div>
-      ) : (
-        activeTab === 'create' && (
-          <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-            <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 max-w-md w-full text-center space-y-4">
-              <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-200 text-[#14539E] flex items-center justify-center mx-auto">
-                <FilePlus2 className="w-5 h-5" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Chưa chọn vỏ phiếu tăng ca để biên tập
-                </h3>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  Chọn <strong>Ngày phiếu</strong> để tạo vỏ phiếu mới (hoặc mở
-                  phiếu đã có của ngày đó) với mã chuẩn{' '}
-                  <strong className="font-mono text-[#14539E]">
-                    {generateOvertimeFormCode(quickShellDate)}
-                  </strong>
-                  .
-                </p>
-              </div>
-
-              <div className="flex items-center justify-center gap-2">
-                <div className="relative flex-1 max-w-[180px]">
-                  <Calendar className="w-3.5 h-3.5 text-[#14539E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="date"
-                    value={quickShellDate}
-                    onChange={(e) => setQuickShellDate(e.target.value)}
-                    aria-label="Chọn ngày phiếu để tạo hoặc mở"
-                    className="w-full h-9 pl-8 pr-2.5 text-xs font-mono font-semibold text-slate-800 rounded-lg border border-slate-300 bg-white focus:border-[#14539E] focus:outline-none cursor-pointer"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={isQuickCreating}
-                  onClick={async () => {
-                    setIsQuickCreating(true);
-                    try {
-                      await handleCreateOrOpenShell(quickShellDate, {
-                        openInEditor: true,
-                      });
-                    } catch (err) {
-                      onShowToast?.(getFriendlyErrorMessage(err));
-                    } finally {
-                      setIsQuickCreating(false);
-                    }
-                  }}
-                  className="h-9 px-3.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                >
-                  {isQuickCreating ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5" />
-                  )}
-                  <span>Tạo / Mở phiếu</span>
-                </button>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => handleSelectTab('log')}
-                  className="text-xs font-semibold text-[#14539E] hover:underline cursor-pointer"
-                >
-                  Quay lại Nhật ký phiếu tăng ca
-                </button>
-              </div>
-            </div>
-          </div>
-        )
-      )}
-
-      {/* Tab 3: Quản lý từ điển (Việt - Hàn) toàn màn hình */}
+      {/* Tab 2: Quản lý từ điển (Việt - Hàn) toàn màn hình */}
       {activeTab === 'glossary' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <GlossaryManagerModal

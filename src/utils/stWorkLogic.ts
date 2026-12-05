@@ -234,6 +234,7 @@ export interface StNewProductStatus {
   signing_date?: string | null;
   has_st: boolean;
   st_date: string | null;
+  has_kanban_verifying?: boolean;
   // Optional/legacy compatibility fields
   has_quote?: boolean;
   quote_date?: string | null;
@@ -1095,6 +1096,7 @@ export interface StEncodedStepsPayload {
   sgd?: string | null;
   hst?: boolean;
   std?: string | null;
+  kv?: boolean;
 }
 
 export function extractEncodedStepsFromNotes(rawNotes: string | null | undefined): {
@@ -1152,6 +1154,7 @@ export function encodeStepsIntoNotes(
     signing_date?: string | null;
     has_st: boolean;
     st_date: string | null;
+    has_kanban_verifying?: boolean;
   }
 ): string {
   const clean = (userNotes || '').trim();
@@ -1188,6 +1191,9 @@ export function encodeStepsIntoNotes(
       : {}),
     hst: Boolean(status.has_st),
     std: status.st_date || null,
+    ...(typeof status.has_kanban_verifying === 'boolean'
+      ? { kv: status.has_kanban_verifying }
+      : {}),
   };
   const marker = `[ST_STEPS_JSON:${JSON.stringify(payload)}]`;
   return clean ? `${clean}\n${marker}` : marker;
@@ -1294,6 +1300,9 @@ export function normalizeStNewProductStatusRow(
     signing_date,
     has_st,
     st_date,
+    ...(typeof encodedSteps?.kv === 'boolean'
+      ? { has_kanban_verifying: encodedSteps.kv }
+      : {}),
     has_quote: Boolean(row.has_quote ?? encodedSteps?.hq ?? row.has_unit_price),
     quote_date:
       normDate(row.quote_date) ||
@@ -2336,19 +2345,26 @@ export function resolveEffectiveVerificationStatus(
 }
 
 /**
- * Phân loại mã hàng vào đúng 1 trong 4 cột Kanban:
+ * Phân loại mã hàng vào đúng 1 trong 4 cột Kanban (hoặc `null` để ẩn nếu đã kiểm chứng xong):
  * 1) `new_product` (Mã hàng mới): chưa có Quy trình ERP (!has_process) và chưa có ST (!has_unit_price)
  * 2) `process_created` (Đã tạo quy trình): đã có Quy trình ERP nhưng chưa hoàn thành ST
- * 3) `st_completed` (Đã có ST): HIỆN TRẠNG === 'Hoàn thành' và kiểm chứng ST đang 'Chưa kiểm tra'
- * 4) `st_verifying` (ST kiểm chứng): HIỆN TRẠNG === 'Hoàn thành' và kiểm chứng ST là 'Đang kiểm tra' hoặc 'Đã kiểm tra'
+ * 3) `st_completed` (Đã có ST): HIỆN TRẠNG === 'Hoàn thành', chưa kích hoạt kiểm chứng
+ * 4) `st_verifying` (ST kiểm chứng): đã đưa sang kiểm chứng với st_status là 'Chưa kiểm tra' hoặc 'Đang kiểm tra';
+ *    nếu st_status === 'Đã kiểm tra' thì trả về `null` (tự động ẩn khỏi Kanban).
  */
 export function classifyNewProductKanbanColumn(
   item: StProductWithStatus,
   verification?: StVerification | null
-): StNewProductKanbanColumnKey {
+): StNewProductKanbanColumnKey | null {
   if (item.isCompleted) {
     const verStatus = resolveEffectiveVerificationStatus(verification);
-    if (verStatus === 'Đang kiểm tra' || verStatus === 'Đã kiểm tra') {
+    if (verStatus === 'Đã kiểm tra') {
+      return null;
+    }
+    const kv = item.status?.has_kanban_verifying;
+    if (kv === true) return 'st_verifying';
+    if (kv === false) return 'st_completed';
+    if (verStatus === 'Đang kiểm tra') {
       return 'st_verifying';
     }
     return 'st_completed';
@@ -2385,6 +2401,7 @@ export function groupNewProductsByKanbanColumn(
     const verification = verMap.get(item.product.id) || null;
     const verificationStatus = resolveEffectiveVerificationStatus(verification);
     const col = classifyNewProductKanbanColumn(item, verification);
+    if (!col) continue;
     grouped[col].push({
       item,
       verification,
