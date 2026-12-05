@@ -346,5 +346,70 @@ test('prepareScannedOvertimeBlock immediately matches multiline verified glossar
   assert.equal(mixed.reasonKr, '초음파 용접기 보전\n라인 임시 점검 (AI)');
 });
 
+test('prepareScannedOvertimeBlock only marks single-line glossary match when entry is verified', () => {
+  const glossary: OvertimeGlossaryEntry[] = [
+    {
+      id: 'gl-verified',
+      reasonVi: 'Cân chỉnh cảm biến máy đóng gói',
+      reasonKr: '포장기 센서 조정',
+      is_verified: true,
+      isVerified: true,
+      target_groups: ['Bảo trì'],
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+    {
+      id: 'gl-pending',
+      reasonVi: 'Kiểm tra dây chuyền tạm',
+      reasonKr: '미승인 번역',
+      is_verified: false,
+      isVerified: false,
+      target_groups: ['Bảo trì'],
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+  ];
+
+  const verifiedRes = prepareScannedOvertimeBlock({
+    block: {
+      overtimeDate: '2026-12-03',
+      reasonVi: '  cân chỉnh   cảm biến máy đóng gói ',
+      reasonKr: 'AI dịch khác',
+      startTime: '16:10',
+      endTime: '18:10',
+      matchedParticipants: [
+        { employeeId: 'emp-1', rawName: 'Nguyễn Văn An', startTime: '16:10', endTime: '18:10' },
+      ],
+      unmatchedNames: [],
+    },
+    employees: MOCK_EMPLOYEES,
+    glossaryEntries: glossary,
+    leaveRecords: [],
+    defaultDate: '2026-12-03',
+  });
+  assert.ok(verifiedRes);
+  assert.equal(verifiedRes.usedGlossary, true);
+  assert.equal(verifiedRes.reasonKr, '포장기 센서 조정');
+
+  const unverifiedRes = prepareScannedOvertimeBlock({
+    block: {
+      overtimeDate: '2026-12-03',
+      reasonVi: 'Kiểm tra dây chuyền tạm',
+      reasonKr: 'AI dịch tạm thời',
+      startTime: '16:10',
+      endTime: '18:10',
+      matchedParticipants: [
+        { employeeId: 'emp-1', rawName: 'Nguyễn Văn An', startTime: '16:10', endTime: '18:10' },
+      ],
+      unmatchedNames: [],
+    },
+    employees: MOCK_EMPLOYEES,
+    glossaryEntries: glossary,
+    leaveRecords: [],
+    defaultDate: '2026-12-03',
+  });
+  assert.ok(unverifiedRes);
+  assert.equal(unverifiedRes.usedGlossary, false);
+  assert.equal(unverifiedRes.reasonKr, 'AI dịch tạm thời');
+});
+
 
 

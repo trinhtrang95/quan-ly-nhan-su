@@ -1,7 +1,6 @@
 import { Employee } from '../types/hr';
 import {
   buildOnLeaveEmployeeMapForDate,
-  findExactGlossaryMatch,
   findVerifiedGlossaryMatch,
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
@@ -465,7 +464,7 @@ export function prepareScannedOvertimeBlock(params: {
       usedGlossary = nonEmptyCount > 0 && matchedCount === nonEmptyCount;
     }
   } else {
-    const exactGlossary = findExactGlossaryMatch(glossaryEntries, cleanReasonVi);
+    const exactGlossary = findVerifiedGlossaryMatch(glossaryEntries, cleanReasonVi);
     if (exactGlossary) {
       resolvedReasonKr = exactGlossary.reasonKr;
       usedGlossary = true;

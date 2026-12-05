@@ -3,8 +3,11 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Calendar,
   Camera,
   Check,
+  CheckCircle2,
+  ChevronDown,
   Clock,
   FileEdit,
   Loader2,
@@ -16,14 +19,18 @@ import {
 } from 'lucide-react';
 import { Employee } from '../../../types/hr';
 import {
+  appendGlossarySelectionToMultiline,
   buildOnLeaveEmployeeMapForDate,
   fetchActiveLeaveRecordsForOvertimeCheck,
+  filterAndSortGlossaryForCombobox,
   getLeaveTypeShortLabel,
   getLocalTodayIsoDate,
   normalizeOvertimeGroupKey,
+  normalizeTargetGroups,
   OvertimeGlossaryEntry,
   OvertimeLeaveCheckEntry,
   resolveAllVerifiedMultilineKorean,
+  resolveValidPrevDayDate,
   shiftIsoDateDays,
 } from '../../../services/hrService';
 import {
@@ -111,12 +118,6 @@ function formatIsoToDDMMYYYY(isoDate: string): string {
   return `${m[3]}/${m[2]}/${m[1]}`;
 }
 
-function formatIsoToDDMM(isoDate: string): string {
-  const m = (isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return isoDate;
-  return `${m[3]}/${m[2]}`;
-}
-
 function createEmptyModalDraft(
   defaultDate: string,
   presetContext?: OvertimeModalPresetContext | null
@@ -184,11 +185,13 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
   onConfirmAllBlocks,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const reasonDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const [isDragOver, setIsDragOver] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const [isTranslating, setIsTranslating] = useState(false);
+  const [isReasonDropdownOpen, setIsReasonDropdownOpen] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [isImageZoomed, setIsImageZoomed] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -215,10 +218,6 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     () => shiftIsoDateDays(baseShellDate, -1),
     [baseShellDate]
   );
-  const prevDayD2 = useMemo(
-    () => shiftIsoDateDays(baseShellDate, -2),
-    [baseShellDate]
-  );
   const isPrevDayMode = presetContext?.presetType === 'prev_day';
 
   // Reset modal state cleanly every time it opens
@@ -228,6 +227,7 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     setIsScanning(false);
     setIsConfirming(false);
     setIsTranslating(false);
+    setIsReasonDropdownOpen(false);
     setPreviewImageUrl(null);
     setIsImageZoomed(false);
     setErrorMessage(null);
@@ -242,7 +242,22 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
 
   useEffect(() => {
     setEmployeeSearchQuery('');
+    setIsReasonDropdownOpen(false);
   }, [activeBlockIdx]);
+
+  useEffect(() => {
+    if (!isReasonDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        reasonDropdownRef.current &&
+        !reasonDropdownRef.current.contains(e.target as Node)
+      ) {
+        setIsReasonDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [isReasonDropdownOpen]);
 
   const activeBlock = blocks[activeBlockIdx] || blocks[0];
 
@@ -387,6 +402,43 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     );
   };
 
+  const activeComboboxGroupFilter =
+    presetContext?.presetType === 'group' && presetContext.targetGroupName
+      ? presetContext.targetGroupName
+      : 'ALL';
+
+  const selectedGroupsForCombobox = useMemo(() => {
+    if (presetContext?.presetType === 'group' && presetContext.targetGroupName) {
+      return normalizeTargetGroups([presetContext.targetGroupName]);
+    }
+    return normalizeTargetGroups(
+      (activeBlock?.selectedEmployeeIds || []).map(
+        (id) => employeeMap.get(id)?.department || ''
+      )
+    );
+  }, [
+    presetContext?.presetType,
+    presetContext?.targetGroupName,
+    activeBlock?.selectedEmployeeIds,
+    employeeMap,
+  ]);
+
+  const filteredGlossary = useMemo(
+    () =>
+      filterAndSortGlossaryForCombobox({
+        entries: glossaryEntries,
+        selectedGroupFilter: activeComboboxGroupFilter,
+        selectedEmployeeDepartments: selectedGroupsForCombobox,
+        searchText: activeBlock?.reasonVi || '',
+      }),
+    [
+      glossaryEntries,
+      activeComboboxGroupFilter,
+      selectedGroupsForCombobox,
+      activeBlock?.reasonVi,
+    ]
+  );
+
   // Auto-translate Tiếng Việt -> Tiếng Hàn inside Modal when user edits reasonVi
   useEffect(() => {
     if (!isOpen || !activeBlock) return;
@@ -397,6 +449,12 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
     const cleanVi = activeBlock.reasonVi.trim();
     if (!cleanVi) {
       setIsTranslating(false);
+      if (activeBlock.reasonKr) {
+        const blockId = activeBlock.id;
+        setBlocks((prev) =>
+          prev.map((b) => (b.id === blockId ? { ...b, reasonKr: '' } : b))
+        );
+      }
       return;
     }
     const allVerifiedKr = resolveAllVerifiedMultilineKorean(
@@ -506,7 +564,21 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
         return;
       }
 
-      setBlocks(prepared.map(mapPreparedToModalDraft));
+      setBlocks(
+        prepared.map((block, idx) => {
+          const draft = mapPreparedToModalDraft(block, idx);
+          if (isPrevDayMode) {
+            return {
+              ...draft,
+              overtimeDate: resolveValidPrevDayDate(
+                draft.overtimeDate,
+                baseShellDate
+              ),
+            };
+          }
+          return draft;
+        })
+      );
       setActiveBlockIdx(0);
       setHasScannedResult(true);
       setEditingTimeEmpId(null);
@@ -860,8 +932,12 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
       }
     }
 
+    const resolvedDate = isPrevDayMode
+      ? resolveValidPrevDayDate(draft.overtimeDate, baseShellDate)
+      : draft.overtimeDate || defaultDate || getLocalTodayIsoDate();
+
     return {
-      overtimeDate: draft.overtimeDate || defaultDate || getLocalTodayIsoDate(),
+      overtimeDate: resolvedDate,
       startTime: normStart,
       endTime: normEnd,
       reasonVi: cleanReasonVi,
@@ -1005,26 +1081,65 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
               {isPrevDayMode && (
                 <div
                   data-testid="zalo-prev-day-bar"
-                  className="flex flex-wrap items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50/70 px-2.5 py-2 text-[11px]"
+                  className="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-2.5 space-y-1.5"
                 >
-                  {[
-                    { label: 'Hôm qua', tag: 'D-1', date: prevDayD1 },
-                    { label: 'Hôm kia', tag: 'D-2', date: prevDayD2 },
-                  ].map((opt) => (
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="zalo-prev-day-date-input"
+                      className="text-[11px] font-bold text-[#14539E] inline-flex items-center gap-1.5"
+                    >
+                      <Calendar className="w-3.5 h-3.5 shrink-0" />
+                      <span>Ngày phát sinh</span>
+                    </label>
+                    <span className="text-[11px] font-mono font-semibold text-[#14539E] bg-white border border-blue-200 px-2 py-0.5 rounded-md tabular-nums">
+                      {formatIsoToDDMMYYYY(activeBlock.overtimeDate)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="zalo-prev-day-date-input"
+                      type="date"
+                      lang="vi"
+                      max={prevDayD1}
+                      value={activeBlock.overtimeDate}
+                      data-testid="zalo-prev-day-date-input"
+                      aria-label="Ngày phát sinh"
+                      onChange={(e) => {
+                        const raw = (e.target.value || '').trim();
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return;
+                        const validDate = resolveValidPrevDayDate(
+                          raw,
+                          baseShellDate
+                        );
+                        handleDateChange(validDate);
+                        if (raw >= baseShellDate) {
+                          setErrorMessage(
+                            `Ngày phát sinh phải nhỏ hơn ngày phiếu (${formatIsoToDDMMYYYY(
+                              baseShellDate
+                            )}).`
+                          );
+                        } else {
+                          setErrorMessage(null);
+                        }
+                      }}
+                      className="flex-1 h-8 px-2.5 text-xs font-mono font-semibold text-slate-800 rounded-lg border border-blue-200 bg-white focus:outline-none focus:border-[#14539E] cursor-pointer"
+                    />
                     <button
-                      key={opt.tag}
                       type="button"
-                      data-testid={`zalo-prev-${opt.tag.toLowerCase()}-btn`}
-                      onClick={() => handleDateChange(opt.date)}
-                      className={`px-2.5 py-1 rounded-lg font-mono font-semibold border cursor-pointer transition-colors ${
-                        activeBlock.overtimeDate === opt.date
+                      data-testid="zalo-prev-d1-quick-btn"
+                      onClick={() => {
+                        setErrorMessage(null);
+                        handleDateChange(prevDayD1);
+                      }}
+                      className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors whitespace-nowrap ${
+                        activeBlock.overtimeDate === prevDayD1
                           ? 'bg-[#14539E] text-white border-[#14539E]'
-                          : 'bg-white text-slate-700 border-slate-200 hover:border-[#14539E]'
+                          : 'bg-white text-[#14539E] border-blue-200 hover:border-[#14539E]'
                       }`}
                     >
-                      {opt.label} ({formatIsoToDDMM(opt.date)})
+                      Hôm qua
                     </button>
-                  ))}
+                  </div>
                 </div>
               )}
 
@@ -1297,14 +1412,22 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
 
               {/* LÝ DO VIỆT - HÀN XẾP DỌC */}
               <div className="space-y-3 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3">
-                <div>
+                <div ref={reasonDropdownRef} className="relative">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <label
-                      htmlFor="zalo-modal-reason-vi"
-                      className="text-[11px] font-semibold text-slate-600"
-                    >
-                      Lý do (Tiếng Việt)
-                    </label>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <label
+                        htmlFor="zalo-modal-reason-vi"
+                        className="text-[11px] font-semibold text-slate-600 shrink-0"
+                      >
+                        Lý do (Tiếng Việt)
+                      </label>
+                      {presetContext?.presetType === 'group' &&
+                        presetContext.targetGroupName && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] font-bold truncate">
+                            {presetContext.targetGroupName}
+                          </span>
+                        )}
+                    </div>
                     {isTranslating && (
                       <span className="inline-flex items-center gap-1 text-[10px] text-[#14539E]">
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -1312,20 +1435,90 @@ export const ZaloScheduleScanModal: React.FC<ZaloScheduleScanModalProps> = ({
                       </span>
                     )}
                   </div>
-                  <textarea
-                    id="zalo-modal-reason-vi"
-                    data-testid="zalo-modal-reason-vi"
-                    rows={3}
-                    value={activeBlock.reasonVi}
-                    onChange={(e) =>
-                      updateActiveBlock((prev) => ({
-                        ...prev,
-                        reasonVi: e.target.value,
-                      }))
-                    }
-                    placeholder="Nội dung lý do tăng ca (hỗ trợ nhiều dòng)..."
-                    className="w-full px-2.5 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
-                  />
+                  <div className="relative">
+                    <textarea
+                      id="zalo-modal-reason-vi"
+                      data-testid="zalo-modal-reason-vi"
+                      rows={3}
+                      value={activeBlock.reasonVi}
+                      onFocus={() => setIsReasonDropdownOpen(true)}
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        updateActiveBlock((prev) => ({
+                          ...prev,
+                          reasonVi: nextVal,
+                          isKrManuallyEdited: false,
+                        }));
+                        if (!isReasonDropdownOpen) setIsReasonDropdownOpen(true);
+                      }}
+                      placeholder={
+                        presetContext?.presetType === 'group' &&
+                        presetContext.targetGroupName
+                          ? `Chọn từ điển ${presetContext.targetGroupName} hoặc nhập lý do...`
+                          : 'Chọn từ điển hoặc nhập lý do tăng ca (hỗ trợ nhiều dòng)...'
+                      }
+                      className="w-full pl-2.5 pr-7 py-1.5 text-xs leading-snug text-slate-800 placeholder:text-slate-400 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E] resize-y"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Mở từ điển lý do"
+                      data-testid="zalo-reason-dropdown-toggle"
+                      onClick={() => setIsReasonDropdownOpen((prev) => !prev)}
+                      className="absolute right-1.5 top-1.5 p-1 text-slate-400 hover:text-[#14539E] cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          isReasonDropdownOpen ? 'rotate-180 text-[#14539E]' : ''
+                        }`}
+                      />
+                    </button>
+                    {isReasonDropdownOpen && (
+                      <div
+                        data-testid="zalo-reason-glossary-dropdown"
+                        className="absolute left-0 right-0 top-full mt-1 z-40 rounded-lg border border-slate-200 bg-white shadow-xl max-h-48 overflow-y-auto p-1 space-y-0.5"
+                      >
+                        {filteredGlossary.length > 0 ? (
+                          filteredGlossary.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                const next = appendGlossarySelectionToMultiline({
+                                  currentVi: activeBlock.reasonVi,
+                                  currentKr: activeBlock.reasonKr,
+                                  selectedVi: item.reasonVi,
+                                  selectedKr: item.reasonKr,
+                                  entries: glossaryEntries,
+                                });
+                                updateActiveBlock((prev) => ({
+                                  ...prev,
+                                  reasonVi: next.reasonVi,
+                                  reasonKr: next.reasonKr,
+                                  isKrManuallyEdited: false,
+                                }));
+                                setIsReasonDropdownOpen(false);
+                              }}
+                              className="w-full text-left px-2 py-1.5 rounded-md text-[11px] hover:bg-blue-50 flex items-center justify-between gap-2 cursor-pointer"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="line-clamp-2 text-slate-700 font-medium">
+                                  {item.reasonVi}
+                                </span>
+                                <span className="block text-[10px] text-slate-400 truncate">
+                                  {item.reasonKr}
+                                </span>
+                              </div>
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                            </button>
+                          ))
+                        ) : (
+                          <div className="px-2.5 py-2 text-[11px] text-slate-400 text-center">
+                            Không có lý do đã duyệt phù hợp
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div>
