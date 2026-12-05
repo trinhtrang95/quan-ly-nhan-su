@@ -25,6 +25,7 @@ import {
 import { StWorkSubTab } from '../../utils/stWorkLogic';
 import { SettingsSubTabId } from '../../utils/routeManager';
 import { THEME_CONFIG_CHANGE_EVENT } from '../../utils/themeManager';
+import { usePermission } from '../../hooks/usePermission';
 
 export interface AppTopBarProps {
   activeModule: TopBarActiveModule;
@@ -71,6 +72,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   onLogoutClick,
 }) => {
   const isAdmin = currentUser.role === 'admin';
+  const { activeRoleName } = usePermission(currentUser);
   const [openMenu, setOpenMenu] = useState<OpenMenuType>(null);
   const [now, setNow] = useState(() => new Date());
   const [themeRevision, setThemeRevision] = useState(0);
@@ -385,9 +387,9 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
               </span>
               <span
                 data-testid="topbar-user-role"
-                className="text-[11px] text-slate-500 leading-tight"
+                className="text-[11px] text-slate-500 leading-tight truncate max-w-[150px]"
               >
-                {isAdmin ? 'Admin' : 'User'}
+                {isAdmin ? 'Admin' : activeRoleName}
               </span>
             </div>
 
@@ -405,7 +407,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
                   {currentUser.fullName}
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  {isAdmin ? 'Quản trị viên (Admin)' : 'Nhân viên (User)'}
+                  {activeRoleName}
                 </div>
               </div>
               <button

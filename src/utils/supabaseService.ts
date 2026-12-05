@@ -1,4 +1,5 @@
 import {
+  AccountStatus,
   CompanyUnit,
   DepartmentGroup,
   Employee,
@@ -139,6 +140,8 @@ export interface SupabaseAppUserRow {
   password: string;
   full_name: string;
   role: string;
+  status?: string | null;
+  department?: string | null;
   company_id: string | null;
   created_at?: string;
 }
@@ -379,19 +382,86 @@ export function mapSupabaseRowToPosition(row: SupabasePositionRow): PositionItem
   };
 }
 
+export const APP_USER_META_STORAGE_KEY = 'hr_pro_app_user_meta_v1';
+
+interface AppUserLocalMeta {
+  status?: AccountStatus;
+  department?: string;
+}
+
+function readAppUserMetaMap(): Record<string, AppUserLocalMeta> {
+  if (typeof window === 'undefined' || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(APP_USER_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, AppUserLocalMeta>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveAppUserMetaFallback(
+  id: string,
+  username: string | undefined,
+  meta: AppUserLocalMeta
+): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const current = readAppUserMetaMap();
+    const mergedById = { ...(current[id] || {}), ...meta };
+    current[id] = mergedById;
+    if (username) {
+      const key = `u:${username.trim().toLowerCase()}`;
+      current[key] = { ...(current[key] || {}), ...meta };
+    }
+    window.localStorage.setItem(
+      APP_USER_META_STORAGE_KEY,
+      JSON.stringify(current)
+    );
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function getAppUserMetaFallback(
+  id: string,
+  username?: string
+): AppUserLocalMeta {
+  const map = readAppUserMetaMap();
+  const byId = map[id] || {};
+  const byUser = username ? map[`u:${username.trim().toLowerCase()}`] || {} : {};
+  return { ...byUser, ...byId };
+}
+
 /**
  * Maps a Supabase `app_users` row to `UserAccount`
  */
 export function mapSupabaseRowToAppUser(row: SupabaseAppUserRow): UserAccount {
+  const cleanRole: UserRole = (row.role || '').trim() || 'user';
+  const rowId = String(row.id);
+  const localMeta = getAppUserMetaFallback(rowId, row.username);
+  const resolvedStatus: AccountStatus =
+    row.status === 'Đã khóa' || localMeta.status === 'Đã khóa'
+      ? 'Đã khóa'
+      : 'Hoạt động';
+  const resolvedDepartment =
+    (typeof row.department === 'string' && row.department.trim()) ||
+    localMeta.department ||
+    (cleanRole === 'admin' ? 'Quản trị Hệ thống' : 'Nhân viên Chấm công');
+
   return {
-    id: String(row.id),
+    id: rowId,
     username: row.username,
     password: row.password || '',
     fullName: row.full_name || row.username,
-    role: row.role === 'admin' ? 'admin' : 'user',
+    role: cleanRole,
+    status: resolvedStatus,
     companyId: row.company_id || null,
     employeeCode: row.username.toUpperCase(),
-    department: row.role === 'admin' ? 'Quản trị Hệ thống' : 'Nhân viên Chấm công',
+    department: resolvedDepartment,
     createdAt: row.created_at ? row.created_at.slice(0, 10) : '2026-11-13',
   };
 }
@@ -1715,7 +1785,7 @@ export async function createAppUserInSupabase(
   acc: Omit<UserAccount, 'id' | 'createdAt'>,
   companyId?: string | null
 ): Promise<UserAccount> {
-  const payload = {
+  const basePayload = {
     username: acc.username,
     password: acc.password,
     full_name: acc.fullName,
@@ -1723,17 +1793,38 @@ export async function createAppUserInSupabase(
     company_id: acc.companyId || companyId || null,
   };
 
-  const rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
-    'app_users?select=*',
-    {
+  const extendedPayload = {
+    ...basePayload,
+    ...(acc.department ? { department: acc.department } : {}),
+    ...(acc.status ? { status: acc.status } : {}),
+  };
+
+  let rows: SupabaseAppUserRow[] | null = null;
+  try {
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>('app_users?select=*', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
-      body: JSON.stringify([payload]),
-    }
-  );
+      body: JSON.stringify([extendedPayload]),
+    });
+  } catch {
+    // Graceful fallback if optional columns (`department`, `status`) do not exist yet
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>('app_users?select=*', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify([basePayload]),
+    });
+  }
 
   if (!rows || rows.length === 0) {
     throw new Error('Failed to create app_user in Supabase');
+  }
+
+  const createdId = String(rows[0].id);
+  if (acc.department || acc.status) {
+    saveAppUserMetaFallback(createdId, acc.username, {
+      department: acc.department,
+      status: acc.status,
+    });
   }
 
   return mapSupabaseRowToAppUser(rows[0]);
@@ -1757,6 +1848,51 @@ export async function updateAppUserRoleInSupabase(
   }
 
   return mapSupabaseRowToAppUser(rows[0]);
+}
+
+export async function resetAppUserPasswordInSupabase(
+  id: string,
+  newPassword: string
+): Promise<UserAccount> {
+  const rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+    `app_users?id=eq.${encodeURIComponent(id)}&select=*`,
+    {
+      method: 'PATCH',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({ password: newPassword }),
+    }
+  );
+
+  if (!rows || rows.length === 0) {
+    throw new Error('Failed to reset app_user password in Supabase');
+  }
+
+  return mapSupabaseRowToAppUser(rows[0]);
+}
+
+export async function updateAppUserStatusInSupabase(
+  id: string,
+  status: AccountStatus,
+  usernameHint?: string
+): Promise<UserAccount | null> {
+  saveAppUserMetaFallback(id, usernameHint, { status });
+  try {
+    const rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+      `app_users?id=eq.${encodeURIComponent(id)}&select=*`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ status }),
+      }
+    );
+    if (!rows || rows.length === 0) {
+      return null;
+    }
+    return mapSupabaseRowToAppUser(rows[0]);
+  } catch {
+    // Graceful fallback when `status` column is not present on `app_users`
+    return null;
+  }
 }
 
 export async function deleteAppUserFromSupabase(id: string): Promise<void> {

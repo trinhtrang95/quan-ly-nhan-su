@@ -32,6 +32,7 @@ import {
 } from '../types/hr';
 import { StWorkSubTab } from '../utils/stWorkLogic';
 import { SettingsSubTabId } from '../utils/routeManager';
+import { usePermission } from '../hooks/usePermission';
 
 export type ActiveModule = BaseActiveModule | 'overtime';
 
@@ -88,6 +89,25 @@ export interface NavParentItem {
   adminOnly?: boolean;
   children?: NavChildItem[];
 }
+
+export const CHILD_RESOURCE_MAP: Record<NavChildMenuId, string> = {
+  home_overview: 'dashboard.overview',
+  home_kpi: 'dashboard.kpi',
+  employees_list: 'hr.employees',
+  leave_requests: 'hr.leave_logs',
+  overtime: 'hr.overtime',
+  summary_report: 'hr.reports',
+  general_settings: 'hr.general_setup',
+  st_overview: 'st.overview',
+  st_products_catalog: 'st.products',
+  st_new_products: 'st.new_products',
+  st_change_requests: 'st.requests',
+  st_customer_quotes: 'st.quotes',
+  st_reports: 'st.reports',
+  settings_company_info: 'sys.company_info',
+  settings_security_config: 'sys.security_config',
+  settings_appearance: 'sys.appearance',
+};
 
 export const NAVIGATION_DATA: NavParentItem[] = [
   {
@@ -298,11 +318,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
   currentUser,
   isCloudConnected = true,
 }) => {
-  const isAdmin = currentUser.role === 'admin';
-  const visibleNavItems = useMemo(
-    () => NAVIGATION_DATA.filter((item) => !item.adminOnly || isAdmin),
-    [isAdmin]
-  );
+  const { can, isAdmin } = usePermission(currentUser);
+  const visibleNavItems = useMemo(() => {
+    return NAVIGATION_DATA.map((item) => {
+      if (!item.children) {
+        return !item.adminOnly || isAdmin ? item : null;
+      }
+      const allowedChildren = item.children.filter((child) => {
+        const resourceKey = CHILD_RESOURCE_MAP[child.id];
+        return isAdmin || (resourceKey ? can(resourceKey, 'view') : true);
+      });
+      if (allowedChildren.length === 0) {
+        return null;
+      }
+      return {
+        ...item,
+        children: allowedChildren,
+      };
+    }).filter((item): item is NavParentItem => item !== null);
+  }, [isAdmin, can]);
 
   // Danh sách ID các Menu cha dạng Accordion (có menu con)
   const expandableParentIds = useMemo(
@@ -812,7 +846,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         aria-label="Điều hướng di động"
         className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-[#14539E] border-t border-white/15 flex items-center justify-around px-1 shadow-lg overflow-x-auto"
       >
-        {NAVIGATION_DATA.find((i) => i.id === 'dashboard')?.children?.map((child) => {
+        {visibleNavItems.find((i) => i.id === 'dashboard')?.children?.map((child) => {
           const ChildIcon = child.icon;
           const active = isChildActive(child.id);
           return (
@@ -838,7 +872,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
 
-        {NAVIGATION_DATA.find((i) => i.id === 'hr_module')?.children?.map((child) => {
+        {visibleNavItems.find((i) => i.id === 'hr_module')?.children?.map((child) => {
           const ChildIcon = child.icon;
           const active = isChildActive(child.id);
           return (
@@ -864,26 +898,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
           );
         })}
 
-        <button
-          type="button"
-          onClick={() => onSelectModule('st_work')}
-          className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 px-2 transition-colors cursor-pointer ${
-            activeModule === 'st_work'
-              ? 'bg-white text-[#14539E] font-bold'
-              : 'text-white/80 hover:text-white'
-          }`}
-        >
-          <Briefcase
-            className={`w-4 h-4 ${
-              activeModule === 'st_work' ? 'text-[#14539E]' : 'text-blue-100'
+        {visibleNavItems.some((i) => i.id === 'st_work') && (
+          <button
+            type="button"
+            onClick={() => onSelectModule('st_work')}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 px-2 transition-colors cursor-pointer ${
+              activeModule === 'st_work'
+                ? 'bg-white text-[#14539E] font-bold'
+                : 'text-white/80 hover:text-white'
             }`}
-          />
-          <span className="text-[10px] leading-tight whitespace-nowrap">
-            CV ST
-          </span>
-        </button>
+          >
+            <Briefcase
+              className={`w-4 h-4 ${
+                activeModule === 'st_work' ? 'text-[#14539E]' : 'text-blue-100'
+              }`}
+            />
+            <span className="text-[10px] leading-tight whitespace-nowrap">
+              CV ST
+            </span>
+          </button>
+        )}
 
-        {isAdmin && (
+        {visibleNavItems.some((i) => i.id === 'settings') && (
           <button
             type="button"
             onClick={() => onSelectModule('settings')}

@@ -77,6 +77,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
         return;
       }
 
+      if (authenticatedAccount.status === 'Đã khóa') {
+        setErrorMsg(
+          'Tài khoản này đã bị khóa. Vui lòng liên hệ Quản trị viên.'
+        );
+        return;
+      }
+
       // Persist or clear saved credentials based on `rememberMe`
       try {
         if (rememberMe) {
@@ -103,6 +110,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
           acc.password === passStr
       );
       if (matched) {
+        if (matched.status === 'Đã khóa') {
+          setErrorMsg(
+            'Tài khoản này đã bị khóa. Vui lòng liên hệ Quản trị viên.'
+          );
+          return;
+        }
         try {
           if (rememberMe) {
             localStorage.setItem(

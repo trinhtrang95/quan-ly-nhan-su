@@ -164,7 +164,14 @@ export type ActiveModule =
 
 export type DashboardSubTab = 'overview' | 'department_kpi';
 
-export type UserRole = 'admin' | 'user';
+export type UserRole =
+  | 'admin'
+  | 'group_leader'
+  | 'specialist'
+  | 'user'
+  | (string & {});
+
+export type AccountStatus = 'Hoạt động' | 'Đã khóa';
 
 export interface UserAccount {
   id: string;
@@ -172,6 +179,7 @@ export interface UserAccount {
   password: string;
   fullName: string;
   role: UserRole;
+  status?: AccountStatus;
   companyId?: string | null;
   employeeCode?: string;
   department?: string;

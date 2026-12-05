@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
 import {
+  AccountStatus,
   ActiveModule as BaseActiveModule,
   CompanyUnit,
   DashboardSubTab,
@@ -14,6 +15,12 @@ import {
   UserAccount,
   UserRole,
 } from './types/hr';
+import { usePermission } from './hooks/usePermission';
+import {
+  getRoleDisplayName,
+  hasRolePermission,
+  loadRBACConfig,
+} from './utils/permissionStorage';
 
 export type ActiveModule = BaseActiveModule | 'overtime';
 import {
@@ -67,8 +74,10 @@ import {
   deleteDepartmentFromSupabase,
   deletePositionFromSupabase,
   reorderDepartmentsInSupabase,
+  resetAppUserPasswordInSupabase,
   restoreFromBackupInSupabase,
   updateAppUserRoleInSupabase,
+  updateAppUserStatusInSupabase,
   updateCompanyInSupabase,
   updateDepartmentInSupabase,
   updatePositionInSupabase,
@@ -752,6 +761,12 @@ function AppContent() {
   markSyncedNowRef.current = markSyncedNow;
 
   const isAdmin = currentUser?.role === 'admin';
+  const { can: canCurrentUser } = usePermission(currentUser);
+  const canAccessSettings =
+    isAdmin ||
+    canCurrentUser('sys.company_info', 'view') ||
+    canCurrentUser('sys.security_config', 'view') ||
+    canCurrentUser('sys.appearance', 'view');
   const activeCompany = useMemo(
     () =>
       companyUnits.find((c) => c.id === activeCompanyId) ||
@@ -1544,8 +1559,10 @@ function AppContent() {
     accData: Omit<UserAccount, 'id' | 'createdAt'>
   ) => {
     const tempId = `acc-${Date.now()}`;
+    const roleLabel = getRoleDisplayName(accData.role);
     const optimistic: UserAccount = {
       ...accData,
+      status: accData.status || 'Hoạt động',
       id: tempId,
       companyId: activeCompany.id,
       createdAt: new Date().toISOString().slice(0, 10),
@@ -1558,22 +1575,19 @@ function AppContent() {
       logSystemActivity(
         'Cài đặt',
         'Cấp tài khoản đăng nhập mới',
-        `${created.username} (${created.role})`
+        `${created.username} (${roleLabel})`
       );
       showToast(
-        `Đã tạo tài khoản "${created.username}" trên bảng app_users (Supabase).`
+        `Đã tạo tài khoản "${created.username}" (${roleLabel}) trên bảng app_users (Supabase).`
       );
     } catch {
-      showToast(
-        `Đã tạo tài khoản ${optimistic.username} (${
-          optimistic.role === 'admin' ? 'Quản trị viên' : 'Nhân viên'
-        }).`
-      );
+      showToast(`Đã tạo tài khoản ${optimistic.username} (${roleLabel}).`);
     }
   };
 
   const handleUpdateAccountRole = async (id: string, role: UserRole) => {
     const targetAcc = accounts.find((a) => a.id === id);
+    const roleLabel = getRoleDisplayName(role);
     setAccounts((prev) =>
       prev.map((a) => (a.id === id ? { ...a, role } : a))
     );
@@ -1587,19 +1601,76 @@ function AppContent() {
       logSystemActivity(
         'Cài đặt',
         'Thay đổi phân quyền tài khoản',
-        `${targetAcc?.username || id} -> ${role}`
+        `${targetAcc?.username || id} -> ${roleLabel}`
       );
       showToast(
-        `Đã cập nhật quyền "${
-          role === 'admin' ? 'QUẢN TRỊ VIÊN' : 'NHÂN VIÊN'
-        }" trên bảng app_users (Supabase).`
+        `Đã cập nhật vai trò "${roleLabel}" trên bảng app_users (Supabase).`
+      );
+    } catch {
+      showToast(`Đã đổi vai trò tài khoản sang ${roleLabel}.`);
+    }
+  };
+
+  const handleResetAccountPassword = async (
+    id: string,
+    newPassword: string
+  ) => {
+    const targetAcc = accounts.find((a) => a.id === id);
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, password: newPassword } : a))
+    );
+    if (currentUser?.id === id) {
+      setCurrentUser((prev) =>
+        prev ? { ...prev, password: newPassword } : null
+      );
+    }
+    try {
+      const updated = await resetAppUserPasswordInSupabase(id, newPassword);
+      setAccounts((prev) => prev.map((a) => (a.id === id ? updated : a)));
+      logSystemActivity(
+        'Cài đặt',
+        'Đặt lại mật khẩu tài khoản',
+        targetAcc?.username || id
+      );
+      showToast(
+        `Đã đặt lại mật khẩu cho tài khoản "${targetAcc?.username || id}".`
       );
     } catch {
       showToast(
-        `Đã đổi phân quyền tài khoản sang ${
-          role === 'admin' ? 'QUẢN TRỊ VIÊN' : 'NHÂN VIÊN'
-        }.`
+        `Đã cập nhật mật khẩu cho tài khoản "${targetAcc?.username || id}".`
       );
+    }
+  };
+
+  const handleUpdateAccountStatus = async (
+    id: string,
+    status: AccountStatus
+  ) => {
+    const targetAcc = accounts.find((a) => a.id === id);
+    setAccounts((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status } : a))
+    );
+    try {
+      const updated = await updateAppUserStatusInSupabase(
+        id,
+        status,
+        targetAcc?.username
+      );
+      if (updated) {
+        setAccounts((prev) => prev.map((a) => (a.id === id ? updated : a)));
+      }
+      logSystemActivity(
+        'Cài đặt',
+        status === 'Đã khóa' ? 'Khóa tài khoản' : 'Mở khóa tài khoản',
+        targetAcc?.username || id
+      );
+      showToast(
+        `Đã chuyển trạng thái tài khoản "${
+          targetAcc?.username || id
+        }" sang ${status}.`
+      );
+    } catch {
+      showToast(`Đã cập nhật trạng thái tài khoản sang ${status}.`);
     }
   };
 
@@ -1992,14 +2063,21 @@ function AppContent() {
               setActiveCompanyId(matchedComp.id);
             }
           }
-          if (acc.role !== 'admin' && activeModule === 'settings') {
+          const cfg = loadRBACConfig();
+          const accCanSettings =
+            acc.role === 'admin' ||
+            hasRolePermission(cfg, acc.role, 'sys.company_info', 'view') ||
+            hasRolePermission(cfg, acc.role, 'sys.security_config', 'view') ||
+            hasRolePermission(cfg, acc.role, 'sys.appearance', 'view');
+          if (!accCanSettings && activeModule === 'settings') {
             setActiveModule('dashboard');
             setDashboardSubTab('overview');
           }
           showToast(
-            `Xin chào ${acc.fullName}! Đang đăng nhập với quyền ${
-              acc.role === 'admin' ? 'QUẢN TRỊ VIÊN (Admin)' : 'NHÂN VIÊN (User)'
-            }.`
+            `Xin chào ${acc.fullName}! Đang đăng nhập với vai trò ${getRoleDisplayName(
+              acc.role,
+              cfg.roles
+            )}.`
           );
         }}
       />
@@ -2053,7 +2131,7 @@ function AppContent() {
       <Sidebar
         activeModule={activeModule}
         onSelectModule={(mod) => {
-          if (mod === 'settings' && !isAdmin) return;
+          if (mod === 'settings' && !canAccessSettings) return;
           setLeaveInitialTypeFilter('ALL');
           setActiveModule(mod);
         }}
@@ -2104,7 +2182,7 @@ function AppContent() {
           employees={employees}
           onQuickCreate={handleQuickCreate}
           onNavigate={(mod, subTab, dashSubTab, empViewMode, nextSettingsSubTab) => {
-            if (mod === 'settings' && !isAdmin) return;
+            if (mod === 'settings' && !canAccessSettings) return;
             setLeaveInitialTypeFilter('ALL');
             if (subTab) {
               setStWorkSubTab(subTab);
@@ -2539,7 +2617,7 @@ function AppContent() {
               </div>
             )}
 
-            {activeModule === 'settings' && isAdmin && (
+            {activeModule === 'settings' && canAccessSettings && (
               <SystemSettingsView
                 activeTab={settingsSubTab}
                 companyUnits={companyUnits}
@@ -2577,6 +2655,8 @@ function AppContent() {
                 currentAccountId={currentUser.id}
                 onAddAccount={handleAddAccount}
                 onUpdateAccountRole={handleUpdateAccountRole}
+                onResetAccountPassword={handleResetAccountPassword}
+                onUpdateAccountStatus={handleUpdateAccountStatus}
                 onDeleteAccount={handleDeleteAccount}
                 recordCount={records.length}
                 isProcessingData={isProcessingData}

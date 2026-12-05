@@ -7,15 +7,12 @@ import {
   Download,
   FileJson,
   HardDrive,
-  Info,
   Loader2,
   Pencil,
   Plus,
-  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
-  UserCheck,
   UsersRound,
 } from 'lucide-react';
 import { CompanyOrgStructureTab } from './settings/CompanyOrgStructureTab';
@@ -23,11 +20,13 @@ import { AiSettingsTab } from './settings/AiSettingsTab';
 import { R2StorageSettingsTab } from './settings/R2StorageSettingsTab';
 import { SystemLogsTab } from './settings/SystemLogsTab';
 import { AppearanceSettingsTab } from './settings/AppearanceSettingsTab';
+import { AccountPermissionsTab } from './settings/AccountPermissionsTab';
 import {
   ViewModeSwitcherBar,
   ViewModeSwitcherItem,
 } from './common/ViewModeSwitcherBar';
 import {
+  AccountStatus,
   CompanyUnit,
   DepartmentGroup,
   Employee,
@@ -83,6 +82,8 @@ interface SystemSettingsViewProps {
   currentAccountId: string;
   onAddAccount: (acc: Omit<UserAccount, 'id' | 'createdAt'>) => void;
   onUpdateAccountRole: (id: string, role: UserRole) => void;
+  onResetAccountPassword?: (id: string, newPassword: string) => void;
+  onUpdateAccountStatus?: (id: string, status: AccountStatus) => void;
   onDeleteAccount: (id: string) => void;
 
   recordCount?: number;
@@ -152,6 +153,8 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   currentAccountId,
   onAddAccount,
   onUpdateAccountRole,
+  onResetAccountPassword,
+  onUpdateAccountStatus,
   onDeleteAccount,
   recordCount = 0,
   isProcessingData = false,
@@ -294,37 +297,6 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   }, [compProvince]);
 
   // =========================================================================
-  // ACCOUNTS STATE (Bound to existing Employees)
-  // =========================================================================
-  const unassignedEmployees = allEmployees.filter(
-    (emp) =>
-      !accounts.some(
-        (acc) => acc.username.toLowerCase() === emp.employeeCode.toLowerCase()
-      )
-  );
-
-  const [selectedEmpIdForAcc, setSelectedEmpIdForAcc] = useState<string>('');
-  const [accPassword, setAccPassword] = useState('123');
-  const [accRole, setAccRole] = useState<UserRole>('user');
-
-  useEffect(() => {
-    if (unassignedEmployees.length > 0) {
-      const stillValid = unassignedEmployees.some(
-        (e) => e.id === selectedEmpIdForAcc
-      );
-      if (!stillValid) {
-        setSelectedEmpIdForAcc(unassignedEmployees[0].id);
-      }
-    } else {
-      setSelectedEmpIdForAcc('');
-    }
-  }, [unassignedEmployees, selectedEmpIdForAcc]);
-
-  const selectedEmployeeForAccount = unassignedEmployees.find(
-    (e) => e.id === selectedEmpIdForAcc
-  );
-
-  // =========================================================================
   // BACKUP, CLEAR ALL (WITH AUTO-BACKUP), RESTORE FROM .JSON
   // =========================================================================
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -430,26 +402,6 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       isInitialized: unit.isInitialized,
     });
     setInlineCompId(null);
-  };
-
-  // =========================================================================
-  // HANDLERS FOR USER ACCOUNTS
-  // =========================================================================
-  const handleCreateAccountSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedEmployeeForAccount || !accPassword.trim()) return;
-
-    onAddAccount({
-      username: selectedEmployeeForAccount.employeeCode,
-      fullName: selectedEmployeeForAccount.fullName,
-      password: accPassword.trim(),
-      role: accRole,
-      employeeCode: selectedEmployeeForAccount.employeeCode,
-      department: selectedEmployeeForAccount.department,
-    });
-
-    setAccPassword('123');
-    setAccRole('user');
   };
 
   // =========================================================================
@@ -997,208 +949,18 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
             TAB 2: BẢO MẬT VÀ CẤU HÌNH
         =================================================================== */}
         {activeTab === 'security_config' && securityConfigView === 'accounts' && (
-          <section
-            aria-label="Quản lý Tài khoản đăng nhập"
-            className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
-          >
-            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-              <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#14539E]">
-                <UsersRound className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Quản lý Tài khoản Đăng nhập &amp; Phân quyền ({accounts.length})
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Chọn trực tiếp nhân sự từ danh sách hiện có để cấp tài khoản theo Mã Nhân Viên và phân quyền Admin / User
-                </p>
-              </div>
-            </div>
-
-            {unassignedEmployees.length === 0 ? (
-              <div
-                data-testid="no-unassigned-employees-notice"
-                className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/90 flex items-center gap-3 text-xs text-amber-900"
-              >
-                <Info className="w-5 h-5 text-amber-600 shrink-0" />
-                <span className="font-semibold">
-                  Vui lòng thêm hồ sơ nhân viên trong mục Quản lý Nhân sự trước khi cấp tài khoản đăng nhập.
-                </span>
-              </div>
-            ) : (
-              <form
-                onSubmit={handleCreateAccountSubmit}
-                className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
-              >
-                <div className="sm:col-span-4">
-                  <label
-                    htmlFor="acc-emp-select"
-                    className="block text-[11px] font-semibold text-slate-600 mb-1"
-                  >
-                    Chọn Nhân sự (Mã NV làm Tên đăng nhập) *
-                  </label>
-                  <select
-                    id="acc-emp-select"
-                    value={selectedEmpIdForAcc}
-                    onChange={(e) => setSelectedEmpIdForAcc(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
-                  >
-                    {unassignedEmployees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.employeeCode} — {emp.fullName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="sm:col-span-3">
-                  <label
-                    htmlFor="acc-fullname-readonly"
-                    className="block text-[11px] font-semibold text-slate-600 mb-1"
-                  >
-                    Họ và tên nhân viên (Tự động)
-                  </label>
-                  <input
-                    id="acc-fullname-readonly"
-                    type="text"
-                    readOnly
-                    value={selectedEmployeeForAccount?.fullName || ''}
-                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-100 text-slate-700 cursor-not-allowed"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label
-                    htmlFor="acc-password-input"
-                    className="block text-[11px] font-semibold text-slate-600 mb-1"
-                  >
-                    Mật khẩu *
-                  </label>
-                  <input
-                    id="acc-password-input"
-                    type="text"
-                    required
-                    value={accPassword}
-                    onChange={(e) => setAccPassword(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
-                  />
-                </div>
-
-                <div className="sm:col-span-3 flex items-center gap-2">
-                  <div className="flex-1">
-                    <label
-                      htmlFor="acc-role-select"
-                      className="block text-[11px] font-semibold text-slate-600 mb-1"
-                    >
-                      Vai trò
-                    </label>
-                    <select
-                      id="acc-role-select"
-                      value={accRole}
-                      onChange={(e) => setAccRole(e.target.value as UserRole)}
-                      className="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
-                    >
-                      <option value="user">User (Nhân viên)</option>
-                      <option value="admin">Admin (Quản trị)</option>
-                    </select>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="mt-5 inline-flex items-center justify-center gap-1 px-3.5 py-2 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Cấp TK</span>
-                  </button>
-                </div>
-              </form>
-            )}
-
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider">
-                    <th className="py-2.5 px-3">Tên đăng nhập (Mã NV)</th>
-                    <th className="py-2.5 px-3">Họ và tên</th>
-                    <th className="py-2.5 px-3">Mật khẩu</th>
-                    <th className="py-2.5 px-3">Nhóm</th>
-                    <th className="py-2.5 px-3">Vai trò hiện tại</th>
-                    <th className="py-2.5 px-3 text-center">Đổi vai trò / Xóa</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200/70">
-                  {accounts.map((acc) => {
-                    const isSelf = acc.id === currentAccountId;
-                    const isRootAdmin = acc.username.toLowerCase() === 'admin';
-                    return (
-                      <tr key={acc.id} className="hover:bg-slate-50/80">
-                        <td className="py-2.5 px-3 font-mono font-bold text-[#14539E]">
-                          {acc.username}
-                        </td>
-                        <td className="py-2.5 px-3 font-bold text-slate-900">
-                          {acc.fullName}
-                          {isSelf && (
-                            <span className="ml-1.5 text-[11px] font-normal text-[#14539E]">
-                              (Đang đăng nhập)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-slate-500">
-                          {acc.password}
-                        </td>
-                        <td className="py-2.5 px-3 text-slate-600">
-                          {acc.department || 'Toàn hệ thống'}
-                        </td>
-                        <td className="py-2.5 px-3">
-                          {acc.role === 'admin' ? (
-                            <span className="inline-flex items-center gap-1 font-bold text-[#14539E]">
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              QUẢN TRỊ VIÊN (Admin)
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 font-semibold text-sky-700">
-                              <UserCheck className="w-3.5 h-3.5" />
-                              NHÂN VIÊN (User)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={isRootAdmin && isSelf}
-                              onClick={() =>
-                                onUpdateAccountRole(
-                                  acc.id,
-                                  acc.role === 'admin' ? 'user' : 'admin'
-                                )
-                              }
-                              className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              Đổi sang {acc.role === 'admin' ? 'User' : 'Admin'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isSelf || isRootAdmin}
-                              onClick={() => onDeleteAccount(acc.id)}
-                              aria-label={`Xóa tài khoản ${acc.username}`}
-                              className={`p-1.5 rounded-md ${
-                                isSelf || isRootAdmin
-                                  ? 'text-slate-300 cursor-not-allowed'
-                                  : 'text-[#EF4444] hover:bg-[#FEF2F2] cursor-pointer'
-                              }`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <AccountPermissionsTab
+            accounts={accounts}
+            currentAccountId={currentAccountId}
+            employees={allEmployees}
+            groups={groups}
+            onAddAccount={onAddAccount}
+            onUpdateAccountRole={onUpdateAccountRole}
+            onResetAccountPassword={onResetAccountPassword}
+            onUpdateAccountStatus={onUpdateAccountStatus}
+            onDeleteAccount={onDeleteAccount}
+            onShowToast={onShowToast}
+          />
         )}
 
         {activeTab === 'security_config' &&
