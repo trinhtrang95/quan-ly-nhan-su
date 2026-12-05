@@ -15,8 +15,8 @@ import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
   formatNumberVN,
   formatStDateVN,
+  isNewProductCompleted,
   StProductWithStatus,
-  toIsoDateOnly,
 } from '../../utils/stWorkLogic';
 import {
   buildSampleProgressExcelArrayBuffer,
@@ -198,7 +198,7 @@ export const StNewProductProgressImportModal: React.FC<
     try {
       const savedStatuses = await batchUpsertStNewProductStatuses(payloads);
       const completedStProductIds = savedStatuses
-        .filter((s) => s.has_st && Boolean(toIsoDateOnly(s.st_date)))
+        .filter((s) => isNewProductCompleted(s))
         .map((s) => s.product_id);
       if (completedStProductIds.length > 0) {
         await ensureStVerificationForProducts(completedStProductIds).catch(

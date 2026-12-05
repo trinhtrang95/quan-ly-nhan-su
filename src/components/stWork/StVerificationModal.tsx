@@ -13,7 +13,6 @@ import {
   computeAutoVerificationConclusion,
   computeAutoVerificationStatus,
   sanitizeSequentialLotValues,
-  ST_VERIFICATION_STATUSES,
   StLotResult,
   StVerification,
   StVerificationStatus,
@@ -67,8 +66,6 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
   onRefresh,
   onShowToast,
 }) => {
-  const [stStatus, setStStatus] =
-    useState<StVerificationStatus>('Chưa kiểm tra');
   const [lots, setLots] = useState<LotFormValues>({
     lot1Result: null,
     lot2Result: null,
@@ -95,7 +92,6 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
       lot2Note: v.lot2_note || '',
       lot3Note: v.lot3_note || '',
     });
-    setStStatus(v.st_status);
     setLots(sanitizedLots);
     setStandardSt(toInputStr(v.standard_st));
     setActualSt(toInputStr(v.actual_st));
@@ -103,6 +99,16 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
     setActualWorkers(toInputStr(v.actual_workers));
     setErrorMsg('');
   }, [item]);
+
+  const autoStStatus: StVerificationStatus = useMemo(
+    () =>
+      computeAutoVerificationStatus(
+        lots.lot1Result,
+        lots.lot2Result,
+        lots.lot3Result
+      ),
+    [lots.lot1Result, lots.lot2Result, lots.lot3Result]
+  );
 
   const autoConclusion = useMemo(
     () =>
@@ -126,21 +132,14 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
     lotIndex: 1 | 2 | 3,
     nextResult: StLotResult | null
   ) => {
-    setLots((prev) => {
-      const updated = sanitizeSequentialLotValues({
+    setLots((prev) =>
+      sanitizeSequentialLotValues({
         ...prev,
         lot1Result: lotIndex === 1 ? nextResult : prev.lot1Result,
         lot2Result: lotIndex === 2 ? nextResult : prev.lot2Result,
         lot3Result: lotIndex === 3 ? nextResult : prev.lot3Result,
-      });
-      const autoStatus = computeAutoVerificationStatus(
-        updated.lot1Result,
-        updated.lot2Result,
-        updated.lot3Result
-      );
-      setStStatus(autoStatus);
-      return updated;
-    });
+      })
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -181,6 +180,11 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
     setIsSaving(true);
     try {
       const sanitizedLots = sanitizeSequentialLotValues(lots);
+      const finalStStatus = computeAutoVerificationStatus(
+        sanitizedLots.lot1Result,
+        sanitizedLots.lot2Result,
+        sanitizedLots.lot3Result
+      );
       const finalConclusion = computeAutoVerificationConclusion(
         sanitizedLots.lot1Result,
         sanitizedLots.lot2Result,
@@ -192,7 +196,7 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
           product_id: item.verification.product_id,
         },
         {
-          st_status: stStatus,
+          st_status: finalStStatus,
           lot1_result: sanitizedLots.lot1Result,
           lot2_result: sanitizedLots.lot2Result,
           lot3_result: sanitizedLots.lot3Result,
@@ -268,9 +272,9 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
   ];
 
   const statusBadgeClass =
-    stStatus === 'Đã kiểm tra'
+    autoStStatus === 'Đã kiểm tra'
       ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-      : stStatus === 'Đang kiểm tra'
+      : autoStStatus === 'Đang kiểm tra'
       ? 'bg-amber-50 border-amber-200 text-amber-700'
       : 'bg-slate-100 border-slate-300 text-slate-700';
 
@@ -305,12 +309,12 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
                 data-testid="st-verification-modal-status-badge"
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10.5px] font-semibold ${statusBadgeClass}`}
               >
-                {stStatus === 'Đã kiểm tra' ? (
+                {autoStStatus === 'Đã kiểm tra' ? (
                   <CheckCircle2 className="w-3 h-3" />
                 ) : (
                   <Clock className="w-3 h-3" />
                 )}
-                <span>{stStatus}</span>
+                <span>{autoStStatus}</span>
               </span>
             </div>
             <div className="text-xs font-medium text-slate-600 mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
@@ -347,34 +351,9 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
         <div className="p-3.5 overflow-y-auto space-y-2.5 text-xs">
           {/* Phần 1 — Kết quả kiểm chứng sau 3 LOT & Nội dung thay đổi / điều chỉnh */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3 space-y-2">
-            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
-              <h3 className="text-[11.5px] font-bold text-slate-800 uppercase tracking-tight">
-                Phần 1 — Kết quả kiểm chứng sau 3 LOT &amp; Nội dung thay đổi / điều chỉnh
-              </h3>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <label
-                  htmlFor="st-verification-status-select"
-                  className="text-[11px] font-semibold text-slate-600 whitespace-nowrap"
-                >
-                  Trạng thái kiểm tra:
-                </label>
-                <select
-                  id="st-verification-status-select"
-                  data-testid="st-verification-status-select"
-                  value={stStatus}
-                  onChange={(e) =>
-                    setStStatus(e.target.value as StVerificationStatus)
-                  }
-                  className="h-7 px-2.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-                >
-                  {ST_VERIFICATION_STATUSES.map((statusOpt) => (
-                    <option key={statusOpt} value={statusOpt}>
-                      {statusOpt}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <h3 className="text-[11.5px] font-bold text-slate-800 uppercase tracking-tight">
+              Phần 1 — Kết quả kiểm chứng sau 3 LOT &amp; Nội dung thay đổi / điều chỉnh
+            </h3>
 
             <div className="space-y-2">
               {visibleLotCards.map((lot) => (
@@ -437,18 +416,18 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
                   <div>
                     <label
                       htmlFor={`st-verif-lot${lot.index}-note`}
-                      className="block text-[11px] font-medium text-slate-600 mb-0.5"
+                      className="block text-[11px] font-medium text-slate-600 mb-1"
                     >
                       Nội dung thay đổi / điều chỉnh ({lot.title})
                     </label>
-                    <input
+                    <textarea
                       id={`st-verif-lot${lot.index}-note`}
                       data-testid={`st-verif-lot${lot.index}-note`}
-                      type="text"
+                      rows={3}
                       value={lot.note}
                       onChange={(e) => lot.onNoteChange(e.target.value)}
-                      placeholder={`Nhập nội dung thay đổi / điều chỉnh ${lot.title} (nếu có)...`}
-                      className="w-full h-7 px-2.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                      placeholder={`Nhập nội dung thay đổi / điều chỉnh ${lot.title} (công đoạn, ST cũ → ST mới, số người, máy/JIG...)`}
+                      className="w-full min-h-[84px] px-2.5 py-2 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] resize-y leading-relaxed"
                     />
                   </div>
                 </div>

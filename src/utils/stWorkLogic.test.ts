@@ -15,6 +15,7 @@ import {
   extractAvailableYearsFromChangeRequests,
   extractAvailableYearsFromNewProducts,
   filterChangeRequestsList,
+  filterCompletedVerificationsForExport,
   filterNewProductsList,
   filterVerificationsList,
   generateNextRequestCode,
@@ -1144,6 +1145,37 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
         (x) => x.productCode
       ),
       ['SN-200']
+    );
+
+    const exportScope = filterCompletedVerificationsForExport(verifications, [
+      {
+        product: products[0],
+        status: buildFullCompletedStatus({
+          id: 'st-p1',
+          product_id: 'prod-1',
+          has_st: false,
+          st_date: null,
+        }),
+        isCompleted: false,
+        currentWaitingStep: 'st',
+        waitingLabel: 'Chờ ST',
+        completionDays: null,
+      },
+      {
+        product: products[1],
+        status: buildFullCompletedStatus({
+          id: 'st-p2',
+          product_id: 'prod-2',
+        }),
+        isCompleted: true,
+        currentWaitingStep: null,
+        waitingLabel: 'Hoàn thành',
+        completionDays: 5,
+      },
+    ]);
+    assert.deepEqual(
+      exportScope.map((v) => v.product_id),
+      ['prod-2']
     );
   });
 

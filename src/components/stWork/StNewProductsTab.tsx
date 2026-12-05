@@ -19,8 +19,10 @@ import {
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
   calculateCompletionDays,
+  computeAutoVerificationStatus,
   computeNewProductStatusCounts,
   extractAvailableYearsFromNewProducts,
+  filterCompletedVerificationsForExport,
   filterNewProductsList,
   formatNumberVN,
   formatStDateVN,
@@ -29,6 +31,7 @@ import {
   getStNewProductWeekOptions,
   isNewProductCompleted,
   mergeVerificationsWithProducts,
+  sanitizeSequentialLotValues,
   sortNewProductsList,
   ST_NEW_PRODUCT_SORT_OPTIONS,
   StCustomer,
@@ -440,7 +443,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
       onStatusUpdated(savedStatus);
 
       let pushedVerification: StVerification | null = null;
-      if (savedStatus.has_st && Boolean(toIsoDateOnly(savedStatus.st_date))) {
+      if (isNewProductCompleted(savedStatus)) {
         try {
           pushedVerification = await ensureStVerificationForProduct(pid);
           if (pushedVerification) {
@@ -683,8 +686,12 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     if (isExportingVerification) return;
     setIsExportingVerification(true);
     try {
-      const items = mergeVerificationsWithProducts(
+      const completedVerifications = filterCompletedVerificationsForExport(
         verifications,
+        productsWithStatus
+      );
+      const items = mergeVerificationsWithProducts(
+        completedVerifications,
         resolvedProducts
       );
       const filename = await exportStVerificationExcel(items);
@@ -1069,11 +1076,24 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                 const isWaitingSt = hasProcessErp && !hasStCompleted;
                 const existingVerification =
                   verificationByProductId.get(p.id) || null;
-                const canVerifySt = Boolean(
-                  item.isCompleted || hasStCompleted || existingVerification
-                );
-                const verificationStatus: StVerificationStatus =
-                  existingVerification?.st_status || 'Chưa kiểm tra';
+                const canVerifySt = item.isCompleted;
+                const sanitizedLots = existingVerification
+                  ? sanitizeSequentialLotValues({
+                      lot1Result: existingVerification.lot1_result,
+                      lot2Result: existingVerification.lot2_result,
+                      lot3Result: existingVerification.lot3_result,
+                      lot1Note: existingVerification.lot1_note || '',
+                      lot2Note: existingVerification.lot2_note || '',
+                      lot3Note: existingVerification.lot3_note || '',
+                    })
+                  : null;
+                const verificationStatus: StVerificationStatus = sanitizedLots
+                  ? computeAutoVerificationStatus(
+                      sanitizedLots.lot1Result,
+                      sanitizedLots.lot2Result,
+                      sanitizedLots.lot3Result
+                    )
+                  : 'Chưa kiểm tra';
                 const verificationBtnClass =
                   verificationStatus === 'Đã kiểm tra'
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100/80 hover:border-emerald-300'

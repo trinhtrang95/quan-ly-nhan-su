@@ -2282,4 +2282,21 @@ export function filterVerificationsList(
   });
 }
 
+/**
+ * Chỉ giữ lại các bản ghi `st_verification` thuộc về mã hàng đã đạt
+ * `HIỆN TRẠNG === 'Hoàn thành'` (`item.isCompleted === true`) khi xuất Excel.
+ */
+export function filterCompletedVerificationsForExport(
+  verifications: StVerification[],
+  productsWithStatus: StProductWithStatus[]
+): StVerification[] {
+  const completedProductIds = new Set<string>();
+  for (const item of productsWithStatus) {
+    if (item.isCompleted && item.product.id) {
+      completedProductIds.add(item.product.id);
+    }
+  }
+  return verifications.filter((v) => completedProductIds.has(v.product_id));
+}
+
 
