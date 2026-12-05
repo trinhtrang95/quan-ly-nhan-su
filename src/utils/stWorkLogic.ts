@@ -1771,6 +1771,121 @@ export function generateNextQuoteCode(
   return `${prefix}${String(maxSeq + 1).padStart(2, '0')}`;
 }
 
+export function getCustomerQuoteReceivedDateIso(
+  quote: Pick<StCustomerQuote, 'received_at' | 'created_at'>
+): string {
+  return (
+    toIsoDateOnly(quote.received_at) ||
+    toIsoDateOnly(quote.created_at) ||
+    ''
+  );
+}
+
+export function extractAvailableYearsFromCustomerQuotes(
+  quotes: ReadonlyArray<Pick<StCustomerQuote, 'received_at' | 'created_at'>>,
+  includeYear?: number
+): number[] {
+  const yearSet = new Set<number>();
+  if (
+    typeof includeYear === 'number' &&
+    Number.isInteger(includeYear) &&
+    includeYear >= 2000 &&
+    includeYear <= 2100
+  ) {
+    yearSet.add(includeYear);
+  }
+  for (const q of quotes) {
+    const iso = getCustomerQuoteReceivedDateIso(q);
+    if (iso && iso.length >= 4) {
+      const y = Number(iso.slice(0, 4));
+      if (Number.isInteger(y) && y >= 2000 && y <= 2100) {
+        yearSet.add(y);
+      }
+    }
+  }
+  return Array.from(yearSet).sort((a, b) => b - a);
+}
+
+export interface StCustomerQuoteBaseFilters {
+  searchQuery?: string;
+  yearFilter?: number | string;
+  monthFilter?: number | string;
+  weekRange?: { startDate: string; endDate: string } | null;
+  customerFilter?: string;
+  sourceDeptFilter?: string;
+}
+
+export function filterCustomerQuotesBase(
+  quotes: ReadonlyArray<StCustomerQuote>,
+  filters: StCustomerQuoteBaseFilters
+): StCustomerQuote[] {
+  const query = (filters.searchQuery || '').trim().toLowerCase();
+  const customerFilter = filters.customerFilter || 'ALL';
+  const sourceDeptFilter = filters.sourceDeptFilter || 'ALL';
+  const rawYear = filters.yearFilter;
+  const rawMonth = filters.monthFilter;
+  const targetYear =
+    rawYear !== undefined && rawYear !== null && rawYear !== 'ALL' && Number(rawYear) > 0
+      ? Number(rawYear)
+      : null;
+  const targetMonth =
+    rawMonth !== undefined && rawMonth !== null && rawMonth !== 'ALL' && Number(rawMonth) > 0
+      ? Number(rawMonth)
+      : null;
+  const weekRange = filters.weekRange || null;
+
+  return quotes.filter((q) => {
+    if (
+      customerFilter !== 'ALL' &&
+      (q.customer_short_name || '').trim() !== customerFilter
+    ) {
+      return false;
+    }
+    if (
+      sourceDeptFilter !== 'ALL' &&
+      (q.source_department || '').trim().toLowerCase() !==
+        sourceDeptFilter.trim().toLowerCase()
+    ) {
+      return false;
+    }
+
+    if (weekRange && weekRange.startDate && weekRange.endDate) {
+      const receivedIso = getCustomerQuoteReceivedDateIso(q);
+      if (
+        !receivedIso ||
+        receivedIso < weekRange.startDate ||
+        receivedIso > weekRange.endDate
+      ) {
+        return false;
+      }
+    } else if (targetYear !== null || targetMonth !== null) {
+      const receivedIso = getCustomerQuoteReceivedDateIso(q);
+      if (!receivedIso) return false;
+      const [yStr, mStr] = receivedIso.split('-');
+      if (targetYear !== null && Number(yStr) !== targetYear) return false;
+      if (targetMonth !== null && Number(mStr) !== targetMonth) return false;
+    }
+
+    if (query) {
+      const hit =
+        (q.quote_code || '').toLowerCase().includes(query) ||
+        (q.source_department || '').toLowerCase().includes(query) ||
+        (q.customer_short_name || '').toLowerCase().includes(query) ||
+        (q.assignee_name || '').toLowerCase().includes(query) ||
+        (q.product_query || '').toLowerCase().includes(query) ||
+        (q.spec_info || '').toLowerCase().includes(query) ||
+        (q.notes || '').toLowerCase().includes(query) ||
+        normalizeStCustomerQuoteStatus(q.status, q.quoted_at)
+          .toLowerCase()
+          .includes(query);
+      if (!hit) return false;
+    }
+
+    return true;
+  });
+}
+
+
 export function computeQuoteWaitDays(
   quote: Pick<StCustomerQuote, 'received_at' | 'created_at' | 'quoted_at' | 'status'>,
   todayIso: string = getLocalIsoDateToday()
@@ -1810,6 +1925,96 @@ export function computeQuoteWaitDays(
     days,
     isQuoted: Boolean(quotedIso),
     isOverdueWarning,
+  };
+}
+
+export interface StCustomerQuoteBadgeInfo {
+  status: StCustomerQuoteStatus;
+  label: string;
+  bgClass: string;
+  textClass: string;
+  borderClass: string;
+}
+
+function diffIsoDays(fromIso: string, toIso: string): number {
+  const fromMs = Date.parse(`${fromIso}T00:00:00Z`);
+  const toMs = Date.parse(`${toIso}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return 0;
+  return Math.round((toMs - fromMs) / 86400000);
+}
+
+export function computeCustomerQuoteStatusBadge(
+  quote: Pick<StCustomerQuote, 'status' | 'due_date' | 'quoted_at'>,
+  todayIso: string = getLocalIsoDateToday()
+): StCustomerQuoteBadgeInfo {
+  const status = normalizeStCustomerQuoteStatus(quote.status, quote.quoted_at);
+  const dueIso = toIsoDateOnly(quote.due_date);
+  const quotedIso = toIsoDateOnly(quote.quoted_at);
+
+  if (status === 'Chờ báo giá') {
+    if (!dueIso) {
+      return {
+        status,
+        label: 'Chờ báo giá',
+        bgClass: 'bg-amber-50',
+        textClass: 'text-amber-700',
+        borderClass: 'border-amber-200',
+      };
+    }
+    if (todayIso < dueIso) {
+      const remaining = Math.max(1, diffIsoDays(todayIso, dueIso));
+      return {
+        status,
+        label: `Chờ báo giá • Còn ${formatNumberVN(remaining)} ngày`,
+        bgClass: 'bg-amber-50',
+        textClass: 'text-amber-700',
+        borderClass: 'border-amber-200',
+      };
+    }
+    if (todayIso === dueIso) {
+      return {
+        status,
+        label: 'Chờ báo giá • Hôm nay',
+        bgClass: 'bg-orange-100',
+        textClass: 'text-orange-800',
+        borderClass: 'border-orange-300',
+      };
+    }
+    const overdue = Math.max(1, diffIsoDays(dueIso, todayIso));
+    return {
+      status,
+      label: `Chờ báo giá • Quá hạn ${formatNumberVN(overdue)} ngày`,
+      bgClass: 'bg-rose-50',
+      textClass: 'text-rose-700',
+      borderClass: 'border-rose-300',
+    };
+  }
+
+  // status === 'Đã báo giá'
+  if (!dueIso || !quotedIso) {
+    return {
+      status,
+      label: 'Đã báo giá',
+      bgClass: 'bg-blue-50',
+      textClass: 'text-[#14539E]',
+      borderClass: 'border-blue-200',
+    };
+  }
+  if (quotedIso <= dueIso) {
+    return {
+      status,
+      label: 'Đã báo giá • Đúng hạn',
+      bgClass: 'bg-emerald-50',
+      textClass: 'text-emerald-700',
+      borderClass: 'border-emerald-200',
+    };
+  }
+  return {
+    status,
+    label: 'Đã báo giá • Quá hạn',
+    bgClass: 'bg-blue-50',
+    textClass: 'text-[#14539E]',
+    borderClass: 'border-amber-400 border-[1.5px]',
   };
 }
 

@@ -9,6 +9,7 @@ import {
   computeAutoVerificationConclusion,
   computeAutoVerificationStatus,
   computeChangeRequestStatusCounts,
+  computeCustomerQuoteStatusBadge,
   computeNewProductStatusCounts,
   computeQuoteWaitDays,
   computeStOverviewMetrics,
@@ -18,9 +19,11 @@ import {
   encodeQuoteMetaIntoNotes,
   encodeStepsIntoNotes,
   extractAvailableYearsFromChangeRequests,
+  extractAvailableYearsFromCustomerQuotes,
   extractAvailableYearsFromNewProducts,
   filterChangeRequestsList,
   filterCompletedVerificationsForExport,
+  filterCustomerQuotesBase,
   filterNewProductsList,
   filterVerificationsList,
   formatKanbanColumn4Summary,
@@ -1853,6 +1856,153 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(sheet.getCell(5, 11).value, '2 ngày');
     assert.equal(sheet.getCell(5, 12).value, 'Đã báo giá');
     assert.equal(sheet.getCell(6, 5).value, 'Đã báo giá: 1 | Chờ báo giá: 1');
+  });
+
+  it('extracts available years and filters customer quotes by Year, Month, and Sat-Fri Week on received_at', () => {
+    const qNov2025: StCustomerQuote = {
+      id: 'q-2025-11',
+      quote_code: 'BG-1511-01',
+      customer_short_name: 'SAMSUNG',
+      source_department: 'Kinh doanh',
+      product_query: 'Coil 2025',
+      received_at: '2025-11-15',
+      status: 'Đã báo giá',
+      quoted_at: '2025-11-17',
+      notes: null,
+      created_at: '2025-11-15T00:00:00Z',
+      updated_at: '2025-11-17T00:00:00Z',
+    };
+    const qDecWk1Boundary: StCustomerQuote = {
+      id: 'q-2026-11-29',
+      quote_code: 'BG-2911-01',
+      customer_short_name: 'LG',
+      source_department: 'Kinh doanh',
+      product_query: 'Coil Boundary',
+      received_at: '2026-11-29', // Sat 28/11 -> Fri 04/12 (Tuần 1 tháng 12/2026)
+      status: 'Chờ báo giá',
+      quoted_at: null,
+      notes: null,
+      created_at: '2026-11-29T00:00:00Z',
+      updated_at: '2026-11-29T00:00:00Z',
+    };
+    const qDecWk2: StCustomerQuote = {
+      id: 'q-2026-12-06',
+      quote_code: 'BG-0612-01',
+      customer_short_name: 'CANON',
+      source_department: 'Ban Giám Đốc / Sếp trực tiếp',
+      product_query: 'Coil Dec Wk2',
+      received_at: '2026-12-06', // Sat 05/12 -> Fri 11/12 (Tuần 2 tháng 12/2026)
+      status: 'Đã báo giá',
+      quoted_at: '2026-12-07',
+      notes: null,
+      created_at: '2026-12-06T00:00:00Z',
+      updated_at: '2026-12-07T00:00:00Z',
+    };
+
+    const allQuotes = [qNov2025, qDecWk1Boundary, qDecWk2];
+    const years = extractAvailableYearsFromCustomerQuotes(allQuotes, 2026);
+    assert.deepEqual(years, [2026, 2025]);
+
+    // All years & all months (0, 0)
+    assert.equal(
+      filterCustomerQuotesBase(allQuotes, { yearFilter: 0, monthFilter: 0 }).length,
+      3
+    );
+
+    // Filter by year=2026, month=12 (all weeks)
+    assert.deepEqual(
+      filterCustomerQuotesBase(allQuotes, { yearFilter: 2026, monthFilter: 12 }).map(
+        (q) => q.id
+      ),
+      ['q-2026-12-06']
+    );
+
+    // Filter by Sat-Fri week options of Dec 2026
+    const decWeeks = getStNewProductWeekOptions('2026', '12');
+    assert.ok(decWeeks.length >= 4);
+    const wk1 = decWeeks[0]; // 28/11 -> 04/12
+    const wk2 = decWeeks[1]; // 05/12 -> 11/12
+    assert.deepEqual(
+      filterCustomerQuotesBase(allQuotes, {
+        yearFilter: 2026,
+        monthFilter: 12,
+        weekRange: { startDate: wk1.startDate, endDate: wk1.endDate },
+      }).map((q) => q.id),
+      ['q-2026-11-29']
+    );
+    assert.deepEqual(
+      filterCustomerQuotesBase(allQuotes, {
+        yearFilter: 2026,
+        monthFilter: 12,
+        weekRange: { startDate: wk2.startDate, endDate: wk2.endDate },
+      }).map((q) => q.id),
+      ['q-2026-12-06']
+    );
+  });
+
+  it('computes combined TRẠNG THÁI + DEADLINE badge accurately across all 7 deadline states', () => {
+    const today = '2026-12-05';
+
+    // 1. Chờ báo giá - không có deadline
+    const pendingNoDue = computeCustomerQuoteStatusBadge(
+      { status: 'Chờ báo giá', due_date: null, quoted_at: null },
+      today
+    );
+    assert.equal(pendingNoDue.label, 'Chờ báo giá');
+    assert.equal(pendingNoDue.bgClass, 'bg-amber-50');
+
+    // 2. Chờ báo giá - còn hạn (Hôm nay < due_date)
+    const pendingRemaining = computeCustomerQuoteStatusBadge(
+      { status: 'Chờ báo giá', due_date: '2026-12-08', quoted_at: null },
+      today
+    );
+    assert.equal(pendingRemaining.label, 'Chờ báo giá • Còn 3 ngày');
+    assert.equal(pendingRemaining.bgClass, 'bg-amber-50');
+
+    // 3. Chờ báo giá - tới hạn hôm nay (Hôm nay === due_date)
+    const pendingToday = computeCustomerQuoteStatusBadge(
+      { status: 'Chờ báo giá', due_date: '2026-12-05', quoted_at: null },
+      today
+    );
+    assert.equal(pendingToday.label, 'Chờ báo giá • Hôm nay');
+    assert.equal(pendingToday.bgClass, 'bg-orange-100');
+    assert.equal(pendingToday.textClass, 'text-orange-800');
+
+    // 4. Chờ báo giá - quá hạn (Hôm nay > due_date)
+    const pendingOverdue = computeCustomerQuoteStatusBadge(
+      { status: 'Chờ báo giá', due_date: '2026-12-03', quoted_at: null },
+      today
+    );
+    assert.equal(pendingOverdue.label, 'Chờ báo giá • Quá hạn 2 ngày');
+    assert.equal(pendingOverdue.bgClass, 'bg-rose-50');
+    assert.equal(pendingOverdue.textClass, 'text-rose-700');
+
+    // 5. Đã báo giá - không có deadline
+    const quotedNoDue = computeCustomerQuoteStatusBadge(
+      { status: 'Đã báo giá', due_date: null, quoted_at: '2026-12-05' },
+      today
+    );
+    assert.equal(quotedNoDue.label, 'Đã báo giá');
+    assert.equal(quotedNoDue.bgClass, 'bg-blue-50');
+    assert.equal(quotedNoDue.textClass, 'text-[#14539E]');
+
+    // 6. Đã báo giá - đúng hạn (quoted_at <= due_date)
+    const quotedOnTime = computeCustomerQuoteStatusBadge(
+      { status: 'Đã báo giá', due_date: '2026-12-05', quoted_at: '2026-12-05' },
+      today
+    );
+    assert.equal(quotedOnTime.label, 'Đã báo giá • Đúng hạn');
+    assert.equal(quotedOnTime.bgClass, 'bg-emerald-50');
+    assert.equal(quotedOnTime.textClass, 'text-emerald-700');
+
+    // 7. Đã báo giá - quá hạn (quoted_at > due_date)
+    const quotedLate = computeCustomerQuoteStatusBadge(
+      { status: 'Khách chốt đơn', due_date: '2026-12-04', quoted_at: '2026-12-05' },
+      today
+    );
+    assert.equal(quotedLate.label, 'Đã báo giá • Quá hạn');
+    assert.equal(quotedLate.bgClass, 'bg-blue-50');
+    assert.ok(quotedLate.borderClass.includes('border-amber-400'));
   });
 });
 

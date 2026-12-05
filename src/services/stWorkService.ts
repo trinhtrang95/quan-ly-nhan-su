@@ -4,6 +4,7 @@ import {
   encodeQuoteMetaIntoNotes,
   encodeStepsIntoNotes,
   extractEncodedStepsFromNotes,
+  extractQuoteMetaFromNotes,
   getLocalIsoDateToday,
   normalizeStChangeRequestRow,
   normalizeStCustomerQuoteRow,
@@ -2043,7 +2044,7 @@ let supportsQuoteCodeColumn: boolean | null = null;
 
 export interface StCustomerQuoteWriteInput {
   quote_code?: string | null;
-  customer_short_name: string;
+  customer_short_name?: string | null;
   source_department?: string | null;
   assignee_name?: string | null;
   attachment_url?: string | null;
@@ -2056,6 +2057,28 @@ export interface StCustomerQuoteWriteInput {
   notes?: string | null;
 }
 
+function isCustomerNotNullConstraintError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('customer_short_name') &&
+    (msg.includes('null value in column') ||
+      msg.includes('not-null constraint') ||
+      msg.includes('23502'))
+  );
+}
+
+function withEmptyCustomerFallback(
+  payload: Record<string, unknown>
+): Record<string, unknown> {
+  return {
+    ...payload,
+    customer_short_name:
+      typeof payload.customer_short_name === 'string'
+        ? payload.customer_short_name
+        : '',
+  };
+}
+
 function buildQuotePayloads(
   input: StCustomerQuoteWriteInput,
   nowIso: string
@@ -2065,12 +2088,10 @@ function buildQuotePayloads(
   compatWithCodePayload: Record<string, unknown>;
   minimalCompatPayload: Record<string, unknown>;
 } {
-  const cleanCustomer = input.customer_short_name.trim();
+  const cleanCustomer = input.customer_short_name?.trim() || null;
   const cleanProductQuery = input.product_query.trim();
-  if (!cleanCustomer || !cleanProductQuery) {
-    throw new Error(
-      'Vui lòng nhập Khách hàng và Mã hàng / Tên hàng khách hỏi.'
-    );
+  if (!cleanProductQuery) {
+    throw new Error('Vui lòng nhập Mã hàng / Tên hàng khách hỏi.');
   }
   const rawAttachment = input.attachment_url?.trim() || '';
   const cleanAttachmentUrl = rawAttachment
@@ -2098,7 +2119,7 @@ function buildQuotePayloads(
     cleanStatus === 'Chờ báo giá'
       ? null
       : rawQuotedAt || getLocalIsoDateToday();
-  const cleanNotes = input.notes?.trim() || null;
+  const cleanNotes = extractQuoteMetaFromNotes(input.notes).cleanNotes;
 
   const richPayload: Record<string, unknown> = {
     quote_code: cleanQuoteCode,
@@ -2181,24 +2202,37 @@ export async function batchCreateStCustomerQuotes(
   const postBatch = async (
     payloads: Record<string, unknown>[]
   ): Promise<StCustomerQuote[]> => {
-    const createdAll: StCustomerQuote[] = [];
-    for (const chunk of chunkArray(payloads, 50)) {
-      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-        'st_customer_quotes?select=*',
-        {
-          method: 'POST',
-          headers: { Prefer: 'return=representation' },
-          body: JSON.stringify(chunk),
-        }
-      );
-      if (!Array.isArray(rows) || rows.length === 0) {
-        throw new Error(
-          'Supabase không trả về dữ liệu sau khi lưu Báo giá khách hàng.'
+    const postChunks = async (
+      items: Record<string, unknown>[]
+    ): Promise<StCustomerQuote[]> => {
+      const createdAll: StCustomerQuote[] = [];
+      for (const chunk of chunkArray(items, 50)) {
+        const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+          'st_customer_quotes?select=*',
+          {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(chunk),
+          }
         );
+        if (!Array.isArray(rows) || rows.length === 0) {
+          throw new Error(
+            'Supabase không trả về dữ liệu sau khi lưu Báo giá khách hàng.'
+          );
+        }
+        createdAll.push(...rows.map(normalizeStCustomerQuoteRow));
       }
-      createdAll.push(...rows.map(normalizeStCustomerQuoteRow));
+      return createdAll;
+    };
+
+    try {
+      return await postChunks(payloads);
+    } catch (err) {
+      if (isCustomerNotNullConstraintError(err)) {
+        return postChunks(payloads.map(withEmptyCustomerFallback));
+      }
+      throw err;
     }
-    return createdAll;
   };
 
   if (supportsQuoteRichColumns !== false) {
@@ -2268,18 +2302,31 @@ export async function updateStCustomerQuote(
   const patchRow = async (
     payload: Record<string, unknown>
   ): Promise<StCustomerQuote> => {
-    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-      `st_customer_quotes?id=eq.${encodeURIComponent(id)}&select=*`,
-      {
-        method: 'PATCH',
-        headers: { Prefer: 'return=representation' },
-        body: JSON.stringify(payload),
+    const sendPatch = async (
+      bodyPayload: Record<string, unknown>
+    ): Promise<StCustomerQuote> => {
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        `st_customer_quotes?id=eq.${encodeURIComponent(id)}&select=*`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify(bodyPayload),
+        }
+      );
+      if (!Array.isArray(rows) || !rows[0]) {
+        throw new Error('Không tìm thấy hồ sơ Báo giá khách hàng cần cập nhật.');
       }
-    );
-    if (!Array.isArray(rows) || !rows[0]) {
-      throw new Error('Không tìm thấy hồ sơ Báo giá khách hàng cần cập nhật.');
+      return normalizeStCustomerQuoteRow(rows[0]);
+    };
+
+    try {
+      return await sendPatch(payload);
+    } catch (err) {
+      if (isCustomerNotNullConstraintError(err)) {
+        return sendPatch(withEmptyCustomerFallback(payload));
+      }
+      throw err;
     }
-    return normalizeStCustomerQuoteRow(rows[0]);
   };
 
   if (supportsQuoteRichColumns !== false) {

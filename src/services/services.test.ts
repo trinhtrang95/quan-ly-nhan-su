@@ -1037,3 +1037,218 @@ test('fetchStCustomerQuotes and updateStCustomerQuote normalize statuses to 2 ca
   assert.ok(quoted.quoted_at && /^\d{4}-\d{2}-\d{2}$/.test(quoted.quoted_at));
 });
 
+test('batchCreateStCustomerQuotes and saveStCustomerQuoteBatch preserve distinct attachment_url per line', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{
+    method: string;
+    path: string;
+    body: unknown;
+  }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const body =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({ method, path, body });
+
+    if (method === 'POST' && path.startsWith('st_customer_quotes')) {
+      const rows = Array.isArray(body) ? body : [body];
+      return rows.map((row, index) => ({
+        id: `q-created-${calls.length}-${index + 1}`,
+        ...row,
+        created_at: '2026-12-05T00:00:00Z',
+      })) as unknown as T;
+    }
+
+    if (method === 'PATCH' && path.startsWith('st_customer_quotes')) {
+      const idMatch = /id=eq\.([^&]+)/.exec(path);
+      const id = idMatch ? decodeURIComponent(idMatch[1]) : 'q-updated';
+      return [
+        {
+          id,
+          ...(body as Record<string, unknown>),
+          created_at: '2026-12-05T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const createdBatch = await stWorkService.batchCreateStCustomerQuotes([
+    {
+      quote_code: 'BG-0512-01',
+      customer_short_name: 'SAMSUNG',
+      product_query: 'Coil A',
+      received_at: '2026-12-05',
+      status: 'Chờ báo giá',
+      attachment_url: 'https://r2.example.com/st-customer-quotes/coil-a.pdf',
+    },
+    {
+      quote_code: 'BG-0512-01',
+      customer_short_name: 'SAMSUNG',
+      product_query: 'Coil B',
+      received_at: '2026-12-05',
+      status: 'Chờ báo giá',
+      attachment_url: 'https://r2.example.com/st-customer-quotes/coil-b.pdf',
+    },
+    {
+      quote_code: 'BG-0512-01',
+      customer_short_name: 'SAMSUNG',
+      product_query: 'Coil C',
+      received_at: '2026-12-05',
+      status: 'Chờ báo giá',
+      attachment_url: null,
+    },
+  ]);
+
+  assert.equal(createdBatch.length, 3);
+  assert.equal(
+    createdBatch[0].attachment_url,
+    'https://r2.example.com/st-customer-quotes/coil-a.pdf'
+  );
+  assert.equal(
+    createdBatch[1].attachment_url,
+    'https://r2.example.com/st-customer-quotes/coil-b.pdf'
+  );
+  assert.equal(createdBatch[2].attachment_url, null);
+
+  const batchResult = await stWorkService.saveStCustomerQuoteBatch({
+    updates: [
+      {
+        id: 'q-1',
+        input: {
+          quote_code: 'BG-0512-01',
+          customer_short_name: 'SAMSUNG',
+          product_query: 'Coil A',
+          received_at: '2026-12-05',
+          status: 'Chờ báo giá',
+          attachment_url: null,
+        },
+      },
+      {
+        id: 'q-2',
+        input: {
+          quote_code: 'BG-0512-01',
+          customer_short_name: 'SAMSUNG',
+          product_query: 'Coil B',
+          received_at: '2026-12-05',
+          status: 'Đã báo giá',
+          quoted_at: '2026-12-05',
+          attachment_url: 'https://r2.example.com/st-customer-quotes/coil-b.pdf',
+        },
+      },
+    ],
+    creates: [
+      {
+        quote_code: 'BG-0512-01',
+        customer_short_name: 'SAMSUNG',
+        product_query: 'Coil D',
+        received_at: '2026-12-05',
+        status: 'Chờ báo giá',
+        attachment_url: 'https://r2.example.com/st-customer-quotes/coil-d.pdf',
+      },
+    ],
+  });
+
+  assert.equal(batchResult.updated.length, 2);
+  assert.equal(batchResult.updated[0].attachment_url, null);
+  assert.equal(
+    batchResult.updated[1].attachment_url,
+    'https://r2.example.com/st-customer-quotes/coil-b.pdf'
+  );
+  assert.equal(batchResult.created.length, 1);
+  assert.equal(
+    batchResult.created[0].attachment_url,
+    'https://r2.example.com/st-customer-quotes/coil-d.pdf'
+  );
+});
+
+test('batchCreateStCustomerQuotes and updateStCustomerQuote allow blank customer_short_name with NOT NULL fallback', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{
+    method: string;
+    path: string;
+    body: unknown;
+  }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  let rejectFirstNullCustomer = true;
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const body =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({ method, path, body });
+
+    if (method === 'POST' && path.startsWith('st_customer_quotes')) {
+      const rows = Array.isArray(body) ? body : [body];
+      if (rejectFirstNullCustomer && rows[0]?.customer_short_name === null) {
+        rejectFirstNullCustomer = false;
+        throw new Error(
+          'null value in column "customer_short_name" violates not-null constraint'
+        );
+      }
+      return rows.map((row, idx) => ({
+        id: `q-opt-cust-${idx + 1}`,
+        ...row,
+        created_at: '2026-12-05T00:00:00Z',
+      })) as unknown as T;
+    }
+
+    if (method === 'PATCH' && path.startsWith('st_customer_quotes')) {
+      return [
+        {
+          id: 'q-opt-cust-1',
+          ...(body as Record<string, unknown>),
+          created_at: '2026-12-05T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const created = await stWorkService.batchCreateStCustomerQuotes([
+    {
+      quote_code: 'BG-0512-99',
+      customer_short_name: null,
+      assignee_name: null,
+      product_query: 'Cuộn cảm mới chưa rõ khách',
+      received_at: '2026-12-05',
+      due_date: null,
+      status: 'Chờ báo giá',
+    },
+  ]);
+
+  assert.equal(calls.length, 2); // 1st with null -> 2nd fallback retry with ''
+  assert.equal(created.length, 1);
+  assert.equal(created[0].customer_short_name, null);
+  assert.equal(created[0].assignee_name, null);
+
+  const assigned = await stWorkService.updateStCustomerQuote('q-opt-cust-1', {
+    quote_code: 'BG-0512-99',
+    customer_short_name: null,
+    assignee_name: 'Phạm Văn ST',
+    product_query: 'Cuộn cảm mới chưa rõ khách',
+    received_at: '2026-12-05',
+    due_date: '2026-12-08',
+    status: 'Chờ báo giá',
+  });
+  assert.equal(assigned.customer_short_name, null);
+  assert.equal(assigned.assignee_name, 'Phạm Văn ST');
+  assert.equal(assigned.due_date, '2026-12-08');
+});
+
