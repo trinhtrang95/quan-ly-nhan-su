@@ -1,7 +1,9 @@
 import ExcelJS from 'exceljs';
 import {
+  computeAutoVerificationConclusion,
   getLocalIsoDateToday,
   StLotResult,
+  StVerification,
   StVerificationStatus,
   StVerificationWithProduct,
 } from './stWorkLogic';
@@ -39,6 +41,33 @@ export function mapLotResultToBilingual(
   if (result === 'Đạt') return 'Đạt / 합격';
   if (result === 'Chưa đạt') return 'Chưa đạt / 불합격';
   return '';
+}
+
+const CONCLUSION_TRANSLATIONS: Record<string, string> = {
+  'Cố định ST ở LOT 1': 'Cố định ST ở LOT 1 / LOT 1에서 ST를 확정함',
+  'Cố định ST ở LOT 2': 'Cố định ST ở LOT 2 / LOT 2에서 ST를 확정함',
+  'Cố định ST ở LOT 3': 'Cố định ST ở LOT 3 / LOT 3에서 ST를 확정함',
+  'Chưa đạt — Tiếp tục đo và điều chỉnh ST':
+    'Chưa đạt — Tiếp tục đo và điều chỉnh ST / 미달 — 계속 측정 및 조정',
+};
+
+export function mapVerificationConclusionToBilingual(
+  v: Pick<
+    StVerification,
+    'lot1_result' | 'lot2_result' | 'lot3_result' | 'conclusion'
+  >
+): string {
+  const computed = computeAutoVerificationConclusion(
+    v.lot1_result,
+    v.lot2_result,
+    v.lot3_result
+  );
+  const raw = computed || (v.conclusion || '').trim();
+  if (!raw) return '';
+  if (CONCLUSION_TRANSLATIONS[raw]) {
+    return CONCLUSION_TRANSLATIONS[raw];
+  }
+  return raw;
 }
 
 function getStatusCellStyle(status: StVerificationStatus): {
@@ -97,7 +126,7 @@ export function buildStVerificationWorkbook(
     20, // 13. ST thực tế
     18, // 14. Số người ST
     18, // 15. Số người thực tế
-    34, // 16. Kết luận
+    44, // 16. Kết luận
   ];
   colWidths.forEach((w, idx) => {
     sheet.getColumn(idx + 1).width = w;
@@ -254,7 +283,7 @@ export function buildStVerificationWorkbook(
     row.getCell(13).value = v.actual_st !== null ? v.actual_st : '';
     row.getCell(14).value = v.standard_workers !== null ? v.standard_workers : '';
     row.getCell(15).value = v.actual_workers !== null ? v.actual_workers : '';
-    row.getCell(16).value = v.conclusion || '';
+    row.getCell(16).value = mapVerificationConclusionToBilingual(v);
 
     row.height = 22;
     const isAltRow = index % 2 === 1;

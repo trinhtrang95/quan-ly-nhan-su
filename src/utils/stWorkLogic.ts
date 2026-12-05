@@ -2134,6 +2134,69 @@ export function computeAutoVerificationStatus(
   return 'Chưa kiểm tra';
 }
 
+export interface SequentialLotValues {
+  lot1Result: StLotResult | null;
+  lot2Result: StLotResult | null;
+  lot3Result: StLotResult | null;
+  lot1Note: string;
+  lot2Note: string;
+  lot3Note: string;
+}
+
+/**
+ * Đảm bảo quy tắc mở tuần tự LOT 1 -> LOT 2 -> LOT 3:
+ * - Chỉ giữ dữ liệu LOT 2 khi LOT 1 là `Chưa đạt`
+ * - Chỉ giữ dữ liệu LOT 3 khi LOT 1 và LOT 2 đều là `Chưa đạt`
+ * Khi đổi trạng thái LOT trước từ `Chưa đạt` sang `Đạt` hoặc trống, tự động xóa dữ liệu LOT sau.
+ */
+export function sanitizeSequentialLotValues(
+  values: SequentialLotValues
+): SequentialLotValues {
+  if (values.lot1Result !== 'Chưa đạt') {
+    return {
+      ...values,
+      lot2Result: null,
+      lot2Note: '',
+      lot3Result: null,
+      lot3Note: '',
+    };
+  }
+  if (values.lot2Result !== 'Chưa đạt') {
+    return {
+      ...values,
+      lot3Result: null,
+      lot3Note: '',
+    };
+  }
+  return values;
+}
+
+/**
+ * Công thức tự động sinh chuỗi Kết luận theo kết quả 3 LOT:
+ * - LOT 1 === 'Đạt' -> 'Cố định ST ở LOT 1'
+ * - LOT 2 === 'Đạt' -> 'Cố định ST ở LOT 2'
+ * - LOT 3 === 'Đạt' -> 'Cố định ST ở LOT 3'
+ * - Không có LOT nào Đạt, nhưng có ít nhất 1 LOT 'Chưa đạt' -> 'Chưa đạt — Tiếp tục đo và điều chỉnh ST'
+ * - Tất cả trống -> ''
+ */
+export function computeAutoVerificationConclusion(
+  lot1Result: StLotResult | null,
+  lot2Result: StLotResult | null,
+  lot3Result: StLotResult | null
+): string {
+  if (lot1Result === 'Đạt') return 'Cố định ST ở LOT 1';
+  if (lot2Result === 'Đạt') return 'Cố định ST ở LOT 2';
+  if (lot3Result === 'Đạt') return 'Cố định ST ở LOT 3';
+  if (
+    lot1Result === 'Chưa đạt' ||
+    lot2Result === 'Chưa đạt' ||
+    lot3Result === 'Chưa đạt'
+  ) {
+    return 'Chưa đạt — Tiếp tục đo và điều chỉnh ST';
+  }
+  return '';
+}
+
 export function mergeVerificationsWithProducts(
   verifications: StVerification[],
   products: StProduct[]

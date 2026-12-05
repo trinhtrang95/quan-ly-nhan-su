@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -10,7 +10,9 @@ import {
 } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
+  computeAutoVerificationConclusion,
   computeAutoVerificationStatus,
+  sanitizeSequentialLotValues,
   ST_VERIFICATION_STATUSES,
   StLotResult,
   StVerification,
@@ -79,15 +81,13 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
   const [actualSt, setActualSt] = useState<string>('');
   const [standardWorkers, setStandardWorkers] = useState<string>('');
   const [actualWorkers, setActualWorkers] = useState<string>('');
-  const [conclusion, setConclusion] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   useEffect(() => {
     if (!item) return;
     const v = item.verification;
-    setStStatus(v.st_status);
-    setLots({
+    const sanitizedLots = sanitizeSequentialLotValues({
       lot1Result: v.lot1_result,
       lot2Result: v.lot2_result,
       lot3Result: v.lot3_result,
@@ -95,13 +95,24 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
       lot2Note: v.lot2_note || '',
       lot3Note: v.lot3_note || '',
     });
+    setStStatus(v.st_status);
+    setLots(sanitizedLots);
     setStandardSt(toInputStr(v.standard_st));
     setActualSt(toInputStr(v.actual_st));
     setStandardWorkers(toInputStr(v.standard_workers));
     setActualWorkers(toInputStr(v.actual_workers));
-    setConclusion(v.conclusion || '');
     setErrorMsg('');
   }, [item]);
+
+  const autoConclusion = useMemo(
+    () =>
+      computeAutoVerificationConclusion(
+        lots.lot1Result,
+        lots.lot2Result,
+        lots.lot3Result
+      ),
+    [lots.lot1Result, lots.lot2Result, lots.lot3Result]
+  );
 
   if (!item) return null;
 
@@ -116,19 +127,19 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
     nextResult: StLotResult | null
   ) => {
     setLots((prev) => {
-      const next: LotFormValues = {
+      const updated = sanitizeSequentialLotValues({
         ...prev,
         lot1Result: lotIndex === 1 ? nextResult : prev.lot1Result,
         lot2Result: lotIndex === 2 ? nextResult : prev.lot2Result,
         lot3Result: lotIndex === 3 ? nextResult : prev.lot3Result,
-      };
+      });
       const autoStatus = computeAutoVerificationStatus(
-        next.lot1Result,
-        next.lot2Result,
-        next.lot3Result
+        updated.lot1Result,
+        updated.lot2Result,
+        updated.lot3Result
       );
       setStStatus(autoStatus);
-      return next;
+      return updated;
     });
   };
 
@@ -169,6 +180,12 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
     setErrorMsg('');
     setIsSaving(true);
     try {
+      const sanitizedLots = sanitizeSequentialLotValues(lots);
+      const finalConclusion = computeAutoVerificationConclusion(
+        sanitizedLots.lot1Result,
+        sanitizedLots.lot2Result,
+        sanitizedLots.lot3Result
+      );
       const saved = await saveStVerificationForProduct(
         {
           id: item.verification.id || null,
@@ -176,17 +193,17 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
         },
         {
           st_status: stStatus,
-          lot1_result: lots.lot1Result,
-          lot2_result: lots.lot2Result,
-          lot3_result: lots.lot3Result,
-          lot1_note: lots.lot1Note.trim() || null,
-          lot2_note: lots.lot2Note.trim() || null,
-          lot3_note: lots.lot3Note.trim() || null,
+          lot1_result: sanitizedLots.lot1Result,
+          lot2_result: sanitizedLots.lot2Result,
+          lot3_result: sanitizedLots.lot3Result,
+          lot1_note: sanitizedLots.lot1Note.trim() || null,
+          lot2_note: sanitizedLots.lot2Note.trim() || null,
+          lot3_note: sanitizedLots.lot3Note.trim() || null,
           standard_st: stdStParsed.value,
           actual_st: actStParsed.value,
           standard_workers: stdWorkersParsed.value,
           actual_workers: actWorkersParsed.value,
-          conclusion: conclusion.trim() || null,
+          conclusion: finalConclusion.trim() || null,
         }
       );
 
@@ -207,7 +224,10 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
     }
   };
 
-  const lotCards: Array<{
+  const showLot2 = lots.lot1Result === 'Chưa đạt';
+  const showLot3 = showLot2 && lots.lot2Result === 'Chưa đạt';
+
+  const visibleLotCards: Array<{
     index: 1 | 2 | 3;
     title: string;
     result: StLotResult | null;
@@ -221,20 +241,30 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
       note: lots.lot1Note,
       onNoteChange: (val) => setLots((p) => ({ ...p, lot1Note: val })),
     },
-    {
-      index: 2,
-      title: 'LOT 2',
-      result: lots.lot2Result,
-      note: lots.lot2Note,
-      onNoteChange: (val) => setLots((p) => ({ ...p, lot2Note: val })),
-    },
-    {
-      index: 3,
-      title: 'LOT 3',
-      result: lots.lot3Result,
-      note: lots.lot3Note,
-      onNoteChange: (val) => setLots((p) => ({ ...p, lot3Note: val })),
-    },
+    ...(showLot2
+      ? [
+          {
+            index: 2 as const,
+            title: 'LOT 2',
+            result: lots.lot2Result,
+            note: lots.lot2Note,
+            onNoteChange: (val: string) =>
+              setLots((p) => ({ ...p, lot2Note: val })),
+          },
+        ]
+      : []),
+    ...(showLot3
+      ? [
+          {
+            index: 3 as const,
+            title: 'LOT 3',
+            result: lots.lot3Result,
+            note: lots.lot3Note,
+            onNoteChange: (val: string) =>
+              setLots((p) => ({ ...p, lot3Note: val })),
+          },
+        ]
+      : []),
   ];
 
   const statusBadgeClass =
@@ -347,9 +377,10 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
             </div>
 
             <div className="space-y-2">
-              {lotCards.map((lot) => (
+              {visibleLotCards.map((lot) => (
                 <div
                   key={lot.index}
+                  data-testid={`st-verif-lot${lot.index}-card`}
                   className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-1.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -514,20 +545,26 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
             </div>
 
             <div>
-              <label
-                htmlFor="st-verif-conclusion"
-                className="block font-semibold text-slate-700 mb-0.5"
-              >
-                Kết luận
-              </label>
-              <textarea
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-0.5">
+                <label
+                  htmlFor="st-verif-conclusion"
+                  className="font-semibold text-slate-700"
+                >
+                  Kết luận
+                </label>
+                <span className="text-[11px] font-medium text-slate-500">
+                  Tự động theo kết quả LOT
+                </span>
+              </div>
+              <input
                 id="st-verif-conclusion"
                 data-testid="st-verif-conclusion"
-                rows={2}
-                value={conclusion}
-                onChange={(e) => setConclusion(e.target.value)}
-                placeholder="VD: Cố định ST ở LOT 2, ST OK / Cố định ST..."
-                className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] resize-none"
+                type="text"
+                readOnly
+                disabled
+                value={autoConclusion}
+                placeholder="Sẽ tự động hiển thị sau khi chọn kết quả LOT..."
+                className="w-full h-8 px-2.5 bg-slate-50 text-slate-700 font-medium border border-slate-300 rounded-lg cursor-not-allowed disabled:opacity-100"
               />
             </div>
           </div>

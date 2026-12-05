@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   applyRealtimeStRow,
   calculateCompletionDays,
+  computeAutoVerificationConclusion,
   computeAutoVerificationStatus,
   computeChangeRequestStatusCounts,
   computeNewProductStatusCounts,
@@ -33,6 +34,7 @@ import {
   normalizeStVerificationStatus,
   resolveOverviewPeriodRange,
   resolveReportPeriodRange,
+  sanitizeSequentialLotValues,
   sortChangeRequestsList,
   sortNewProductsList,
   ST_NEW_PRODUCT_SORT_OPTIONS,
@@ -47,6 +49,7 @@ import { buildStReportWorkbook } from './stWorkExportService';
 import {
   buildStVerificationWorkbook,
   mapLotResultToBilingual,
+  mapVerificationConclusionToBilingual,
   mapVerificationStatusToBilingual,
 } from './stVerificationExportService';
 
@@ -936,6 +939,107 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(computeAutoVerificationStatus('Chưa đạt', 'Chưa đạt', 'Đạt'), 'Đã kiểm tra');
     assert.equal(computeAutoVerificationStatus('Đạt', 'Chưa đạt', null), 'Đang kiểm tra');
 
+    // Sequential LOT cleanup rules
+    assert.deepEqual(
+      sanitizeSequentialLotValues({
+        lot1Result: 'Đạt',
+        lot2Result: 'Chưa đạt',
+        lot3Result: 'Đạt',
+        lot1Note: 'Ghi chú LOT 1',
+        lot2Note: 'Ghi chú LOT 2',
+        lot3Note: 'Ghi chú LOT 3',
+      }),
+      {
+        lot1Result: 'Đạt',
+        lot2Result: null,
+        lot3Result: null,
+        lot1Note: 'Ghi chú LOT 1',
+        lot2Note: '',
+        lot3Note: '',
+      }
+    );
+    assert.deepEqual(
+      sanitizeSequentialLotValues({
+        lot1Result: null,
+        lot2Result: 'Đạt',
+        lot3Result: 'Chưa đạt',
+        lot1Note: 'Giữ ghi chú 1',
+        lot2Note: 'Sẽ xóa 2',
+        lot3Note: 'Sẽ xóa 3',
+      }),
+      {
+        lot1Result: null,
+        lot2Result: null,
+        lot3Result: null,
+        lot1Note: 'Giữ ghi chú 1',
+        lot2Note: '',
+        lot3Note: '',
+      }
+    );
+    assert.deepEqual(
+      sanitizeSequentialLotValues({
+        lot1Result: 'Chưa đạt',
+        lot2Result: 'Đạt',
+        lot3Result: 'Chưa đạt',
+        lot1Note: 'LOT 1 fail',
+        lot2Note: 'LOT 2 pass',
+        lot3Note: 'LOT 3 stale',
+      }),
+      {
+        lot1Result: 'Chưa đạt',
+        lot2Result: 'Đạt',
+        lot3Result: null,
+        lot1Note: 'LOT 1 fail',
+        lot2Note: 'LOT 2 pass',
+        lot3Note: '',
+      }
+    );
+    assert.deepEqual(
+      sanitizeSequentialLotValues({
+        lot1Result: 'Chưa đạt',
+        lot2Result: 'Chưa đạt',
+        lot3Result: 'Đạt',
+        lot1Note: 'LOT 1 fail',
+        lot2Note: 'LOT 2 fail',
+        lot3Note: 'LOT 3 pass',
+      }),
+      {
+        lot1Result: 'Chưa đạt',
+        lot2Result: 'Chưa đạt',
+        lot3Result: 'Đạt',
+        lot1Note: 'LOT 1 fail',
+        lot2Note: 'LOT 2 fail',
+        lot3Note: 'LOT 3 pass',
+      }
+    );
+
+    // Auto conclusion formula across all 5 cases
+    assert.equal(computeAutoVerificationConclusion(null, null, null), '');
+    assert.equal(
+      computeAutoVerificationConclusion('Đạt', null, null),
+      'Cố định ST ở LOT 1'
+    );
+    assert.equal(
+      computeAutoVerificationConclusion('Chưa đạt', 'Đạt', null),
+      'Cố định ST ở LOT 2'
+    );
+    assert.equal(
+      computeAutoVerificationConclusion('Chưa đạt', 'Chưa đạt', 'Đạt'),
+      'Cố định ST ở LOT 3'
+    );
+    assert.equal(
+      computeAutoVerificationConclusion('Chưa đạt', null, null),
+      'Chưa đạt — Tiếp tục đo và điều chỉnh ST'
+    );
+    assert.equal(
+      computeAutoVerificationConclusion('Chưa đạt', 'Chưa đạt', null),
+      'Chưa đạt — Tiếp tục đo và điều chỉnh ST'
+    );
+    assert.equal(
+      computeAutoVerificationConclusion('Chưa đạt', 'Chưa đạt', 'Chưa đạt'),
+      'Chưa đạt — Tiếp tục đo và điều chỉnh ST'
+    );
+
     const normalized = normalizeStVerificationRow({
       id: 'ver-1',
       product_id: 'prod-1',
@@ -1059,6 +1163,51 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(mapLotResultToBilingual('Đạt'), 'Đạt / 합격');
     assert.equal(mapLotResultToBilingual('Chưa đạt'), 'Chưa đạt / 불합격');
     assert.equal(mapLotResultToBilingual(null), '');
+    assert.equal(
+      mapVerificationConclusionToBilingual({
+        lot1_result: 'Đạt',
+        lot2_result: null,
+        lot3_result: null,
+        conclusion: null,
+      }),
+      'Cố định ST ở LOT 1 / LOT 1에서 ST를 확정함'
+    );
+    assert.equal(
+      mapVerificationConclusionToBilingual({
+        lot1_result: 'Chưa đạt',
+        lot2_result: 'Đạt',
+        lot3_result: null,
+        conclusion: null,
+      }),
+      'Cố định ST ở LOT 2 / LOT 2에서 ST를 확정함'
+    );
+    assert.equal(
+      mapVerificationConclusionToBilingual({
+        lot1_result: 'Chưa đạt',
+        lot2_result: 'Chưa đạt',
+        lot3_result: 'Đạt',
+        conclusion: null,
+      }),
+      'Cố định ST ở LOT 3 / LOT 3에서 ST를 확정함'
+    );
+    assert.equal(
+      mapVerificationConclusionToBilingual({
+        lot1_result: 'Chưa đạt',
+        lot2_result: null,
+        lot3_result: null,
+        conclusion: null,
+      }),
+      'Chưa đạt — Tiếp tục đo và điều chỉnh ST / 미달 — 계속 측정 및 조정'
+    );
+    assert.equal(
+      mapVerificationConclusionToBilingual({
+        lot1_result: null,
+        lot2_result: null,
+        lot3_result: null,
+        conclusion: null,
+      }),
+      ''
+    );
 
     const items = mergeVerificationsWithProducts(
       [
@@ -1136,7 +1285,10 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(s1.getCell(4, 9).value, 'Cải tiến đồ gá kẹp');
     assert.equal(s1.getCell(4, 12).value, 45);
     assert.equal(s1.getCell(4, 13).value, 43.5);
-    assert.equal(s1.getCell(4, 16).value, 'Cố định ST ở LOT 2');
+    assert.equal(
+      s1.getCell(4, 16).value,
+      'Cố định ST ở LOT 2 / LOT 2에서 ST를 확정함'
+    );
 
     const s2 = wb.getWorksheet('Hướng dẫn sử dụng');
     assert.ok(s2);
