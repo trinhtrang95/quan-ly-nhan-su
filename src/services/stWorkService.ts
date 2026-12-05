@@ -1904,6 +1904,10 @@ function buildChangeRequestPayload(
   if (!cleanDept || !cleanContent) {
     throw new Error('Vui lòng chọn Bộ phận YC và nhập Nội dung yêu cầu thay đổi.');
   }
+  const sanitizedProcessedAt =
+    input.status === 'Đang kiểm tra'
+      ? null
+      : toIsoDateOnly(input.processed_at) || null;
   const payload: Record<string, unknown> = {
     request_code: input.request_code?.trim() || null,
     department: cleanDept,
@@ -1914,7 +1918,7 @@ function buildChangeRequestPayload(
     product_code: input.product_code.trim(),
     specification: input.specification.trim(),
     status: input.status,
-    processed_at: input.processed_at || null,
+    processed_at: sanitizedProcessedAt,
     applied_version: input.applied_version?.trim() || null,
     notes: input.notes?.trim() || null,
     updated_at: nowIso,

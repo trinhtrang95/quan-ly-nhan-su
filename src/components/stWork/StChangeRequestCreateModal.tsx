@@ -33,7 +33,6 @@ interface DraftChangeRequestItem {
   specification: string;
   process_stage: string;
   content: string;
-  notes: string;
 }
 
 function createEmptyDraftItem(): DraftChangeRequestItem {
@@ -43,7 +42,6 @@ function createEmptyDraftItem(): DraftChangeRequestItem {
     specification: '',
     process_stage: '',
     content: '',
-    notes: '',
   };
 }
 
@@ -52,7 +50,7 @@ export interface StChangeRequestCreateModalProps {
   products: StProduct[];
   existingRequests: StChangeRequest[];
   departmentOptions: string[];
-  groupOptions: string[];
+  groupOptions?: string[];
   onClose: () => void;
   onCreated: () => Promise<void>;
   onOpenImportModal: () => void;
@@ -66,7 +64,6 @@ export const StChangeRequestCreateModal: React.FC<
   products,
   existingRequests,
   departmentOptions,
-  groupOptions,
   onClose,
   onCreated,
   onOpenImportModal,
@@ -75,7 +72,6 @@ export const StChangeRequestCreateModal: React.FC<
   const [requestCode, setRequestCode] = useState('');
   const [receivedAt, setReceivedAt] = useState('');
   const [department, setDepartment] = useState('');
-  const [assignedGroup, setAssignedGroup] = useState('ST');
   const [items, setItems] = useState<DraftChangeRequestItem[]>([
     createEmptyDraftItem(),
   ]);
@@ -108,14 +104,13 @@ export const StChangeRequestCreateModal: React.FC<
         ? 'Sản xuất'
         : departmentOptions[0] || 'Sản xuất'
     );
-    setAssignedGroup(groupOptions.includes('ST') ? 'ST' : groupOptions[0] || 'ST');
     setItems([createEmptyDraftItem()]);
     setAttachmentFile(null);
     setUploadStatusText('');
     setShowAddDept(false);
     setNewDeptName('');
     setErrorMsg('');
-  }, [isOpen, existingRequests, departmentOptions, groupOptions]);
+  }, [isOpen, existingRequests, departmentOptions]);
 
   if (!isOpen) return null;
 
@@ -123,10 +118,6 @@ export const StChangeRequestCreateModal: React.FC<
     department && !departmentOptions.includes(department)
       ? [department, ...departmentOptions]
       : departmentOptions;
-  const effectiveGroups =
-    assignedGroup && !groupOptions.includes(assignedGroup)
-      ? [assignedGroup, ...groupOptions]
-      : groupOptions;
 
   const handleReceivedAtChange = (nextDate: string) => {
     setReceivedAt(nextDate);
@@ -226,7 +217,7 @@ export const StChangeRequestCreateModal: React.FC<
           request_code: effectiveCode,
           received_at: effectiveReceivedAt,
           department: department.trim(),
-          assigned_group: assignedGroup.trim() || 'ST',
+          assigned_group: 'ST',
           product_code: it.product_code.trim(),
           specification: it.specification.trim(),
           process_stage: it.process_stage.trim() || null,
@@ -234,7 +225,7 @@ export const StChangeRequestCreateModal: React.FC<
           status: 'Đang kiểm tra',
           processed_at: null,
           applied_version: null,
-          notes: it.notes.trim() || null,
+          notes: null,
           attachment_url: attachmentUrl,
         }))
       );
@@ -263,7 +254,7 @@ export const StChangeRequestCreateModal: React.FC<
     >
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden"
+        className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 shrink-0">
@@ -304,7 +295,7 @@ export const StChangeRequestCreateModal: React.FC<
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Mã phiếu
@@ -391,25 +382,6 @@ export const StChangeRequestCreateModal: React.FC<
                   </div>
                 )}
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Nhóm xử lý (Kỹ thuật)
-                </label>
-                <select
-                  data-testid="st-cr-create-group"
-                  value={assignedGroup}
-                  onChange={(e) => setAssignedGroup(e.target.value)}
-                  aria-label="Nhóm xử lý (Bộ phận Kỹ thuật)"
-                  className="w-full h-9 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-                >
-                  {effectiveGroups.map((grp) => (
-                    <option key={grp} value={grp}>
-                      {grp}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
 
             <div className="pt-1">
@@ -426,8 +398,8 @@ export const StChangeRequestCreateModal: React.FC<
             </div>
           </section>
 
-          {/* Phần 2 — Danh sách các Mã hàng / Hạng mục trong phiếu */}
-          <section className="space-y-3">
+          {/* Phần 2 — Danh sách các Mã hàng / Hạng mục (1 dòng ngang gọn gàng) */}
+          <section className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">
                 Phần 2 · Danh sách Mã hàng / Hạng mục yêu cầu ({items.length})
@@ -445,143 +417,158 @@ export const StChangeRequestCreateModal: React.FC<
               </button>
             </div>
 
-            <div className="space-y-2.5">
+            {/* Desktop Column Header Strip */}
+            <div className="hidden lg:flex items-center gap-2 px-2.5 text-[11px] font-semibold text-slate-500">
+              <div className="w-9 shrink-0 text-center">STT</div>
+              <div className="w-64 shrink-0">Mã hàng</div>
+              <div className="w-40 shrink-0">Công đoạn</div>
+              <div className="flex-1 min-w-[260px]">
+                Nội dung yêu cầu thay đổi <span className="text-rose-500">*</span>
+              </div>
+              <div className="w-[76px] shrink-0 text-center">Thao tác</div>
+            </div>
+
+            <div className="space-y-2">
               {items.map((item, idx) => (
                 <div
                   key={item.localKey}
                   data-testid={`st-cr-item-row-${idx}`}
-                  className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2.5 shadow-2xs"
+                  className="p-2.5 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col lg:flex-row lg:items-center gap-2"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#14539E]">
-                      Hạng mục #{idx + 1}
+                  {/* 1. Số thứ tự dòng */}
+                  <div className="flex items-center justify-between lg:justify-center lg:w-9 shrink-0">
+                    <span className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-blue-50/70 border border-blue-100 font-mono text-xs font-bold text-[#14539E]">
+                      #{idx + 1}
                     </span>
-
-                    <div className="inline-flex items-center gap-1">
+                    <div className="flex lg:hidden items-center gap-1">
                       <button
                         type="button"
-                        data-testid={`st-cr-duplicate-row-${idx}`}
                         onClick={() => handleDuplicateItem(item)}
                         title="Nhân bản dòng này"
                         aria-label={`Nhân bản dòng ${idx + 1}`}
-                        className="h-7 px-2 rounded-md border border-slate-200 text-slate-600 hover:border-[#14539E] hover:text-[#14539E] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="w-8 h-8 rounded-lg border border-slate-200 text-slate-600 hover:border-[#14539E] hover:text-[#14539E] inline-flex items-center justify-center cursor-pointer"
                       >
-                        <Copy className="w-3 h-3" />
-                        <span>Nhân bản</span>
+                        <Copy className="w-3.5 h-3.5" />
                       </button>
-                      {items.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveItem(item.localKey)}
-                          title="Xóa dòng này"
-                          aria-label={`Xóa dòng ${idx + 1}`}
-                          className="w-7 h-7 rounded-md border border-rose-200 text-rose-500 hover:bg-rose-50 inline-flex items-center justify-center cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={items.length <= 1}
+                        onClick={() => handleRemoveItem(item.localKey)}
+                        title={
+                          items.length <= 1
+                            ? 'Cần giữ ít nhất 1 dòng'
+                            : 'Xóa dòng này'
+                        }
+                        aria-label={`Xóa dòng ${idx + 1}`}
+                        className={`w-8 h-8 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                          items.length <= 1
+                            ? 'border-slate-200 text-slate-300 cursor-not-allowed'
+                            : 'border-rose-200 text-rose-500 hover:bg-rose-50 cursor-pointer'
+                        }`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                    <div className="sm:col-span-5">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Mã hàng
-                      </label>
-                      <ProductCodeCombobox
-                        value={item.product_code}
-                        products={products}
-                        showAllModelQuickBtn
-                        dataTestId={`st-cr-item-code-${idx}`}
-                        ariaLabel={`Mã hàng dòng ${idx + 1}`}
-                        placeholder="Chọn, gõ mã hoặc ALL MODEL..."
-                        onChangeValue={(code) =>
-                          updateItem(item.localKey, { product_code: code })
-                        }
-                        onSelectProduct={(prod) =>
-                          updateItem(item.localKey, {
-                            product_code: prod.product_code,
-                            specification:
-                              prod.specification || item.specification,
-                          })
-                        }
-                      />
-                    </div>
+                  {/* 2. Mã hàng + nút nhanh ALL MODEL */}
+                  <div className="w-full lg:w-64 shrink-0">
+                    <ProductCodeCombobox
+                      value={item.product_code}
+                      products={products}
+                      showAllModelQuickBtn
+                      dataTestId={`st-cr-item-code-${idx}`}
+                      ariaLabel={`Mã hàng dòng ${idx + 1}`}
+                      placeholder="Chọn / gõ mã hàng..."
+                      onChangeValue={(code) => {
+                        const trimmed = code.trim().toLowerCase();
+                        const matched = trimmed
+                          ? products.find(
+                              (p) => p.product_code.trim().toLowerCase() === trimmed
+                            )
+                          : undefined;
+                        updateItem(item.localKey, {
+                          product_code: code,
+                          specification: matched?.specification || '',
+                        });
+                      }}
+                      onSelectProduct={(prod) =>
+                        updateItem(item.localKey, {
+                          product_code: prod.product_code,
+                          specification: prod.specification || '',
+                        })
+                      }
+                    />
+                  </div>
 
-                    <div className="sm:col-span-4">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Quy cách
-                      </label>
-                      <input
-                        type="text"
-                        data-testid={`st-cr-item-spec-${idx}`}
-                        value={item.specification}
-                        onChange={(e) =>
-                          updateItem(item.localKey, {
-                            specification: e.target.value,
-                          })
-                        }
-                        placeholder="VD: EE4716, Rotor line..."
-                        className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-                      />
-                    </div>
+                  {/* 3. Công đoạn */}
+                  <div className="w-full lg:w-40 shrink-0">
+                    <select
+                      data-testid={`st-cr-item-stage-${idx}`}
+                      value={item.process_stage}
+                      onChange={(e) =>
+                        updateItem(item.localKey, {
+                          process_stage: e.target.value,
+                        })
+                      }
+                      aria-label={`Công đoạn dòng ${idx + 1}`}
+                      className="w-full h-9 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
+                    >
+                      <option value="">— Công đoạn —</option>
+                      {ST_CHANGE_REQUEST_PROCESS_STAGES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                    <div className="sm:col-span-3">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Công đoạn
-                      </label>
-                      <select
-                        data-testid={`st-cr-item-stage-${idx}`}
-                        value={item.process_stage}
-                        onChange={(e) =>
-                          updateItem(item.localKey, {
-                            process_stage: e.target.value,
-                          })
-                        }
-                        aria-label={`Công đoạn dòng ${idx + 1}`}
-                        className="w-full h-9 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
-                      >
-                        <option value="">— Không chọn —</option>
-                        {ST_CHANGE_REQUEST_PROCESS_STAGES.map((st) => (
-                          <option key={st} value={st}>
-                            {st}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  {/* 4. Nội dung yêu cầu thay đổi * */}
+                  <div className="w-full lg:flex-1 lg:min-w-[260px]">
+                    <input
+                      type="text"
+                      data-testid={`st-cr-item-content-${idx}`}
+                      value={item.content}
+                      onChange={(e) =>
+                        updateItem(item.localKey, { content: e.target.value })
+                      }
+                      aria-label={`Nội dung yêu cầu thay đổi dòng ${idx + 1}`}
+                      placeholder="Nhập nội dung yêu cầu thay đổi quy trình / ST..."
+                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                    />
+                  </div>
 
-                    <div className="sm:col-span-8">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Nội dung yêu cầu thay đổi{' '}
-                        <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        data-testid={`st-cr-item-content-${idx}`}
-                        value={item.content}
-                        onChange={(e) =>
-                          updateItem(item.localKey, { content: e.target.value })
-                        }
-                        placeholder="Nhập nội dung yêu cầu thay đổi quy trình / ST..."
-                        className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-                      />
-                    </div>
-
-                    <div className="sm:col-span-4">
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                        Ghi chú
-                      </label>
-                      <input
-                        type="text"
-                        data-testid={`st-cr-item-notes-${idx}`}
-                        value={item.notes}
-                        onChange={(e) =>
-                          updateItem(item.localKey, { notes: e.target.value })
-                        }
-                        placeholder="Ghi chú thêm (nếu có)..."
-                        className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
-                      />
-                    </div>
+                  {/* 5. Cụm nút icon cuối dòng (Nhân bản + Xóa dòng) */}
+                  <div className="hidden lg:flex items-center justify-center gap-1 w-[76px] shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`st-cr-duplicate-row-${idx}`}
+                      onClick={() => handleDuplicateItem(item)}
+                      title="Nhân bản dòng này"
+                      aria-label={`Nhân bản dòng ${idx + 1}`}
+                      className="w-9 h-9 rounded-lg border border-slate-200 text-slate-600 hover:border-[#14539E] hover:text-[#14539E] hover:bg-blue-50/50 inline-flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={items.length <= 1}
+                      data-testid={`st-cr-remove-row-${idx}`}
+                      onClick={() => handleRemoveItem(item.localKey)}
+                      title={
+                        items.length <= 1
+                          ? 'Cần giữ ít nhất 1 dòng'
+                          : 'Xóa dòng này'
+                      }
+                      aria-label={`Xóa dòng ${idx + 1}`}
+                      className={`w-9 h-9 rounded-lg border inline-flex items-center justify-center transition-colors ${
+                        items.length <= 1
+                          ? 'border-slate-200 text-slate-300 cursor-not-allowed'
+                          : 'border-rose-200 text-rose-500 hover:bg-rose-50 cursor-pointer'
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               ))}

@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   ArrowUpDown,
   Check,
-  ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
   Image as ImageIcon,
@@ -11,7 +9,6 @@ import {
   Pencil,
   Plus,
   Search,
-  Trash2,
   X,
 } from 'lucide-react';
 import { CompanyDepartment, DepartmentGroup } from '../../types/hr';
@@ -19,6 +16,7 @@ import {
   computeChangeRequestStatusCounts,
   extractAvailableYearsFromChangeRequests,
   filterChangeRequestsList,
+  formatChangeRequestProcessedDateVN,
   formatNumberVN,
   formatStDateVN,
   sortChangeRequestsList,
@@ -32,7 +30,6 @@ import {
 } from '../../utils/stWorkLogic';
 import {
   DEFAULT_COMPANY_DEPARTMENTS,
-  deleteStChangeRequest,
   mergeCompanyDepartmentOptions,
   mergeGroupOptions,
 } from '../../services/stWorkService';
@@ -41,9 +38,7 @@ import { LightboxModal } from '../LightboxModal';
 import { StChangeRequestCreateModal } from './StChangeRequestCreateModal';
 import { StChangeRequestImportModal } from './StChangeRequestImportModal';
 import {
-  formatStChangeRequestError,
   StChangeRequestEditModal,
-  StChangeRequestQuickAttachModal,
   StChangeRequestStatusModal,
 } from './StChangeRequestModals';
 import { paginateItems } from '../../utils/paginationLogic';
@@ -102,18 +97,11 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
     useState<StChangeRequest | null>(null);
   const [editModalTarget, setEditModalTarget] =
     useState<StChangeRequest | null>(null);
-  const [quickAttachTarget, setQuickAttachTarget] =
-    useState<StChangeRequest | null>(null);
   const [previewImageTarget, setPreviewImageTarget] = useState<{
     url: string;
     title: string;
     subtitle: string;
   } | null>(null);
-
-  // Row delete confirmation & error banner
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string>('');
 
   useEffect(() => {
     if (!isSortMenuOpen) return;
@@ -213,23 +201,6 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
       ST_CHANGE_REQUEST_SORT_OPTIONS[0],
     [sortMode]
   );
-
-  const handleDeleteRow = async (req: StChangeRequest) => {
-    setDeletingId(req.id);
-    setActionError('');
-    try {
-      await deleteStChangeRequest(req.id);
-      await onRefresh();
-      setConfirmDeleteId(null);
-      onShowToast?.('Đã xóa hạng mục phiếu yêu cầu.');
-    } catch (err) {
-      const msg = formatStChangeRequestError(err);
-      setActionError(msg);
-      onShowToast?.(msg);
-    } finally {
-      setDeletingId(null);
-    }
-  };
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -470,27 +441,6 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
             </button>
           </>
         }
-        subHeader={
-          actionError ? (
-            <div
-              role="alert"
-              className="mx-3 my-2 p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center justify-between gap-2"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span className="truncate">{actionError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActionError('')}
-                aria-label="Đóng thông báo lỗi"
-                className="text-rose-500 hover:text-rose-700 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : undefined
-        }
         footerProps={{
           dataTestId: 'st-cr-table-footer',
           totalItems: filteredAndSortedRequests.length,
@@ -599,8 +549,8 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                 <th className="px-1.5 py-2 w-[84px] border-r border-b border-slate-200 whitespace-nowrap">
                   CÔNG ĐOẠN
                 </th>
-                <th className="px-2 py-2 min-w-[170px] border-r border-b border-slate-200">
-                  NỘI DUNG YÊU CẦU <br />THAY ĐỔI
+                <th className="px-2 py-2 min-w-[200px] border-r border-b border-slate-200 whitespace-nowrap">
+                  NỘI DUNG YÊU CẦU THAY ĐỔI
                 </th>
                 <th className="px-1.5 py-2 w-[104px] text-center border-r border-b border-slate-200 whitespace-nowrap">
                   TÌNH TRẠNG
@@ -614,7 +564,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                 <th className="px-1.5 py-2 w-[110px] border-r border-b border-slate-200 whitespace-nowrap">
                   GHI CHÚ
                 </th>
-                <th className="px-1 py-2 w-[108px] text-center border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1 py-2 w-[76px] text-center border-b border-slate-200 whitespace-nowrap">
                   THAO TÁC
                 </th>
               </tr>
@@ -624,8 +574,9 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                 const badge = ST_STATUS_BADGE_META[req.status];
                 const isAllModel =
                   req.product_code.trim().toUpperCase() === 'ALL MODEL';
-                const isConfirmingDelete = confirmDeleteId === req.id;
-                const isDeleting = deletingId === req.id;
+                const hasAttachment = Boolean(
+                  isValidPublicImageUrl(req.attachment_url) && req.attachment_url
+                );
                 const codeTooltip = `Mã phiếu: ${
                   req.request_code || 'Chưa gắn mã'
                 } · Nhóm xử lý: ${req.assigned_group || 'ST'}`;
@@ -708,7 +659,10 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
 
                     {/* 9. NGÀY ÁP DỤNG ĐƠN GIÁ THAY ĐỔI */}
                     <td className="px-2 py-2 text-center font-mono text-[11px] text-slate-700 tabular-nums whitespace-nowrap border-r border-slate-100">
-                      {req.processed_at ? formatStDateVN(req.processed_at) : '—'}
+                      {formatChangeRequestProcessedDateVN(
+                        req.status,
+                        req.processed_at
+                      )}
                     </td>
 
                     {/* 10. PHIÊN BẢN ÁP DỤNG */}
@@ -728,105 +682,40 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
 
                     {/* 12. THAO TÁC */}
                     <td className="px-1.5 py-2 text-center align-middle whitespace-nowrap">
-                      {isConfirmingDelete ? (
-                        <div className="inline-flex items-center gap-1">
+                      <div className="inline-flex items-center justify-center gap-1">
+                        {hasAttachment && req.attachment_url && (
                           <button
                             type="button"
-                            disabled={isDeleting}
-                            data-testid={`st-cr-confirm-delete-${req.id}`}
-                            onClick={() => void handleDeleteRow(req)}
-                            className="h-6 px-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold cursor-pointer disabled:opacity-50"
+                            data-testid={`st-cr-action-image-${req.id}`}
+                            onClick={() => {
+                              setPreviewImageTarget({
+                                url: req.attachment_url!,
+                                title: `Phiếu yêu cầu ${
+                                  req.request_code || req.product_code || ''
+                                }`.trim(),
+                                subtitle: `${req.department || '—'} · ${formatStDateVN(
+                                  req.received_at
+                                )} · ${req.product_code || 'ALL MODEL'}`,
+                              });
+                            }}
+                            title="Xem ảnh phiếu yêu cầu"
+                            aria-label="Xem ảnh phiếu yêu cầu"
+                            className="w-6 h-6 rounded-md border border-[#14539E]/40 bg-blue-50/70 text-[#14539E] hover:bg-[#14539E] hover:text-white inline-flex items-center justify-center cursor-pointer transition-colors"
                           >
-                            {isDeleting ? '...' : 'Xóa'}
+                            <ImageIcon className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            disabled={isDeleting}
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="h-6 px-1.5 rounded border border-slate-300 bg-white text-slate-600 text-[10px] cursor-pointer"
-                          >
-                            Hủy
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="inline-flex items-center justify-center gap-1">
-                          {(() => {
-                            const hasAttachment = isValidPublicImageUrl(
-                              req.attachment_url
-                            );
-                            return (
-                              <button
-                                type="button"
-                                data-testid={`st-cr-action-image-${req.id}`}
-                                onClick={() => {
-                                  if (hasAttachment && req.attachment_url) {
-                                    setPreviewImageTarget({
-                                      url: req.attachment_url,
-                                      title: `Phiếu yêu cầu ${
-                                        req.request_code ||
-                                        req.product_code ||
-                                        ''
-                                      }`.trim(),
-                                      subtitle: `${req.department || '—'} · ${formatStDateVN(
-                                        req.received_at
-                                      )} · ${req.product_code || 'ALL MODEL'}`,
-                                    });
-                                  } else {
-                                    setQuickAttachTarget(req);
-                                  }
-                                }}
-                                title={
-                                  hasAttachment
-                                    ? 'Xem ảnh phiếu yêu cầu'
-                                    : 'Chưa có ảnh — bấm để gán nhanh ảnh phiếu'
-                                }
-                                aria-label={
-                                  hasAttachment
-                                    ? 'Xem ảnh phiếu yêu cầu'
-                                    : 'Gán nhanh ảnh phiếu yêu cầu'
-                                }
-                                className={`w-6 h-6 rounded-md border inline-flex items-center justify-center cursor-pointer transition-colors ${
-                                  hasAttachment
-                                    ? 'border-[#14539E]/40 bg-blue-50/70 text-[#14539E] hover:bg-[#14539E] hover:text-white'
-                                    : 'border-slate-200 bg-white text-slate-500 opacity-30 hover:opacity-80 hover:border-[#14539E] hover:text-[#14539E]'
-                                }`}
-                              >
-                                <ImageIcon className="w-3.5 h-3.5" />
-                              </button>
-                            );
-                          })()}
-                          <button
-                            type="button"
-                            data-testid={`st-cr-action-status-${req.id}`}
-                            onClick={() => setStatusModalTarget(req)}
-                            title="Cập nhật tình trạng xử lý"
-                            aria-label="Cập nhật tình trạng xử lý"
-                            className="w-6 h-6 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-[#14539E] hover:text-[#14539E] hover:bg-blue-50/50 inline-flex items-center justify-center cursor-pointer transition-colors"
-                          >
-                            <ClipboardCheck className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`st-cr-action-edit-${req.id}`}
-                            onClick={() => setEditModalTarget(req)}
-                            title="Chỉnh sửa hạng mục"
-                            aria-label="Chỉnh sửa hạng mục"
-                            className="w-6 h-6 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-[#14539E] hover:text-[#14539E] hover:bg-blue-50/50 inline-flex items-center justify-center cursor-pointer transition-colors"
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`st-cr-action-delete-${req.id}`}
-                            onClick={() => setConfirmDeleteId(req.id)}
-                            title="Xóa hạng mục"
-                            aria-label="Xóa hạng mục"
-                            className="w-6 h-6 rounded-md border border-rose-200 bg-white text-rose-500 hover:bg-rose-50 inline-flex items-center justify-center cursor-pointer transition-colors"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      )}
+                        )}
+                        <button
+                          type="button"
+                          data-testid={`st-cr-action-edit-${req.id}`}
+                          onClick={() => setEditModalTarget(req)}
+                          title="Chỉnh sửa hạng mục"
+                          aria-label="Chỉnh sửa hạng mục"
+                          className="w-6 h-6 rounded-md border border-slate-200 bg-white text-slate-600 hover:border-[#14539E] hover:text-[#14539E] hover:bg-blue-50/50 inline-flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -877,14 +766,6 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
         departmentOptions={departmentOptions}
         groupOptions={groupOptions}
         onClose={() => setEditModalTarget(null)}
-        onSaved={onRefresh}
-        onShowToast={onShowToast}
-      />
-
-      {/* Quick Attach Image Modal */}
-      <StChangeRequestQuickAttachModal
-        request={quickAttachTarget}
-        onClose={() => setQuickAttachTarget(null)}
         onSaved={onRefresh}
         onShowToast={onShowToast}
       />

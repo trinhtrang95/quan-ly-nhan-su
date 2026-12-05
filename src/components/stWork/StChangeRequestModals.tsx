@@ -1,4 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   Check,
@@ -7,6 +15,7 @@ import {
   ImagePlus,
   Loader2,
   Pencil,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -18,9 +27,11 @@ import {
   StChangeRequest,
   StChangeRequestStatus,
   StProduct,
+  toIsoDateOnly,
 } from '../../utils/stWorkLogic';
 import { uploadImageToCloudflareR2 } from '../../services/externalImageStorage';
 import {
+  deleteStChangeRequest,
   updateStChangeRequest,
   updateStChangeRequestAttachment,
 } from '../../services/stWorkService';
@@ -44,6 +55,15 @@ export interface ProductCodeComboboxProps {
   dataTestId?: string;
 }
 
+interface PopoverPosition {
+  left: number;
+  minWidth: number;
+  maxWidth: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+}
+
 export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
   value,
   products,
@@ -55,7 +75,12 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
   dataTestId,
 }) => {
   const [open, setOpen] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const blurTimer = useRef<number | null>(null);
+  const isPointerInPopoverRef = useRef(false);
 
   const suggestions = useMemo(() => {
     const q = value.trim().toLowerCase();
@@ -71,11 +96,192 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
     return list.slice(0, 12);
   }, [value, products]);
 
+  const updatePopoverPosition = useCallback(() => {
+    if (!anchorRef.current || typeof window === 'undefined') return;
+    const rect = anchorRef.current.getBoundingClientRect();
+    const viewportW = window.innerWidth;
+    const viewportH = window.innerHeight;
+
+    // Close if anchor has scrolled completely out of viewport
+    if (rect.bottom < 0 || rect.top > viewportH) {
+      setOpen(false);
+      return;
+    }
+
+    const edgePadding = 8;
+    const desiredMinWidth = Math.max(360, rect.width);
+    const maxAllowedWidth = Math.max(240, viewportW - edgePadding * 2);
+    const effectiveMinWidth = Math.min(desiredMinWidth, maxAllowedWidth);
+    const left = Math.max(
+      edgePadding,
+      Math.min(rect.left, viewportW - effectiveMinWidth - edgePadding)
+    );
+
+    const spaceBelow = viewportH - rect.bottom;
+    const spaceAbove = rect.top;
+    const shouldFlipUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+
+    if (shouldFlipUp) {
+      setPopoverPos({
+        left,
+        minWidth: effectiveMinWidth,
+        maxWidth: maxAllowedWidth,
+        bottom: viewportH - rect.top + 4,
+        maxHeight: Math.min(260, Math.max(120, spaceAbove - edgePadding - 4)),
+      });
+    } else {
+      setPopoverPos({
+        left,
+        minWidth: effectiveMinWidth,
+        maxWidth: maxAllowedWidth,
+        top: rect.bottom + 4,
+        maxHeight: Math.min(260, Math.max(120, spaceBelow - edgePadding - 4)),
+      });
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || suggestions.length === 0) {
+      return;
+    }
+    updatePopoverPosition();
+  }, [open, suggestions.length, updatePopoverPosition]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleScroll = (ev: Event) => {
+      if (
+        popoverRef.current &&
+        ev.target instanceof Node &&
+        popoverRef.current.contains(ev.target)
+      ) {
+        return;
+      }
+      updatePopoverPosition();
+    };
+
+    const handleResize = () => {
+      updatePopoverPosition();
+    };
+
+    const handleMouseDownOutside = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (
+        anchorRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+
+    const handleMouseUp = () => {
+      isPointerInPopoverRef.current = false;
+    };
+
+    window.addEventListener('scroll', handleScroll, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('mouseup', handleMouseUp);
+    document.addEventListener('mousedown', handleMouseDownOutside);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('mouseup', handleMouseUp);
+      document.removeEventListener('mousedown', handleMouseDownOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, updatePopoverPosition]);
+
+  useEffect(() => {
+    return () => {
+      if (blurTimer.current) window.clearTimeout(blurTimer.current);
+    };
+  }, []);
+
+  const popoverNode =
+    open && suggestions.length > 0 && popoverPos && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            ref={popoverRef}
+            data-testid={dataTestId ? `${dataTestId}-popover` : undefined}
+            onMouseDown={() => {
+              isPointerInPopoverRef.current = true;
+              if (blurTimer.current) window.clearTimeout(blurTimer.current);
+            }}
+            style={{
+              left: `${popoverPos.left}px`,
+              top: popoverPos.top !== undefined ? `${popoverPos.top}px` : undefined,
+              bottom:
+                popoverPos.bottom !== undefined
+                  ? `${popoverPos.bottom}px`
+                  : undefined,
+              minWidth: `${popoverPos.minWidth}px`,
+              maxWidth: `${popoverPos.maxWidth}px`,
+              maxHeight: `${popoverPos.maxHeight}px`,
+            }}
+            className="fixed z-[9999] min-w-[360px] bg-white border border-slate-200 rounded-xl shadow-2xl overflow-y-auto divide-y divide-slate-100"
+          >
+            {suggestions.map((p) => {
+              const badgeParts = [p.line_name, p.customer_short_name]
+                .map((s) => (s || '').trim())
+                .filter(Boolean);
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    isPointerInPopoverRef.current = false;
+                    onSelectProduct(p);
+                    setOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-blue-50/75 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-bold text-[#14539E] truncate">
+                      {p.product_code}
+                    </span>
+                    {badgeParts.length > 0 && (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-medium text-slate-600 shrink-0">
+                        {badgeParts.join(' · ')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 truncate">
+                    <span className="font-medium text-slate-700">
+                      {p.product_name || '—'}
+                    </span>
+                    {p.specification ? (
+                      <span className="text-slate-500"> · {p.specification}</span>
+                    ) : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <div className="flex items-center gap-1">
       <div className="relative flex-1 min-w-0">
-        <div className="relative flex items-center">
+        <div ref={anchorRef} className="relative flex items-center">
           <input
+            ref={inputRef}
             type="text"
             value={value}
             data-testid={dataTestId}
@@ -83,8 +289,19 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
               if (blurTimer.current) window.clearTimeout(blurTimer.current);
               setOpen(true);
             }}
-            onBlur={() => {
-              blurTimer.current = window.setTimeout(() => setOpen(false), 160);
+            onBlur={(e) => {
+              const nextTarget = e.relatedTarget as Node | null;
+              if (
+                nextTarget &&
+                (anchorRef.current?.contains(nextTarget) ||
+                  popoverRef.current?.contains(nextTarget))
+              ) {
+                return;
+              }
+              blurTimer.current = window.setTimeout(() => {
+                if (isPointerInPopoverRef.current) return;
+                setOpen(false);
+              }, 150);
             }}
             onChange={(e) => {
               onChangeValue(e.target.value);
@@ -99,7 +316,9 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
             tabIndex={-1}
             onMouseDown={(e) => {
               e.preventDefault();
+              if (blurTimer.current) window.clearTimeout(blurTimer.current);
               setOpen((prev) => !prev);
+              inputRef.current?.focus();
             }}
             aria-label="Mở danh sách mã hàng"
             className="absolute right-1.5 text-slate-400 hover:text-slate-600 cursor-pointer"
@@ -108,35 +327,7 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
           </button>
         </div>
 
-        {open && suggestions.length > 0 && (
-          <div className="absolute left-0 right-0 mt-1 z-40 bg-white border border-slate-200 rounded-lg shadow-xl max-h-52 overflow-y-auto divide-y divide-slate-100">
-            {suggestions.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onSelectProduct(p);
-                  setOpen(false);
-                }}
-                className="w-full text-left px-2.5 py-1.5 hover:bg-blue-50/70 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-bold text-[#14539E]">
-                    {p.product_code}
-                  </span>
-                  <span className="text-[10px] text-slate-400 truncate">
-                    {p.line_name} · {p.customer_short_name}
-                  </span>
-                </div>
-                <div className="text-[11px] text-slate-600 truncate">
-                  {p.product_name}
-                  {p.specification ? ` · ${p.specification}` : ''}
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
+        {popoverNode}
       </div>
 
       {showAllModelQuickBtn && (
@@ -186,7 +377,11 @@ export const StChangeRequestStatusModal: React.FC<
   useEffect(() => {
     if (!request) return;
     setStatus(request.status);
-    setProcessedAt(request.processed_at || '');
+    setProcessedAt(
+      request.status === 'Đang kiểm tra'
+        ? ''
+        : toIsoDateOnly(request.processed_at)
+    );
     setAppliedVersion(request.applied_version || '');
     setAssignedGroup(request.assigned_group || 'ST');
     setNotes(request.notes || '');
@@ -214,7 +409,10 @@ export const StChangeRequestStatusModal: React.FC<
         product_code: request.product_code,
         specification: request.specification,
         status,
-        processed_at: processedAt.trim() || null,
+        processed_at:
+          status === 'Đang kiểm tra'
+            ? null
+            : toIsoDateOnly(processedAt) || null,
         applied_version: appliedVersion.trim() || null,
         notes: notes.trim() || null,
         attachment_url: request.attachment_url ?? null,
@@ -316,6 +514,8 @@ export const StChangeRequestStatusModal: React.FC<
                       setStatus(st);
                       if (st === 'Đã thay đổi' && !processedAt) {
                         setProcessedAt(getLocalIsoDateToday());
+                      } else if (st === 'Đang kiểm tra') {
+                        setProcessedAt('');
                       }
                     }}
                     className={`h-9 px-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
@@ -472,6 +672,8 @@ export const StChangeRequestEditModal: React.FC<
   const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null);
   const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [uploadStatusText, setUploadStatusText] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const lastRequestIdRef = useRef<string | null>(null);
@@ -479,12 +681,14 @@ export const StChangeRequestEditModal: React.FC<
   useEffect(() => {
     if (!request) {
       lastRequestIdRef.current = null;
+      setShowDeleteConfirm(false);
+      setIsDeleting(false);
       return;
     }
     if (lastRequestIdRef.current === request.id) return;
     lastRequestIdRef.current = request.id;
     setRequestCode(request.request_code || '');
-    setReceivedAt(request.received_at || getLocalIsoDateToday());
+    setReceivedAt(toIsoDateOnly(request.received_at) || getLocalIsoDateToday());
     setDepartment(request.department || departmentOptions[0] || '');
     setAssignedGroup(request.assigned_group || 'ST');
     setProductCode(request.product_code || '');
@@ -492,12 +696,18 @@ export const StChangeRequestEditModal: React.FC<
     setProcessStage(request.process_stage || '');
     setContent(request.content || '');
     setStatus(request.status);
-    setProcessedAt(request.processed_at || '');
+    setProcessedAt(
+      request.status === 'Đang kiểm tra'
+        ? ''
+        : toIsoDateOnly(request.processed_at)
+    );
     setAppliedVersion(request.applied_version || '');
     setNotes(request.notes || '');
     setAttachmentUrl(request.attachment_url ?? null);
     setAttachmentFile(null);
     setUploadStatusText('');
+    setShowDeleteConfirm(false);
+    setIsDeleting(false);
     setErrorMsg('');
   }, [request, departmentOptions]);
 
@@ -544,7 +754,10 @@ export const StChangeRequestEditModal: React.FC<
         process_stage: processStage.trim() || null,
         content: content.trim(),
         status,
-        processed_at: processedAt.trim() || null,
+        processed_at:
+          status === 'Đang kiểm tra'
+            ? null
+            : toIsoDateOnly(processedAt) || null,
         applied_version: appliedVersion.trim() || null,
         notes: notes.trim() || null,
         attachment_url: nextAttachmentUrl ?? null,
@@ -559,6 +772,25 @@ export const StChangeRequestEditModal: React.FC<
     } finally {
       setIsSaving(false);
       setUploadStatusText('');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    setIsDeleting(true);
+    setErrorMsg('');
+    try {
+      await deleteStChangeRequest(request.id);
+      await onSaved();
+      onShowToast?.('Đã xóa hạng mục phiếu yêu cầu.');
+      setShowDeleteConfirm(false);
+      onClose();
+    } catch (err) {
+      const msg = formatStChangeRequestError(err);
+      setErrorMsg(msg);
+      setShowDeleteConfirm(false);
+      onShowToast?.(msg);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -728,6 +960,8 @@ export const StChangeRequestEditModal: React.FC<
                   setStatus(next);
                   if (next === 'Đã thay đổi' && !processedAt) {
                     setProcessedAt(getLocalIsoDateToday());
+                  } else if (next === 'Đang kiểm tra') {
+                    setProcessedAt('');
                   }
                 }}
                 className="w-full h-9 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer"
@@ -804,26 +1038,97 @@ export const StChangeRequestEditModal: React.FC<
           )}
         </div>
 
-        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-end gap-2 shrink-0">
+        <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <button
             type="button"
-            disabled={isSaving}
-            onClick={onClose}
-            className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+            disabled={isSaving || isDeleting}
+            data-testid="st-cr-edit-delete-btn"
+            onClick={() => {
+              setErrorMsg('');
+              setShowDeleteConfirm(true);
+            }}
+            className="h-9 px-3.5 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            Hủy
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Xóa phiếu / hạng mục</span>
           </button>
-          <button
-            type="submit"
-            disabled={isSaving}
-            data-testid="st-cr-edit-save-btn"
-            className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>{isSaving && uploadStatusText ? uploadStatusText : 'Lưu thay đổi'}</span>
-          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isSaving || isDeleting}
+              onClick={onClose}
+              className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              disabled={isSaving || isDeleting}
+              data-testid="st-cr-edit-save-btn"
+              className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>
+                {isSaving && uploadStatusText ? uploadStatusText : 'Lưu thay đổi'}
+              </span>
+            </button>
+          </div>
         </div>
       </form>
+
+      {showDeleteConfirm && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Xác nhận xóa hạng mục phiếu yêu cầu"
+          data-testid="st-cr-edit-delete-confirm-dialog"
+          className="fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-rose-50/70 flex items-center gap-2.5">
+              <span className="w-8 h-8 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-4 h-4" />
+              </span>
+              <h4 className="text-sm font-bold text-slate-900">
+                Xác nhận xóa phiếu / hạng mục
+              </h4>
+            </div>
+            <div className="p-5 text-xs text-slate-700 leading-relaxed space-y-2">
+              <p>
+                Bạn có chắc chắn muốn xóa hạng mục phiếu yêu cầu này không? Hành
+                động này không thể hoàn tác.
+              </p>
+              <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-600">
+                {request.request_code || 'Phiếu YC'} ·{' '}
+                {request.product_code || 'ALL MODEL'} ·{' '}
+                {request.department || '—'}
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                data-testid="st-cr-edit-delete-cancel-btn"
+                onClick={() => setShowDeleteConfirm(false)}
+                className="h-9 px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                data-testid="st-cr-edit-delete-confirm-btn"
+                onClick={() => void handleConfirmDelete()}
+                className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isDeleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isDeleting ? 'Đang xóa...' : 'Xác nhận xóa'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

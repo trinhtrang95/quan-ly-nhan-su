@@ -26,8 +26,10 @@ import {
   filterCustomerQuotesBase,
   filterNewProductsList,
   filterVerificationsList,
+  formatChangeRequestProcessedDateVN,
   formatKanbanColumn4Summary,
   formatShortDayMonthVN,
+  formatStDateVN,
   generateNextQuoteCode,
   generateNextRequestCode,
   getNewProductWaitingLabel,
@@ -58,6 +60,7 @@ import {
   sortNewProductsList,
   ST_NEW_PRODUCT_SORT_OPTIONS,
   ST_WORKFLOW_STEPS,
+  toIsoDateOnly,
   type StChangeRequest,
   type StCustomerQuote,
   type StNewProductStatus,
@@ -2003,6 +2006,55 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(quotedLate.label, 'Đã báo giá • Quá hạn');
     assert.equal(quotedLate.bgClass, 'bg-blue-50');
     assert.ok(quotedLate.borderClass.includes('border-amber-400'));
+  });
+
+  it('sanitizes garbage pre-1900 dates and enforces processed_at display rules for change requests', () => {
+    assert.equal(toIsoDateOnly('0001-01-01'), '');
+    assert.equal(toIsoDateOnly('01/01/0001'), '');
+    assert.equal(toIsoDateOnly('0001-01-01T00:00:00Z'), '');
+    assert.equal(toIsoDateOnly('2026-12-05'), '2026-12-05');
+    assert.equal(toIsoDateOnly('05/12/2026'), '2026-12-05');
+
+    assert.equal(formatStDateVN('0001-01-01'), '—');
+    assert.equal(formatStDateVN('01/01/0001'), '—');
+
+    // Status 'Đang kiểm tra' must always render '—' even if processed_at has a date
+    assert.equal(
+      formatChangeRequestProcessedDateVN('Đang kiểm tra', '2026-12-05'),
+      '—'
+    );
+    assert.equal(
+      formatChangeRequestProcessedDateVN('Đã thay đổi', '0001-01-01'),
+      '—'
+    );
+    assert.equal(
+      formatChangeRequestProcessedDateVN('Đã thay đổi', '2026-12-05'),
+      '05/12/2026'
+    );
+    assert.equal(
+      formatChangeRequestProcessedDateVN('Không thay đổi', '2026-12-04'),
+      '04/12/2026'
+    );
+
+    const checkingWithStaleDate = normalizeStChangeRequestRow({
+      id: 'cr-stale-1',
+      department: 'Sản xuất',
+      content: 'Kiểm tra ST',
+      received_at: '2026-12-05',
+      status: 'Đang kiểm tra',
+      processed_at: '2026-12-05',
+    });
+    assert.equal(checkingWithStaleDate.processed_at, null);
+
+    const changedWithGarbageDate = normalizeStChangeRequestRow({
+      id: 'cr-garbage-1',
+      department: 'Sản xuất',
+      content: 'Cập nhật ST',
+      received_at: '2026-12-05',
+      status: 'Đã thay đổi',
+      processed_at: '0001-01-01',
+    });
+    assert.equal(changedWithGarbageDate.processed_at, null);
   });
 });
 

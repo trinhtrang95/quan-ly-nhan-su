@@ -1252,3 +1252,82 @@ test('batchCreateStCustomerQuotes and updateStCustomerQuote allow blank customer
   assert.equal(assigned.due_date, '2026-12-08');
 });
 
+test('change requests clear processed_at when status is Đang kiểm tra, reject 0001-01-01, default assigned_group to ST, and delete cleanly', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{
+    method: string;
+    path: string;
+    body: unknown;
+  }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const body =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    calls.push({ method, path, body });
+
+    if (method === 'POST' && path.startsWith('st_change_requests')) {
+      const rows = Array.isArray(body) ? body : [body];
+      return rows.map((row, idx) => ({
+        id: `cr-clean-${idx + 1}`,
+        ...row,
+        created_at: '2026-12-05T00:00:00Z',
+        updated_at: '2026-12-05T00:00:00Z',
+      })) as unknown as T;
+    }
+
+    if (method === 'PATCH' && path.startsWith('st_change_requests')) {
+      return [
+        {
+          id: 'cr-clean-1',
+          ...(body as Record<string, unknown>),
+          created_at: '2026-12-05T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    return undefined as unknown as T;
+  }) as typeof originalRequest;
+
+  const created = await stWorkService.batchCreateStChangeRequests([
+    {
+      request_code: 'YC-20261205-01',
+      department: 'Sản xuất',
+      content: 'Kiểm tra ST mới',
+      received_at: '2026-12-05',
+      product_code: '49013-029',
+      specification: 'EE4716',
+      status: 'Đang kiểm tra',
+      processed_at: '2026-12-05',
+    },
+  ]);
+
+  assert.equal(created[0].assigned_group, 'ST');
+  assert.equal(created[0].processed_at, null);
+  assert.equal((calls[0].body as Record<string, unknown>[])[0].processed_at, null);
+
+  const updated = await stWorkService.updateStChangeRequest('cr-clean-1', {
+    request_code: 'YC-20261205-01',
+    department: 'Sản xuất',
+    content: 'Kiểm tra ST mới',
+    received_at: '2026-12-05',
+    product_code: '49013-029',
+    specification: 'EE4716',
+    status: 'Đã thay đổi',
+    processed_at: '0001-01-01',
+  });
+  assert.equal(updated.processed_at, null);
+
+  await stWorkService.deleteStChangeRequest('cr-clean-1');
+  assert.equal(calls[2].method, 'DELETE');
+  assert.equal(calls[2].path, 'st_change_requests?id=eq.cr-clean-1');
+});
+
+

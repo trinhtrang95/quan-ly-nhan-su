@@ -621,20 +621,44 @@ export function toIsoDateOnly(input?: string | null): string {
   if (!trimmed) return '';
   const dateOnlyMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
+      return '';
+    }
     return trimmed;
+  }
+  const vnDateMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (vnDateMatch) {
+    const day = Number(vnDateMatch[1]);
+    const month = Number(vnDateMatch[2]);
+    const year = Number(vnDateMatch[3]);
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
+      return '';
+    }
+    return `${year}-${pad2(month)}-${pad2(day)}`;
   }
   const prefixMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})[T ]/);
   if (trimmed.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(trimmed)) {
     const parsed = new Date(trimmed);
     if (!Number.isNaN(parsed.getTime())) {
+      if (parsed.getFullYear() < 1900) return '';
       return getLocalIsoDateToday(parsed);
     }
   }
   if (prefixMatch) {
+    const year = Number(prefixMatch[1]);
+    const month = Number(prefixMatch[2]);
+    const day = Number(prefixMatch[3]);
+    if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) {
+      return '';
+    }
     return `${prefixMatch[1]}-${prefixMatch[2]}-${prefixMatch[3]}`;
   }
   const parsed = new Date(trimmed);
   if (Number.isNaN(parsed.getTime())) return '';
+  if (parsed.getFullYear() < 1900) return '';
   return getLocalIsoDateToday(parsed);
 }
 
@@ -647,6 +671,14 @@ export function formatStDateVN(input?: string | null): string {
   }
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;
+}
+
+export function formatChangeRequestProcessedDateVN(
+  status: StChangeRequestStatus,
+  processedAt?: string | null
+): string {
+  if (status === 'Đang kiểm tra') return '—';
+  return formatStDateVN(processedAt);
 }
 
 export function formatNumberVN(num: number): string {
@@ -1643,6 +1675,13 @@ export function normalizeStChangeRequestRow(
   row: Record<string, unknown>
 ): StChangeRequest {
   const nowIso = new Date().toISOString();
+  const status = normalizeStChangeRequestStatus(row.status);
+  const rawProcessedAt =
+    typeof row.processed_at === 'string' ? row.processed_at : null;
+  const processedAt =
+    status === 'Đang kiểm tra'
+      ? null
+      : toIsoDateOnly(rawProcessedAt) || null;
   return {
     id: String(row.id || ''),
     request_code:
@@ -1663,10 +1702,8 @@ export function normalizeStChangeRequestRow(
       typeof row.product_code === 'string' ? row.product_code.trim() : '',
     specification:
       typeof row.specification === 'string' ? row.specification.trim() : '',
-    status: normalizeStChangeRequestStatus(row.status),
-    processed_at:
-      toIsoDateOnly(typeof row.processed_at === 'string' ? row.processed_at : null) ||
-      null,
+    status,
+    processed_at: processedAt,
     applied_version:
       typeof row.applied_version === 'string' && row.applied_version.trim()
         ? row.applied_version.trim()

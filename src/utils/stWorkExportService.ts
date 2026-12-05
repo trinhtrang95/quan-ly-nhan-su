@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import {
   computeQuoteWaitDays,
   countUniqueChangeRequestSheets,
+  formatChangeRequestProcessedDateVN,
   formatNumberVN,
   formatStDateVN,
   getLocalIsoDateToday,
@@ -532,7 +533,10 @@ export function buildStReportWorkbook(
     excelRow.getCell(8).value = req.process_stage || '—';
     excelRow.getCell(9).value = req.content;
     excelRow.getCell(10).value = req.status;
-    excelRow.getCell(11).value = formatStDateVN(req.processed_at);
+    excelRow.getCell(11).value = formatChangeRequestProcessedDateVN(
+      req.status,
+      req.processed_at
+    );
     excelRow.getCell(12).value = req.applied_version || '—';
     excelRow.getCell(13).value = req.notes || '';
     applyDataRowBorderAndFont(excelRow, 13, [1]);
