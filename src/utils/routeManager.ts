@@ -5,6 +5,7 @@ import { StWorkSubTab } from './stWorkLogic';
 
 export type ActiveModule = BaseActiveModule | 'overtime';
 export type EmployeesViewMode = 'list' | 'org_chart';
+export type SettingsSubTabId = 'company_info' | 'security_config' | 'appearance';
 
 export interface RouteState {
   module: ActiveModule;
@@ -13,6 +14,18 @@ export interface RouteState {
   leaveSubTab: LeaveSubTab;
   reportSubTab: ReportSubTab;
   stWorkSubTab: StWorkSubTab;
+  settingsSubTab: SettingsSubTabId;
+}
+
+function defaultRouteBase(): Omit<RouteState, 'module'> {
+  return {
+    dashboardSubTab: 'overview',
+    employeesViewMode: 'list',
+    leaveSubTab: 'leave_requests',
+    reportSubTab: 'monthly_summary',
+    stWorkSubTab: 'overview',
+    settingsSubTab: 'company_info',
+  };
 }
 
 /**
@@ -22,184 +35,70 @@ export interface RouteState {
 export class HRRouteManager {
   static resolveFromPathname(pathname: string): RouteState {
     const clean = (pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+    const base = defaultRouteBase();
+
     if (clean === '/kpi-bo-phan') {
-      return {
-        module: 'dashboard',
-        dashboardSubTab: 'department_kpi',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'dashboard', dashboardSubTab: 'department_kpi' };
     }
     if (clean === '/so-do-to-chuc') {
-      return {
-        module: 'employees',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'org_chart',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'employees', employeesViewMode: 'org_chart' };
     }
     if (clean === '/danh-sach-nhan-su' || clean === '/nhan-su') {
-      return {
-        module: 'employees',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'employees', employeesViewMode: 'list' };
     }
     if (clean === '/don-nghi') {
-      return {
-        module: 'leave_logs',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'leave_logs' };
     }
     if (clean === '/quy-phep-nam') {
-      return {
-        module: 'annual_report',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'leave_fund',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'annual_report', reportSubTab: 'leave_fund' };
     }
     if (clean === '/bao-cao-tang-ca' || clean === '/gio-tang-ca') {
-      return {
-        module: 'annual_report',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'overtime_hours',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'annual_report', reportSubTab: 'overtime_hours' };
     }
     if (clean === '/bao-cao-tong-hop' || clean === '/bao-cao-thang') {
-      return {
-        module: 'annual_report',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'annual_report', reportSubTab: 'monthly_summary' };
     }
     if (clean === '/bao-cao-nam') {
-      return {
-        module: 'annual_report',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'annual_matrix',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'annual_report', reportSubTab: 'annual_matrix' };
     }
     if (clean === '/tang-ca') {
-      return {
-        module: 'overtime',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'overtime' };
     }
     if (clean === '/thiet-lap-chung') {
-      return {
-        module: 'general_settings',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'general_settings' };
     }
     if (clean === '/quan-ly-cong-viec-st' || clean === '/st-tong-quan') {
-      return {
-        module: 'st_work',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+      return { ...base, module: 'st_work', stWorkSubTab: 'overview' };
     }
     if (clean === '/st-danh-muc-san-pham') {
-      return {
-        module: 'st_work',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'products_catalog',
-      };
+      return { ...base, module: 'st_work', stWorkSubTab: 'products_catalog' };
     }
     if (clean === '/st-don-gia-moi' || clean === '/st-ma-hang') {
-      return {
-        module: 'st_work',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'new_products',
-      };
+      return { ...base, module: 'st_work', stWorkSubTab: 'new_products' };
     }
     if (clean === '/st-phieu-yeu-cau') {
-      return {
-        module: 'st_work',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'change_requests',
-      };
+      return { ...base, module: 'st_work', stWorkSubTab: 'change_requests' };
     }
     if (clean === '/st-bao-gia') {
-      return {
-        module: 'st_work',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'customer_quotes',
-      };
+      return { ...base, module: 'st_work', stWorkSubTab: 'customer_quotes' };
     }
     if (clean === '/st-bao-cao') {
-      return {
-        module: 'st_work',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'reports',
-      };
+      return { ...base, module: 'st_work', stWorkSubTab: 'reports' };
     }
-    if (clean === '/cai-dat' || clean === '/he-thong') {
-      return {
-        module: 'settings',
-        dashboardSubTab: 'overview',
-        employeesViewMode: 'list',
-        leaveSubTab: 'leave_requests',
-        reportSubTab: 'monthly_summary',
-        stWorkSubTab: 'overview',
-      };
+    if (
+      clean === '/cai-dat' ||
+      clean === '/he-thong' ||
+      clean === '/cai-dat-thong-tin-cong-ty'
+    ) {
+      return { ...base, module: 'settings', settingsSubTab: 'company_info' };
     }
-    return {
-      module: 'dashboard',
-      dashboardSubTab: 'overview',
-      employeesViewMode: 'list',
-      leaveSubTab: 'leave_requests',
-      reportSubTab: 'monthly_summary',
-      stWorkSubTab: 'overview',
-    };
+    if (clean === '/cai-dat-bao-mat-cau-hinh') {
+      return { ...base, module: 'settings', settingsSubTab: 'security_config' };
+    }
+    if (clean === '/cai-dat-giao-dien') {
+      return { ...base, module: 'settings', settingsSubTab: 'appearance' };
+    }
+    return { ...base, module: 'dashboard' };
   }
 
   static getPathnameForState(
@@ -208,7 +107,8 @@ export class HRRouteManager {
     reportSubTab?: ReportSubTab,
     stWorkSubTab?: StWorkSubTab,
     dashboardSubTab?: DashboardSubTab,
-    employeesViewMode?: EmployeesViewMode
+    employeesViewMode?: EmployeesViewMode,
+    settingsSubTab?: SettingsSubTabId
   ): string {
     if (module === 'dashboard') {
       return dashboardSubTab === 'department_kpi' ? '/kpi-bo-phan' : '/';
@@ -236,7 +136,11 @@ export class HRRouteManager {
       if (stWorkSubTab === 'reports') return '/st-bao-cao';
       return '/quan-ly-cong-viec-st';
     }
-    if (module === 'settings') return '/cai-dat';
+    if (module === 'settings') {
+      if (settingsSubTab === 'security_config') return '/cai-dat-bao-mat-cau-hinh';
+      if (settingsSubTab === 'appearance') return '/cai-dat-giao-dien';
+      return '/cai-dat-thong-tin-cong-ty';
+    }
     return '/';
   }
 }
@@ -251,6 +155,7 @@ export function useHRRouteSync(
   stWorkSubTab: StWorkSubTab,
   dashboardSubTab: DashboardSubTab,
   employeesViewMode: EmployeesViewMode,
+  settingsSubTab: SettingsSubTabId,
   onRouteChanged: (state: RouteState) => void
 ): void {
   useEffect(() => {
@@ -261,7 +166,8 @@ export function useHRRouteSync(
       reportSubTab,
       stWorkSubTab,
       dashboardSubTab,
-      employeesViewMode
+      employeesViewMode,
+      settingsSubTab
     );
     if (window.location.pathname !== targetPath) {
       window.history.replaceState(
@@ -277,6 +183,7 @@ export function useHRRouteSync(
     stWorkSubTab,
     dashboardSubTab,
     employeesViewMode,
+    settingsSubTab,
   ]);
 
   useEffect(() => {

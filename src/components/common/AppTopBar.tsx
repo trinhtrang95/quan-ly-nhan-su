@@ -23,12 +23,15 @@ import {
   TopBarActiveModule,
 } from '../../utils/appTopBarLogic';
 import { StWorkSubTab } from '../../utils/stWorkLogic';
+import { SettingsSubTabId } from '../../utils/routeManager';
+import { THEME_CONFIG_CHANGE_EVENT } from '../../utils/themeManager';
 
 export interface AppTopBarProps {
   activeModule: TopBarActiveModule;
   dashboardSubTab?: DashboardSubTab;
   employeesViewMode?: 'list' | 'org_chart';
   stWorkSubTab: StWorkSubTab;
+  settingsSubTab?: SettingsSubTabId;
   currentUser: UserAccount;
   employees?: Employee[];
   onQuickCreate: (actionId: QuickCreateActionId) => void;
@@ -36,7 +39,8 @@ export interface AppTopBarProps {
     module: TopBarActiveModule,
     stWorkSubTab?: StWorkSubTab,
     dashboardSubTab?: DashboardSubTab,
-    employeesViewMode?: 'list' | 'org_chart'
+    employeesViewMode?: 'list' | 'org_chart',
+    settingsSubTab?: SettingsSubTabId
   ) => void;
   onLogoutClick: () => void;
 }
@@ -59,6 +63,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   dashboardSubTab = 'overview',
   employeesViewMode = 'list',
   stWorkSubTab,
+  settingsSubTab = 'company_info',
   currentUser,
   employees = [],
   onQuickCreate,
@@ -68,6 +73,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   const isAdmin = currentUser.role === 'admin';
   const [openMenu, setOpenMenu] = useState<OpenMenuType>(null);
   const [now, setNow] = useState(() => new Date());
+  const [themeRevision, setThemeRevision] = useState(0);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   const quickMenuRef = useRef<HTMLDivElement | null>(null);
@@ -79,6 +85,16 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
       setNow(new Date());
     }, 1000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const handleThemeUpdate = () => {
+      setThemeRevision((prev) => prev + 1);
+    };
+    window.addEventListener(THEME_CONFIG_CHANGE_EVENT, handleThemeUpdate);
+    return () => {
+      window.removeEventListener(THEME_CONFIG_CHANGE_EVENT, handleThemeUpdate);
+    };
   }, []);
 
   useEffect(() => {
@@ -112,17 +128,26 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
         activeModule,
         stWorkSubTab,
         dashboardSubTab,
-        employeesViewMode
+        employeesViewMode,
+        settingsSubTab
       ),
-    [activeModule, stWorkSubTab, dashboardSubTab, employeesViewMode]
+    [activeModule, stWorkSubTab, dashboardSubTab, employeesViewMode, settingsSubTab]
   );
 
   const quickActions = useMemo(
     () => getQuickCreateActions(isAdmin),
     [isAdmin]
   );
-  const formattedDate = useMemo(() => formatTopBarDate(now), [now]);
-  const formattedTime = useMemo(() => formatTopBarTimeWithSeconds(now), [now]);
+  const formattedDate = useMemo(
+    () => formatTopBarDate(now),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [now, themeRevision]
+  );
+  const formattedTime = useMemo(
+    () => formatTopBarTimeWithSeconds(now),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [now, themeRevision]
+  );
 
   const matchedAvatarUrl = useMemo(
     () => getMatchedEmployeeAvatarUrl(currentUser, employees),
@@ -152,7 +177,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
       data-testid="app-top-bar"
       className="no-print relative z-50 h-12 w-full bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-3 shrink-0"
     >
-      {/* Left: Fixed Trang chủ > [Tab con] Breadcrumb */}
+      {/* Left: Breadcrumb */}
       <nav
         aria-label="Đường dẫn trang hiện tại"
         data-testid="topbar-breadcrumb"
@@ -182,7 +207,11 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
                   data-testid="topbar-breadcrumb-middle"
                   onClick={() => {
                     setOpenMenu(null);
-                    onNavigate?.('employees', undefined, undefined, 'list');
+                    if (activeModule === 'settings') {
+                      onNavigate?.('settings', undefined, undefined, undefined, 'company_info');
+                    } else {
+                      onNavigate?.('employees', undefined, undefined, 'list');
+                    }
                   }}
                   className="inline-flex items-center text-xs font-medium text-slate-500 hover:text-[#14539E] px-1.5 py-1 rounded-md hover:bg-slate-100/80 transition-colors shrink-0 whitespace-nowrap cursor-pointer"
                 >

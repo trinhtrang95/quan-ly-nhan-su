@@ -64,7 +64,8 @@ import { StNewProductProgressImportModal } from './StNewProductProgressImportMod
 import { StNewProductQuickCreateModal } from './StNewProductQuickCreateModal';
 import { StNewProductsKanbanBoard } from './StNewProductsKanbanBoard';
 import { StVerificationModal } from './StVerificationModal';
-import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import { paginateItems } from '../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../hooks/useConfiguredPageSize';
 import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
@@ -174,7 +175,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     useState<StNewProductSortMode>('process_erp_desc');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Modal A: Compact Mini Progress Modal (st_new_product_status)

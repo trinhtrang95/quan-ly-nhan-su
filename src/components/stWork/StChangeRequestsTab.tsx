@@ -46,7 +46,8 @@ import {
   StChangeRequestQuickAttachModal,
   StChangeRequestStatusModal,
 } from './StChangeRequestModals';
-import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import { paginateItems } from '../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../hooks/useConfiguredPageSize';
 import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
@@ -91,7 +92,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
     useState<StChangeRequestSortMode>('received_desc');
   const [isSortMenuOpen, setIsSortMenuOpen] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Modals

@@ -1,5 +1,6 @@
 import { getCompanyWeeksOfYear } from './departmentKpiLogic';
 import { addDaysToIsoDate } from './workScheduleLogic';
+import { loadSavedThemeConfig } from './themeManager';
 
 export type StWorkSubTab =
   | 'overview'
@@ -439,28 +440,35 @@ export function toIsoDateOnly(input?: string | null): string {
 export function formatStDateVN(input?: string | null): string {
   const iso = toIsoDateOnly(input);
   if (!iso) return '—';
+  const { dateFormat } = loadSavedThemeConfig();
+  if (dateFormat === 'YYYY-MM-DD') {
+    return iso;
+  }
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;
 }
 
 export function formatNumberVN(num: number): string {
   if (!Number.isFinite(num)) return '0';
-  return new Intl.NumberFormat('vi-VN', {
-    maximumFractionDigits: 2,
+  const { numberLocale, decimalPlaces } = loadSavedThemeConfig();
+  return new Intl.NumberFormat(numberLocale, {
+    maximumFractionDigits: decimalPlaces,
   }).format(num);
 }
 
 export function formatUnitPrice(
   amount?: number | null,
-  currency: string = 'VND'
+  currency?: string
 ): string {
   if (amount === null || amount === undefined || Number.isNaN(amount)) {
     return '—';
   }
-  const formatted = new Intl.NumberFormat('vi-VN', {
-    maximumFractionDigits: 4,
+  const { numberLocale, decimalPlaces, currency: defaultCurrency } =
+    loadSavedThemeConfig();
+  const formatted = new Intl.NumberFormat(numberLocale, {
+    maximumFractionDigits: Math.max(decimalPlaces, 4),
   }).format(amount);
-  return `${formatted} ${currency || 'VND'}`;
+  return `${formatted} ${currency || defaultCurrency || 'VND'}`;
 }
 
 function daysInMonth(year: number, month: number): number {

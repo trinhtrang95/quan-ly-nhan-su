@@ -5,6 +5,12 @@ import {
   UserAccount,
 } from '../types/hr';
 import { StWorkSubTab } from './stWorkLogic';
+import { SettingsSubTabId } from './routeManager';
+import {
+  DateFormatMode,
+  loadSavedThemeConfig,
+  TimeFormatMode,
+} from './themeManager';
 
 export type TopBarActiveModule = BaseActiveModule | 'overtime';
 
@@ -128,11 +134,18 @@ const DASHBOARD_SUBTAB_LABELS: Record<DashboardSubTab, string> = {
   department_kpi: 'KPI Bộ phận',
 };
 
+export const SETTINGS_SUBTAB_LABELS: Record<SettingsSubTabId, string> = {
+  company_info: 'Thông tin công ty',
+  security_config: 'Bảo mật và cấu hình',
+  appearance: 'Giao diện & Hiển thị',
+};
+
 export function getBreadcrumbForState(
   activeModule: TopBarActiveModule,
   stWorkSubTab: StWorkSubTab = 'overview',
   dashboardSubTab: DashboardSubTab = 'overview',
-  employeesViewMode: 'list' | 'org_chart' = 'list'
+  employeesViewMode: 'list' | 'org_chart' = 'list',
+  settingsSubTab: SettingsSubTabId = 'company_info'
 ): BreadcrumbTrail {
   switch (activeModule) {
     case 'dashboard':
@@ -172,7 +185,11 @@ export function getBreadcrumbForState(
         current: ST_SUBTAB_LABELS[stWorkSubTab] || 'Tổng quan ST',
       };
     case 'settings':
-      return { parent: 'Trang chủ', current: 'Hệ thống / Cài đặt' };
+      return {
+        parent: 'Trang chủ',
+        middle: 'Hệ thống / Cài đặt',
+        current: SETTINGS_SUBTAB_LABELS[settingsSubTab] || 'Thông tin công ty',
+      };
     default:
       return { parent: 'Trang chủ', current: null };
   }
@@ -188,31 +205,75 @@ const WEEKDAY_LABELS_SHORT = [
   'Thứ 7',
 ];
 
-export function formatTopBarDate(date: Date): string {
-  const dayLabel = WEEKDAY_LABELS_SHORT[date.getDay()] || 'Thứ 2';
+export function formatTopBarDate(
+  date: Date,
+  options?: { dateFormat?: DateFormatMode; showWeekday?: boolean }
+): string {
+  const cfg = loadSavedThemeConfig();
+  const dateFormat = options?.dateFormat ?? cfg.dateFormat;
+  const showWeekday = options?.showWeekday ?? cfg.showWeekdayOnTopBar;
+
   const dd = String(date.getDate()).padStart(2, '0');
   const mm = String(date.getMonth() + 1).padStart(2, '0');
   const yyyy = date.getFullYear();
-  return `${dayLabel}, ${dd}/${mm}/${yyyy}`;
+  const datePart =
+    dateFormat === 'YYYY-MM-DD' ? `${yyyy}-${mm}-${dd}` : `${dd}/${mm}/${yyyy}`;
+
+  if (!showWeekday) {
+    return datePart;
+  }
+  const dayLabel = WEEKDAY_LABELS_SHORT[date.getDay()] || 'Thứ 2';
+  return `${dayLabel}, ${datePart}`;
 }
 
-export function formatTopBarTimeWithSeconds(date: Date): string {
-  const hh = String(date.getHours()).padStart(2, '0');
+export function formatTopBarTimeWithSeconds(
+  date: Date,
+  options?: { timeFormat?: TimeFormatMode }
+): string {
+  const cfg = loadSavedThemeConfig();
+  const timeFormat = options?.timeFormat ?? cfg.timeFormat;
+  const hours24 = date.getHours();
   const min = String(date.getMinutes()).padStart(2, '0');
   const sec = String(date.getSeconds()).padStart(2, '0');
+
+  if (timeFormat === '12h') {
+    const suffix = hours24 >= 12 ? 'PM' : 'AM';
+    const h12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+    return `${String(h12).padStart(2, '0')}:${min}:${sec} ${suffix}`;
+  }
+
+  const hh = String(hours24).padStart(2, '0');
   return `${hh}:${min}:${sec}`;
 }
 
-export function formatTopBarDateTime(date: Date): string {
-  const hh = String(date.getHours()).padStart(2, '0');
+export function formatTopBarDateTime(
+  date: Date,
+  options?: {
+    dateFormat?: DateFormatMode;
+    timeFormat?: TimeFormatMode;
+    showWeekday?: boolean;
+  }
+): string {
+  const cfg = loadSavedThemeConfig();
+  const timeFormat = options?.timeFormat ?? cfg.timeFormat;
+  const hours24 = date.getHours();
   const min = String(date.getMinutes()).padStart(2, '0');
-  return `${formatTopBarDate(date)} • ${hh}:${min}`;
+
+  if (timeFormat === '12h') {
+    const suffix = hours24 >= 12 ? 'PM' : 'AM';
+    const h12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+    return `${formatTopBarDate(date, options)} • ${String(h12).padStart(2, '0')}:${min} ${suffix}`;
+  }
+
+  const hh = String(hours24).padStart(2, '0');
+  return `${formatTopBarDate(date, options)} • ${hh}:${min}`;
 }
 
 export interface BreadcrumbTarget {
   module: TopBarActiveModule;
   stWorkSubTab?: StWorkSubTab;
   dashboardSubTab?: DashboardSubTab;
+  settingsSubTab?: SettingsSubTabId;
 }
 
 export interface BreadcrumbSiblingItem {
@@ -221,6 +282,7 @@ export interface BreadcrumbSiblingItem {
   module: TopBarActiveModule;
   stWorkSubTab?: StWorkSubTab;
   dashboardSubTab?: DashboardSubTab;
+  settingsSubTab?: SettingsSubTabId;
   isActive: boolean;
 }
 
@@ -275,10 +337,25 @@ const ST_SIBLING_ITEMS: Array<{
   { id: 'reports', label: 'Báo cáo ST', stWorkSubTab: 'reports' },
 ];
 
+const SETTINGS_SIBLING_ITEMS: Array<{
+  id: string;
+  label: string;
+  settingsSubTab: SettingsSubTabId;
+}> = [
+  { id: 'company_info', label: 'Thông tin công ty', settingsSubTab: 'company_info' },
+  {
+    id: 'security_config',
+    label: 'Bảo mật và cấu hình',
+    settingsSubTab: 'security_config',
+  },
+  { id: 'appearance', label: 'Giao diện & Hiển thị', settingsSubTab: 'appearance' },
+];
+
 export function getBreadcrumbNavigation(
   activeModule: TopBarActiveModule,
   stWorkSubTab: StWorkSubTab = 'overview',
-  dashboardSubTab: DashboardSubTab = 'overview'
+  dashboardSubTab: DashboardSubTab = 'overview',
+  settingsSubTab: SettingsSubTabId = 'company_info'
 ): BreadcrumbNavigationConfig {
   if (
     activeModule === 'org_chart' ||
@@ -316,8 +393,14 @@ export function getBreadcrumbNavigation(
 
   if (activeModule === 'settings') {
     return {
-      parentTarget: { module: 'settings' },
-      siblings: [],
+      parentTarget: { module: 'settings', settingsSubTab: 'company_info' },
+      siblings: SETTINGS_SIBLING_ITEMS.map((item) => ({
+        id: item.id,
+        label: item.label,
+        module: 'settings',
+        settingsSubTab: item.settingsSubTab,
+        isActive: item.settingsSubTab === settingsSubTab,
+      })),
     };
   }
 

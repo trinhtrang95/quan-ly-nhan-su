@@ -6,9 +6,11 @@ import {
   Eye,
   EyeOff,
   HardDrive,
+  HelpCircle,
   Loader2,
   RotateCcw,
   Save,
+  X,
 } from 'lucide-react';
 import {
   EffectiveR2StorageConfig,
@@ -36,6 +38,7 @@ export const R2StorageSettingsTab: React.FC<R2StorageSettingsTabProps> = ({
   const [effectiveConfig, setEffectiveConfig] =
     useState<EffectiveR2StorageConfig>(() => getEffectiveR2ConfigSync());
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [showEndpointHelp, setShowEndpointHelp] = useState<boolean>(false);
 
   const envConfig = getEnvR2StorageConfig();
   const hasEnvDefaults = Boolean(envConfig.workerUrl && envConfig.uploadToken);
@@ -158,6 +161,65 @@ export const R2StorageSettingsTab: React.FC<R2StorageSettingsTabProps> = ({
               <Database className="w-3 h-3" />
               <span>{storageSource === 'supabase' ? 'Supabase' : 'Cục bộ'}</span>
             </span>
+
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="r2-endpoint-help-btn"
+                aria-label="Hướng dẫn chuẩn giao tiếp Cloudflare R2 Worker Endpoint"
+                aria-expanded={showEndpointHelp}
+                onClick={() => setShowEndpointHelp((prev) => !prev)}
+                className={`w-7 h-7 rounded-full border flex items-center justify-center transition-colors cursor-pointer ${
+                  showEndpointHelp
+                    ? 'bg-[#14539E] text-white border-[#14539E]'
+                    : 'bg-slate-50 text-slate-500 border-slate-200 hover:text-[#14539E] hover:border-blue-200 hover:bg-blue-50'
+                }`}
+                title="Chuẩn giao tiếp Cloudflare R2 Worker Endpoint"
+              >
+                <HelpCircle className="w-4 h-4" />
+              </button>
+
+              {showEndpointHelp && (
+                <div
+                  role="dialog"
+                  aria-label="Chuẩn giao tiếp Cloudflare R2 Worker Endpoint"
+                  className="absolute right-0 mt-2 w-80 sm:w-96 z-30 p-3.5 rounded-xl bg-white border border-slate-200 shadow-xl text-xs text-slate-600 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                    <span className="font-bold text-slate-800">
+                      Chuẩn giao tiếp Cloudflare R2 Worker Endpoint
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowEndpointHelp(false)}
+                      aria-label="Đóng hướng dẫn"
+                      className="p-0.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="leading-relaxed">
+                    Hệ thống gửi yêu cầu{' '}
+                    <code className="font-mono text-[11px] bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 text-slate-800">
+                      POST
+                    </code>{' '}
+                    dạng{' '}
+                    <code className="font-mono text-[11px] bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 text-slate-800">
+                      FormData (file, folder)
+                    </code>{' '}
+                    kèm header{' '}
+                    <code className="font-mono text-[11px] bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 text-[#14539E]">
+                      X-Upload-Token
+                    </code>
+                    . Worker lưu object vào bucket R2 và trả về JSON{' '}
+                    <code className="font-mono text-[11px] bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200 text-emerald-700">
+                      {'{ "url": "https://...r2.dev/..." }'}
+                    </code>
+                    .
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -271,32 +333,6 @@ export const R2StorageSettingsTab: React.FC<R2StorageSettingsTabProps> = ({
             </div>
           </div>
         </form>
-
-        {/* Compact Worker Contract Reference */}
-        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600 space-y-1.5">
-          <div className="font-bold text-slate-800">
-            Chuẩn giao tiếp Cloudflare R2 Worker Endpoint
-          </div>
-          <p className="leading-relaxed">
-            Hệ thống gửi yêu cầu{' '}
-            <code className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-800">
-              POST
-            </code>{' '}
-            dạng{' '}
-            <code className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200 text-slate-800">
-              FormData (file, folder)
-            </code>{' '}
-            kèm header{' '}
-            <code className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200 text-[#14539E]">
-              X-Upload-Token
-            </code>
-            . Worker lưu object vào bucket R2 và trả về JSON{' '}
-            <code className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200 text-emerald-700">
-              {'{ "url": "https://...r2.dev/..." }'}
-            </code>
-            .
-          </p>
-        </div>
       </div>
     </section>
   );

@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Building2,
   Check,
   FileSpreadsheet,
   Image as ImageIcon,
+  Layers,
   Loader2,
   Maximize2,
+  Package,
   PackageOpen,
   Pencil,
   Plus,
@@ -14,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { StProductImportModal } from './StProductImportModal';
+import { StGeneralSetupTab } from './StGeneralSetupTab';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
   formatNumberVN,
@@ -30,12 +34,16 @@ import {
   updateStProduct,
   uploadImageToHrBucket,
 } from '../../services/stWorkService';
-import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import { paginateItems } from '../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../hooks/useConfiguredPageSize';
 import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
   PRIMARY_ADD_BTN_CLASS,
 } from '../common/DataTableCardShell';
+import { ViewModeSwitcherBar } from '../common/ViewModeSwitcherBar';
+
+type CatalogSubView = 'catalog' | 'lines' | 'customers';
 
 export interface StProductCatalogTabProps {
   lines: StLine[];
@@ -59,12 +67,15 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   onRefresh,
   onShowToast,
 }) => {
+  const [catalogSubView, setCatalogSubView] =
+    useState<CatalogSubView>('catalog');
+
   // Filter & search
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [lineFilter, setLineFilter] = useState<string>('ALL');
   const [customerFilter, setCustomerFilter] = useState<string>('ALL');
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
 
   // Create product modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
@@ -376,6 +387,55 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <ViewModeSwitcherBar<CatalogSubView>
+        dataTestId="st-catalog-subview-switcher"
+        ariaLabel="Danh mục sản phẩm, Line sản xuất và Khách hàng ST"
+        activeId={catalogSubView}
+        onChange={setCatalogSubView}
+        items={[
+          {
+            id: 'catalog',
+            label: 'Danh mục sản phẩm',
+            icon: <Package className="w-3.5 h-3.5" />,
+            count: products.length,
+            testId: 'st-catalog-subview-catalog',
+          },
+          {
+            id: 'lines',
+            label: 'Line sản xuất',
+            icon: <Layers className="w-3.5 h-3.5" />,
+            count: lines.length,
+            testId: 'st-catalog-subview-lines',
+          },
+          {
+            id: 'customers',
+            label: 'Khách hàng',
+            icon: <Building2 className="w-3.5 h-3.5" />,
+            count: customers.length,
+            testId: 'st-catalog-subview-customers',
+          },
+        ]}
+      />
+
+      {catalogSubView === 'lines' ? (
+        <StGeneralSetupTab
+          forcedMode="lines"
+          lines={lines}
+          customers={customers}
+          isLoading={isLoading}
+          onRefresh={onRefresh}
+          onShowToast={onShowToast}
+        />
+      ) : catalogSubView === 'customers' ? (
+        <StGeneralSetupTab
+          forcedMode="customers"
+          lines={lines}
+          customers={customers}
+          isLoading={isLoading}
+          onRefresh={onRefresh}
+          onShowToast={onShowToast}
+        />
+      ) : (
       <DataTableCardShell
         dataTestId="st-catalog-card"
         toolbarTestId="st-catalog-toolbar"
@@ -640,6 +700,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           </table>
         )}
       </DataTableCardShell>
+      )}
 
       {/* Create New Product Modal (`st_products`) */}
       {isCreateModalOpen && (

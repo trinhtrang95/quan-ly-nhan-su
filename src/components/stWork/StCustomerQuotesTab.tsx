@@ -7,7 +7,8 @@ import {
   StCustomerQuote,
   StProduct,
 } from '../../utils/stWorkLogic';
-import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import { paginateItems } from '../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../hooks/useConfiguredPageSize';
 import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
@@ -34,7 +35,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     'ALL'
   );
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
 
   const customerNames = useMemo(() => {
     const set = new Set<string>(customers.map((c) => c.short_name).filter(Boolean));

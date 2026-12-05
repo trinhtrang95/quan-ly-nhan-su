@@ -352,4 +352,39 @@ body.density-small {
   min-height: 2.5rem !important;
 }
 
+/* ==========================================================================
+   GLOBAL TYPOGRAPHY & TABLE PREFERENCES (Chữ & Bảng)
+   ========================================================================== */
+:root {
+  --app-heading-weight: 700;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+main h1,
+main h2,
+main h3,
+main h4,
+main table thead th {
+  font-weight: var(--app-heading-weight);
+}
+
+html[data-table-border="full"] main table th,
+html[data-table-border="full"] main table td {
+  border: 1px solid #cbd5e1 !important;
+}
+
+html[data-dark-mode="true"][data-table-border="full"] main table th,
+html[data-dark-mode="true"][data-table-border="full"] main table td {
+  border-color: #26354D !important;
+}
+
+html[data-sticky-header="false"] main table thead,
+html[data-sticky-header="false"] main table thead th {
+  position: static !important;
+}
+
+
 

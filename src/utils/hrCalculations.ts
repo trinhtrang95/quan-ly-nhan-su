@@ -20,6 +20,7 @@ import {
   resolveSymbolForLeaveRecord,
 } from './attendanceSymbolsLogic';
 import { doesLeaveRecordMatchYearMonth } from './leaveFilterLogic';
+import { loadSavedThemeConfig } from './themeManager';
 
 export const LEAVE_TYPE_META: Record<
   LeaveRecordType,
@@ -66,13 +67,24 @@ export function formatDateVN(dateStr?: string | null): string {
   if (!dateStr) return '';
   const trimmed = dateStr.trim();
   if (!trimmed || trimmed === '-' || trimmed === '—') return '';
+  const { dateFormat } = loadSavedThemeConfig();
   const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
   if (isoMatch) {
-    return `${isoMatch[3].padStart(2, '0')}/${isoMatch[2].padStart(2, '0')}/${isoMatch[1]}`;
+    const yyyy = isoMatch[1];
+    const mm = isoMatch[2].padStart(2, '0');
+    const dd = isoMatch[3].padStart(2, '0');
+    return dateFormat === 'YYYY-MM-DD'
+      ? `${yyyy}-${mm}-${dd}`
+      : `${dd}/${mm}/${yyyy}`;
   }
   const dmyMatch = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (dmyMatch) {
-    return `${dmyMatch[1].padStart(2, '0')}/${dmyMatch[2].padStart(2, '0')}/${dmyMatch[3]}`;
+    const dd = dmyMatch[1].padStart(2, '0');
+    const mm = dmyMatch[2].padStart(2, '0');
+    const yyyy = dmyMatch[3];
+    return dateFormat === 'YYYY-MM-DD'
+      ? `${yyyy}-${mm}-${dd}`
+      : `${dd}/${mm}/${yyyy}`;
   }
   return trimmed;
 }

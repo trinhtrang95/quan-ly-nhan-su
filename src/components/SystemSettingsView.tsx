@@ -1,36 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Building2,
-  FolderCog,
-  Briefcase,
-  UsersRound,
-  Plus,
-  Pencil,
-  Trash2,
-  Check,
-  X,
-  ShieldCheck,
-  UserCheck,
-  Database,
+  Activity,
   AlertTriangle,
-  Upload,
+  Building,
+  Building2,
+  Database,
   Download,
   FileJson,
-  Loader2,
-  Info,
-  Copy,
-  CloudUpload,
-  Terminal,
-  MonitorDown,
-  Palette,
-  Layers,
-  Sparkles,
+  FolderCog,
   HardDrive,
+  Info,
+  Loader2,
+  Pencil,
+  Plus,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  UserCheck,
+  UsersRound,
 } from 'lucide-react';
 import { CompanyOrgStructureTab } from './settings/CompanyOrgStructureTab';
 import { AiSettingsTab } from './settings/AiSettingsTab';
 import { R2StorageSettingsTab } from './settings/R2StorageSettingsTab';
-import { StGeneralSetupTab } from './stWork/StGeneralSetupTab';
+import { SystemLogsTab } from './settings/SystemLogsTab';
+import { AppearanceSettingsTab } from './settings/AppearanceSettingsTab';
 import {
   ViewModeSwitcherBar,
   ViewModeSwitcherItem,
@@ -40,21 +34,11 @@ import {
   DepartmentGroup,
   Employee,
   HRBackupPayload,
-  LeaveAccrualMode,
-  LeavePolicyConfig,
   PositionItem,
   UserAccount,
   UserRole,
 } from '../types/hr';
-import {
-  loadLeavePolicyConfig,
-  saveLeavePolicyConfig,
-} from '../utils/hrCalculations';
-import {
-  SUPABASE_LEAVE_LOGS_SQL,
-  uploadImageToHrBucket,
-} from '../services/settingsService';
-import { usePWAInstall } from '../utils/pwaInstall';
+import { uploadImageToHrBucket } from '../services/settingsService';
 import {
   composeAddressFromParts,
   fetchCommunesForProvince,
@@ -62,26 +46,19 @@ import {
   VN_28_PROVINCES,
   VN_6_CENTRAL_CITIES,
 } from '../utils/vnAddressData';
-import {
-  applyThemeToDocument,
-  DisplayDensityMode,
-  loadSavedThemeConfig,
-  saveThemeConfig,
-  THEME_PRESETS,
-  ThemePresetId,
-} from '../utils/themeManager';
+import { SettingsSubTabId } from '../utils/routeManager';
 
-export type SettingsSubTab =
-  | 'units'
-  | 'departments'
+export type CompanyInfoViewId = 'units' | 'departments' | 'groups';
+export type SecurityConfigViewId =
   | 'accounts'
-  | 'backup'
   | 'ai_settings'
   | 'r2_storage'
-  | 'st_lines'
-  | 'st_customers';
+  | 'system_logs'
+  | 'backup';
 
 interface SystemSettingsViewProps {
+  activeTab?: SettingsSubTabId;
+
   companyUnits: CompanyUnit[];
   activeCompanyId: string;
   onSelectActiveCompany: (id: string) => void;
@@ -115,33 +92,65 @@ interface SystemSettingsViewProps {
   onDownloadBackup: () => void;
   onClearAllData: (autoBackupFirst: boolean) => Promise<void> | void;
   onRestoreFromBackupFile: (backup: HRBackupPayload) => Promise<void> | void;
-  onSyncLocalToCloud?: () => Promise<void> | void;
   onShowToast?: (message: string) => void;
 }
 
-const SUB_TABS: {
-  id: SettingsSubTab;
-  label: string;
-  icon: React.FC<{ className?: string }>;
-}[] = [
-  { id: 'units', label: 'Đơn vị / Chi nhánh', icon: Building2 },
-  { id: 'departments', label: 'Bộ phận & Nhóm', icon: FolderCog },
-  { id: 'accounts', label: 'Tài khoản & Phân quyền', icon: UsersRound },
-  { id: 'backup', label: 'Quản trị & Sao lưu Dữ liệu', icon: Database },
-  { id: 'ai_settings', label: 'Cài đặt AI', icon: Sparkles },
-  { id: 'r2_storage', label: 'Lưu trữ ảnh R2', icon: HardDrive },
+const COMPANY_INFO_VIEWS: ViewModeSwitcherItem<CompanyInfoViewId>[] = [
+  {
+    id: 'units',
+    label: 'Đơn vị / Chi nhánh',
+    icon: <Building2 className="w-3.5 h-3.5" />,
+    testId: 'settings-company-view-units',
+  },
+  {
+    id: 'departments',
+    label: 'Bộ phận',
+    icon: <Building className="w-3.5 h-3.5" />,
+    testId: 'settings-company-view-departments',
+  },
+  {
+    id: 'groups',
+    label: 'Nhóm',
+    icon: <FolderCog className="w-3.5 h-3.5" />,
+    testId: 'settings-company-view-groups',
+  },
 ];
 
-const ST_SETTINGS_TABS: {
-  id: SettingsSubTab;
-  label: string;
-  icon: React.FC<{ className?: string }>;
-}[] = [
-  { id: 'st_lines', label: 'Line sản xuất', icon: Layers },
-  { id: 'st_customers', label: 'Khách hàng', icon: Briefcase },
+const SECURITY_CONFIG_VIEWS: ViewModeSwitcherItem<SecurityConfigViewId>[] = [
+  {
+    id: 'accounts',
+    label: 'Tài khoản / Phân quyền',
+    icon: <UsersRound className="w-3.5 h-3.5" />,
+    testId: 'settings-security-view-accounts',
+  },
+  {
+    id: 'ai_settings',
+    label: 'Cài đặt AI',
+    icon: <Sparkles className="w-3.5 h-3.5" />,
+    testId: 'settings-security-view-ai',
+  },
+  {
+    id: 'r2_storage',
+    label: 'Lưu trữ ảnh R2',
+    icon: <HardDrive className="w-3.5 h-3.5" />,
+    testId: 'settings-security-view-r2',
+  },
+  {
+    id: 'system_logs',
+    label: 'Nhật ký hệ thống',
+    icon: <Activity className="w-3.5 h-3.5" />,
+    testId: 'settings-security-view-logs',
+  },
+  {
+    id: 'backup',
+    label: 'Quản trị và sao lưu',
+    icon: <Database className="w-3.5 h-3.5" />,
+    testId: 'settings-security-view-backup',
+  },
 ];
 
 export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
+  activeTab = 'company_info',
   companyUnits,
   activeCompanyId,
   onSelectActiveCompany,
@@ -172,97 +181,15 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   onDownloadBackup,
   onClearAllData,
   onRestoreFromBackupFile,
-  onSyncLocalToCloud,
   onShowToast,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<SettingsSubTab>('units');
-  const [isSqlModalOpen, setIsSqlModalOpen] = useState(false);
-  const [sqlCopied, setSqlCopied] = useState(false);
-  const { isInstalled, promptInstall } = usePWAInstall();
-  const [showInstallGuide, setShowInstallGuide] = useState(false);
-
-  // Theme Customization State ("Màu giao diện" & "Mật độ dữ liệu")
-  const [themeConfig, setThemeConfig] = useState(() => loadSavedThemeConfig());
-
-  // Leave Accrual Policy State ("Quy tắc cấp phép" & "Cho phép dồn phép năm cũ")
-  const [leavePolicy, setLeavePolicy] = useState<LeavePolicyConfig>(() =>
-    loadLeavePolicyConfig()
-  );
-
-  const handleSelectAccrualMode = (accrualMode: LeaveAccrualMode) => {
-    const nextPolicy: LeavePolicyConfig = {
-      ...leavePolicy,
-      accrualMode,
-    };
-    setLeavePolicy(nextPolicy);
-    saveLeavePolicyConfig(nextPolicy);
-  };
-
-  const handleToggleCarryOver = (allowCarryOver: boolean) => {
-    const nextPolicy: LeavePolicyConfig = {
-      ...leavePolicy,
-      allowCarryOver,
-    };
-    setLeavePolicy(nextPolicy);
-    saveLeavePolicyConfig(nextPolicy);
-  };
-
-  const handleSelectThemePreset = (presetId: ThemePresetId) => {
-    const nextConfig = {
-      ...themeConfig,
-      preset: presetId,
-    };
-    setThemeConfig(nextConfig);
-    saveThemeConfig(nextConfig);
-    applyThemeToDocument(nextConfig);
-  };
-
-  const handleToggleAutoDark = (checked: boolean) => {
-    const nextConfig = {
-      ...themeConfig,
-      autoDark: checked,
-    };
-    setThemeConfig(nextConfig);
-    saveThemeConfig(nextConfig);
-    applyThemeToDocument(nextConfig);
-  };
-
-  const handleSelectDensityMode = (density: DisplayDensityMode) => {
-    const nextConfig = {
-      ...themeConfig,
-      density,
-    };
-    setThemeConfig(nextConfig);
-    saveThemeConfig(nextConfig);
-    applyThemeToDocument(nextConfig);
-  };
-
-  const handleInstallAppClick = async () => {
-    const outcome = await promptInstall();
-    if (outcome === 'unavailable') {
-      setShowInstallGuide(true);
-    }
-  };
-
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(SUPABASE_LEAVE_LOGS_SQL);
-      setSqlCopied(true);
-      setTimeout(() => setSqlCopied(false), 2500);
-    } catch {
-      const textarea = document.createElement('textarea');
-      textarea.value = SUPABASE_LEAVE_LOGS_SQL;
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand('copy');
-      document.body.removeChild(textarea);
-      setSqlCopied(true);
-      setTimeout(() => setSqlCopied(false), 2500);
-    }
-  };
+  const [companyInfoView, setCompanyInfoView] =
+    useState<CompanyInfoViewId>('units');
+  const [securityConfigView, setSecurityConfigView] =
+    useState<SecurityConfigViewId>('accounts');
 
   // =========================================================================
-  // TAB 1 STATE: COMPANY UNITS (Ảnh Logo, Tên Đơn vị, Địa chỉ, Số điện thoại)
+  // VIEW 1 STATE: COMPANY UNITS (Ảnh Logo, Tên Đơn vị, Địa chỉ, Số điện thoại)
   // =========================================================================
   const [editingCompId, setEditingCompId] = useState<string | null>(null);
   const [compName, setCompName] = useState('');
@@ -270,7 +197,9 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   const [compProvince, setCompProvince] = useState('');
   const [compCommune, setCompCommune] = useState('');
   const [compAddress, setCompAddress] = useState('');
-  const [compCommuneSuggestions, setCompCommuneSuggestions] = useState<string[]>([]);
+  const [compCommuneSuggestions, setCompCommuneSuggestions] = useState<string[]>(
+    []
+  );
   const [compPhone, setCompPhone] = useState('');
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
 
@@ -299,9 +228,8 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   }, [compProvince]);
 
   // =========================================================================
-  // TAB 3 STATE: USER ACCOUNTS (Bound to existing Employees)
+  // ACCOUNTS STATE (Bound to existing Employees)
   // =========================================================================
-  // Filter employees who do NOT yet have an account in `accounts`
   const unassignedEmployees = allEmployees.filter(
     (emp) =>
       !accounts.some(
@@ -313,7 +241,6 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   const [accPassword, setAccPassword] = useState('123');
   const [accRole, setAccRole] = useState<UserRole>('user');
 
-  // Keep selectedEmpIdForAcc synced with the first available unassigned employee
   useEffect(() => {
     if (unassignedEmployees.length > 0) {
       const stillValid = unassignedEmployees.some(
@@ -332,7 +259,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   );
 
   // =========================================================================
-  // TAB 4 STATE: BACKUP, CLEAR ALL (WITH AUTO-BACKUP), RESTORE FROM .JSON
+  // BACKUP, CLEAR ALL (WITH AUTO-BACKUP), RESTORE FROM .JSON
   // =========================================================================
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [autoBackupBeforeClear, setAutoBackupBeforeClear] = useState(true);
@@ -340,7 +267,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // =========================================================================
-  // HANDLERS FOR TAB 1 (COMPANY UNITS)
+  // HANDLERS FOR COMPANY UNITS
   // =========================================================================
   const handleLogoFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -440,7 +367,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   };
 
   // =========================================================================
-  // HANDLERS FOR TAB 3 (USER ACCOUNTS FROM EMPLOYEES)
+  // HANDLERS FOR USER ACCOUNTS
   // =========================================================================
   const handleCreateAccountSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -460,7 +387,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   };
 
   // =========================================================================
-  // HANDLERS FOR TAB 4 (BACKUP .JSON FILE UPLOAD)
+  // HANDLERS FOR BACKUP .JSON FILE UPLOAD
   // =========================================================================
   const handleBackupFileSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -492,797 +419,676 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
     }
   };
 
-  const switcherItems: ViewModeSwitcherItem<SettingsSubTab>[] = [
-    ...SUB_TABS.map((tab) => {
-      const Icon = tab.icon;
-      return {
-        id: tab.id,
-        label: tab.label,
-        icon: <Icon className="w-3.5 h-3.5" />,
-        testId: `settings-subtab-${tab.id}`,
-      };
-    }),
-    ...ST_SETTINGS_TABS.map((tab, idx) => {
-      const Icon = tab.icon;
-      return {
-        id: tab.id,
-        label: tab.label,
-        icon: <Icon className="w-3.5 h-3.5" />,
-        testId: `settings-subtab-${tab.id}`,
-        dividerBefore: idx === 0,
-      };
-    }),
-  ];
-
   return (
-    <div className="p-3 flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50">
-      {/* Standalone ViewModeSwitcherBar */}
-      <ViewModeSwitcherBar
-        items={switcherItems}
-        activeId={activeSubTab}
-        onChange={setActiveSubTab}
-        ariaLabel="Các mục cài đặt hệ thống"
-        dataTestId="settings-subtabs-switcher"
-      />
+    <div
+      data-testid={`settings-tab-${activeTab}`}
+      className="p-3 flex flex-col w-full h-full flex-1 min-h-0 overflow-hidden bg-slate-50"
+    >
+      {/* Top ViewModeSwitcherBar for Tab 1 (Thông tin công ty) & Tab 2 (Bảo mật và cấu hình) */}
+      {activeTab === 'company_info' && (
+        <ViewModeSwitcherBar
+          items={COMPANY_INFO_VIEWS}
+          activeId={companyInfoView}
+          onChange={setCompanyInfoView}
+          ariaLabel="Các mục thông tin công ty"
+          dataTestId="settings-company-info-switcher"
+        />
+      )}
 
-      {/* Scrollable Settings Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto space-y-3">
-        {/* Thẻ Cấu hình Ứng dụng Desktop / Mobile (PWA), Màu giao diện & Công cụ Đồng bộ Cloud */}
-        {activeSubTab !== 'ai_settings' && activeSubTab !== 'r2_storage' && (
-          <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-4">
-          <div className="space-y-3">
-          {/* KHỐI "GIAO DIỆN & HIỂN THỊ" (APPEARANCE: MÀU GIAO DIỆN + MẬT ĐỘ DỮ LIỆU) */}
-          <div
-            data-testid="theme-customization-card"
-            className="p-4 rounded-xl bg-slate-50/90 border border-slate-200/80 space-y-4"
+      {activeTab === 'security_config' && (
+        <ViewModeSwitcherBar
+          items={SECURITY_CONFIG_VIEWS}
+          activeId={securityConfigView}
+          onChange={setSecurityConfigView}
+          ariaLabel="Các mục bảo mật và cấu hình"
+          dataTestId="settings-security-config-switcher"
+        />
+      )}
+
+      {/* Scrollable Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto space-y-3 flex flex-col">
+        {/* ===================================================================
+            TAB 1: THÔNG TIN CÔNG TY
+        =================================================================== */}
+        {activeTab === 'company_info' && companyInfoView === 'units' && (
+          <section
+            aria-label="Quản lý Đơn vị và Chi nhánh công ty"
+            className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
           >
-            {/* Header Khối: Giao diện & Hiển thị */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2.5 border-b border-slate-200/70">
-              <div className="flex items-center gap-2">
-                <Palette className="w-4 h-4 text-[#0D9488] shrink-0" />
-                <span className="text-xs sm:text-sm font-extrabold text-slate-900">
-                  Giao diện &amp; Hiển thị (Appearance)
-                </span>
-                <span className="text-[11px] text-slate-500">
-                  (Tùy chỉnh màu sắc chủ đạo và mật độ hiển thị dữ liệu toàn hệ thống)
-                </span>
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#14539E]">
+                <Building2 className="w-5 h-5" />
               </div>
-
-              {/* Checkbox: Theo máy: tự chuyển nền tối khi máy để chế độ tối */}
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={themeConfig.autoDark}
-                  onChange={(e) => handleToggleAutoDark(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded accent-[#0D9488] cursor-pointer"
-                />
-                <span>Theo máy: tự chuyển nền tối khi máy để chế độ tối</span>
-              </label>
-            </div>
-
-            {/* Mục 1: Mật độ dữ liệu (Data Density) - 3 Tùy chọn */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">
-                  Mật độ dữ liệu (Data Density)
-                </span>
-                <span className="text-[11px] font-medium text-slate-500">
-                  Đang dùng:{' '}
-                  <strong className="text-[#14539E]">
-                    {themeConfig.density === 'large'
-                      ? 'Rộng rãi (14px)'
-                      : themeConfig.density === 'small'
-                      ? 'Thu gọn (10px)'
-                      : 'Tiêu chuẩn (12px) - [MẶC ĐỊNH]'}
-                  </strong>
-                </span>
-              </div>
-
-              <div
-                role="radiogroup"
-                aria-label="Mật độ dữ liệu (Data Density)"
-                className="grid grid-cols-1 md:grid-cols-3 gap-3"
-              >
-                {/* Tùy chọn 1: Rộng rãi (14px) */}
-                <label
-                  data-testid="density-option-large"
-                  onClick={() => handleSelectDensityMode('large')}
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none ${
-                    themeConfig.density === 'large'
-                      ? 'bg-white border-2 border-[#14539E] shadow-sm'
-                      : 'bg-white/80 border-slate-200 hover:bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="display-density-mode"
-                    value="large"
-                    checked={themeConfig.density === 'large'}
-                    onChange={() => handleSelectDensityMode('large')}
-                    className="mt-0.5 w-4 h-4 accent-[#14539E] cursor-pointer shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-800">
-                        Rộng rãi (14px)
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-mono font-semibold">
-                        text-sm
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                      Font Base <code className="font-mono text-slate-700">text-sm</code>, padding/margins tiêu chuẩn.
-                    </p>
-                  </div>
-                </label>
-
-                {/* Tùy chọn 2: Tiêu chuẩn (12px) - [MẶC ĐỊNH] */}
-                <label
-                  data-testid="density-option-standard"
-                  onClick={() => handleSelectDensityMode('standard')}
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none ${
-                    themeConfig.density === 'standard'
-                      ? 'bg-white border-2 border-[#14539E] shadow-sm'
-                      : 'bg-white/80 border-slate-200 hover:bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="display-density-mode"
-                    value="standard"
-                    checked={themeConfig.density === 'standard'}
-                    onChange={() => handleSelectDensityMode('standard')}
-                    className="mt-0.5 w-4 h-4 accent-[#14539E] cursor-pointer shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-800">
-                        Tiêu chuẩn (12px)
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-blue-100 text-[#14539E] text-[10px] font-bold">
-                        MẶC ĐỊNH
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                      Font Base <code className="font-mono text-slate-700">text-xs</code>, padding gọn gàng (Chuẩn ERP cao cấp).
-                    </p>
-                  </div>
-                </label>
-
-                {/* Tùy chọn 3: Thu gọn (10px) */}
-                <label
-                  data-testid="density-option-small"
-                  onClick={() => handleSelectDensityMode('small')}
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none ${
-                    themeConfig.density === 'small'
-                      ? 'bg-white border-2 border-[#14539E] shadow-sm'
-                      : 'bg-white/80 border-slate-200 hover:bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="display-density-mode"
-                    value="small"
-                    checked={themeConfig.density === 'small'}
-                    onChange={() => handleSelectDensityMode('small')}
-                    className="mt-0.5 w-4 h-4 accent-[#14539E] cursor-pointer shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-800">
-                        Thu gọn (10px)
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-700 text-[10px] font-mono font-bold">
-                        text-[10px]
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                      Font Base <code className="font-mono text-slate-700">text-[10px]</code>, ép padding bảng biểu và input xuống mức tối thiểu (VD: <code className="font-mono text-slate-700">h-7</code>, <code className="font-mono text-slate-700">px-1</code>).
-                    </p>
-                  </div>
-                </label>
-              </div>
-            </div>
-
-            {/* Mục 2: Quy tắc cấp phép & Quỹ phép (Leave Accrual Policy) */}
-            <div className="space-y-2.5 pt-2 border-t border-slate-200/70">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                <div>
-                  <span className="text-xs font-bold text-slate-800">
-                    Quy tắc cấp phép &amp; Dồn phép năm cũ (Leave Accrual)
-                  </span>
-                  <span className="text-[11px] text-slate-500 ml-1.5">
-                    (Công thức Tồn phép = [Phép tích lũy] + [Phép năm cũ dồn sang] - [Đã nghỉ])
-                  </span>
-                </div>
-
-                {/* Checkbox: Cho phép dồn phép năm cũ */}
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer select-none bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs">
-                  <input
-                    type="checkbox"
-                    data-testid="leave-policy-carryover-checkbox"
-                    checked={leavePolicy.allowCarryOver}
-                    onChange={(e) => handleToggleCarryOver(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded accent-[#14539E] cursor-pointer"
-                  />
-                  <span>Cho phép dồn phép năm cũ</span>
-                </label>
-              </div>
-
-              <div
-                role="radiogroup"
-                aria-label="Quy tắc cấp phép"
-                className="grid grid-cols-1 md:grid-cols-2 gap-3"
-              >
-                {/* Quy tắc 1: Cấp 1 lần đầu năm */}
-                <label
-                  data-testid="leave-policy-upfront"
-                  onClick={() => handleSelectAccrualMode('upfront')}
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none ${
-                    leavePolicy.accrualMode === 'upfront'
-                      ? 'bg-white border-2 border-[#14539E] shadow-sm'
-                      : 'bg-white/80 border-slate-200 hover:bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="leave-accrual-mode"
-                    value="upfront"
-                    checked={leavePolicy.accrualMode === 'upfront'}
-                    onChange={() => handleSelectAccrualMode('upfront')}
-                    className="mt-0.5 w-4 h-4 accent-[#14539E] cursor-pointer shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-slate-800">
-                      Cấp 1 lần đầu năm
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                      Cấp toàn bộ quỹ phép tiêu chuẩn (VD: 12 ngày) ngay từ đầu năm cho nhân sự.
-                    </p>
-                  </div>
-                </label>
-
-                {/* Quy tắc 2: Tích lũy theo tháng */}
-                <label
-                  data-testid="leave-policy-monthly"
-                  onClick={() => handleSelectAccrualMode('monthly')}
-                  className={`flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none ${
-                    leavePolicy.accrualMode === 'monthly'
-                      ? 'bg-white border-2 border-[#14539E] shadow-sm'
-                      : 'bg-white/80 border-slate-200 hover:bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="leave-accrual-mode"
-                    value="monthly"
-                    checked={leavePolicy.accrualMode === 'monthly'}
-                    onChange={() => handleSelectAccrualMode('monthly')}
-                    className="mt-0.5 w-4 h-4 accent-[#14539E] cursor-pointer shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-slate-800">
-                      Tích lũy theo tháng
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                      Mỗi tháng làm việc tích lũy thêm phép theo tỷ lệ (VD: 1 ngày/tháng), cộng phép tồn năm cũ (nếu bật) trừ đi số ngày đã nghỉ.
-                    </p>
-                  </div>
-                </label>
-              </div>
-            </div>
-
-            {/* Mục 3: Danh sách 8 màu chủ đạo (Theme Presets) */}
-            <div className="space-y-2 pt-2 border-t border-slate-200/70">
-              <div className="text-xs font-bold text-slate-800">
-                Màu giao diện chủ đạo
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-                {THEME_PRESETS.map((preset) => {
-                  const isSelected = themeConfig.preset === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      data-testid={`theme-preset-${preset.id}`}
-                      onClick={() => handleSelectThemePreset(preset.id)}
-                      className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                        isSelected
-                          ? 'bg-white border-2 border-[#0D9488] text-slate-900 shadow-xs'
-                          : 'bg-white/80 border-slate-200/90 text-slate-700 hover:bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-3.5 h-3.5 rounded-full shrink-0 border border-black/10"
-                          style={{ backgroundColor: preset.swatchColor }}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{preset.label}</span>
-                      </div>
-                      {isSelected && (
-                        <Check
-                          className="w-3.5 h-3.5 shrink-0"
-                          style={{ color: preset.primary }}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Thẻ Cài đặt Ứng dụng về máy (Desktop / Mobile) */}
-          <div className="p-3.5 rounded-xl bg-white border border-slate-200 text-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-sm">
-            <div className="flex items-center gap-3">
-              <img
-                src="/app-icon.svg"
-                alt="Quản lý nhân sự"
-                className="w-10 h-10 rounded-xl border border-slate-200 shrink-0 shadow-xs"
-              />
               <div>
-                <div className="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-2">
-                  <span>Ứng dụng Quản lý Nhân sự độc lập (Standalone App)</span>
-                  {isInstalled && (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
-                      Đã cài đặt
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Cài đặt trực tiếp ra ngoài màn hình Desktop (Windows / Mac) và thanh Taskbar hoặc màn hình chính Điện thoại để sử dụng nhanh như phần mềm độc lập.
+                <h3 className="text-sm font-bold text-slate-900">
+                  Quản lý Đơn vị / Chi nhánh Công ty ({companyUnits.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Tải ảnh Logo và cập nhật thông tin Đơn vị để đồng bộ lên Sidebar và Top Banner Header
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleInstallAppClick}
-              data-testid="pwa-install-btn"
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-bold shadow-sm transition-all shrink-0 cursor-pointer"
+            <form
+              onSubmit={handleAddOrUpdateCompanySubmit}
+              className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-4"
             >
-              <MonitorDown className="w-4 h-4 shrink-0" />
-              <span>💻 Cài đặt App về máy (Desktop / Mobile)</span>
-            </button>
-          </div>
+              <div className="text-xs font-bold text-slate-800">
+                Thêm Đơn vị / Chi nhánh Công ty mới
+              </div>
 
-          {/* Thanh công cụ Đồng bộ Cloud & Lấy mã SQL bảng Nghỉ phép */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="text-xs text-slate-600 flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-[#14539E] shrink-0" />
-              <span>
-                Công cụ đồng bộ bảng <strong>leave_logs</strong> (Nghỉ phép &amp; Đi muộn) trên Supabase Cloud:
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {onSyncLocalToCloud && (
-                <button
-                  type="button"
-                  disabled={isProcessingData}
-                  onClick={onSyncLocalToCloud}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
-                >
-                  {isProcessingData ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <div className="md:col-span-4 flex items-center gap-3.5">
+                  {compLogoUrl ? (
+                    <img
+                      src={compLogoUrl}
+                      alt="Logo đơn vị"
+                      referrerPolicy="no-referrer"
+                      className="w-14 h-14 rounded-xl object-cover border-2 border-[#14539E] bg-white shrink-0 shadow-xs"
+                    />
                   ) : (
-                    <CloudUpload className="w-3.5 h-3.5" />
+                    <div className="w-14 h-14 rounded-xl bg-[#0F232E] border-2 border-slate-300 flex items-center justify-center text-blue-300 font-extrabold text-sm shrink-0">
+                      LOGO
+                    </div>
                   )}
-                  <span>Đồng bộ dữ liệu từ máy lên Cloud</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsSqlModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors cursor-pointer shadow-2xs"
-              >
-                <Terminal className="w-3.5 h-3.5 text-[#14539E]" />
-                <span>Lấy mã SQL chuẩn hóa Bảng Nghỉ phép</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-        )}
-
-      {/* =====================================================================
-          TAB 1: ĐƠN VỊ / CHI NHÁNH CÔNG TY
-      ===================================================================== */}
-      {activeSubTab === 'units' && (
-        <section
-          aria-label="Quản lý Đơn vị và Chi nhánh công ty"
-          className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-            <div className="w-10 h-10 rounded-xl bg-teal-50 flex items-center justify-center text-[#0D9488]">
-              <Building2 className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Quản lý Đơn vị / Chi nhánh Công ty ({companyUnits.length})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Tải ảnh Logo và cập nhật thông tin Đơn vị để đồng bộ lên Sidebar và Top Banner Header
-              </p>
-            </div>
-          </div>
-
-          {/* Add Company Form (Ảnh Logo, Tên Đơn vị, Địa chỉ, Số điện thoại) */}
-          <form
-            onSubmit={handleAddOrUpdateCompanySubmit}
-            className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-4"
-          >
-            <div className="text-xs font-bold text-slate-800">
-              Thêm Đơn vị / Chi nhánh Công ty mới
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-              {/* Logo Upload Preview */}
-              <div className="md:col-span-4 flex items-center gap-3.5">
-                {compLogoUrl ? (
-                  <img
-                    src={compLogoUrl}
-                    alt="Logo đơn vị"
-                    referrerPolicy="no-referrer"
-                    className="w-14 h-14 rounded-xl object-cover border-2 border-[#0D9488] bg-white shrink-0 shadow-xs"
-                  />
-                ) : (
-                  <div className="w-14 h-14 rounded-xl bg-[#0F232E] border-2 border-slate-300 flex items-center justify-center text-[#2DD4BF] font-extrabold text-sm shrink-0">
-                    LOGO
-                  </div>
-                )}
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-slate-700">
-                    Ảnh Logo Đơn vị
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors">
-                      {isUploadingLogo ? (
-                        <Loader2 className="w-3.5 h-3.5 text-[#0D9488] animate-spin" />
-                      ) : (
-                        <Upload className="w-3.5 h-3.5 text-[#0D9488]" />
+                  <div className="space-y-1">
+                    <div className="text-xs font-semibold text-slate-700">
+                      Ảnh Logo Đơn vị
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors">
+                        {isUploadingLogo ? (
+                          <Loader2 className="w-3.5 h-3.5 text-[#14539E] animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5 text-[#14539E]" />
+                        )}
+                        <span>
+                          {isUploadingLogo ? 'Đang tải...' : 'Chọn ảnh Logo'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={isUploadingLogo}
+                          onChange={(e) => handleLogoFileChange(e, false)}
+                          className="hidden"
+                        />
+                      </label>
+                      {compLogoUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setCompLogoUrl('')}
+                          className="text-[11px] text-red-500 hover:underline cursor-pointer"
+                        >
+                          Xóa ảnh
+                        </button>
                       )}
-                      <span>
-                        {isUploadingLogo ? 'Đang tải...' : 'Chọn ảnh Logo'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={isUploadingLogo}
-                        onChange={(e) => handleLogoFileChange(e, false)}
-                        className="hidden"
-                      />
-                    </label>
-                    {compLogoUrl && (
-                      <button
-                        type="button"
-                        onClick={() => setCompLogoUrl('')}
-                        className="text-[11px] text-red-500 hover:underline cursor-pointer"
-                      >
-                        Xóa ảnh
-                      </button>
-                    )}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Tên Đơn vị & Số điện thoại */}
-              <div className="md:col-span-5">
-                <label
-                  htmlFor="comp-name-input"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Tên Đơn vị / Chi nhánh <span className="text-red-500">*</span>
-                </label>
-                <input
-                  id="comp-name-input"
-                  type="text"
-                  required
-                  value={compName}
-                  onChange={(e) => setCompName(e.target.value)}
-                  placeholder="VD: Công ty TNHH TransOn Việt Nam"
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                />
-              </div>
+                <div className="md:col-span-5">
+                  <label
+                    htmlFor="comp-name-input"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Tên Đơn vị / Chi nhánh <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="comp-name-input"
+                    type="text"
+                    required
+                    value={compName}
+                    onChange={(e) => setCompName(e.target.value)}
+                    placeholder="VD: Công ty TNHH TransOn Việt Nam"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                  />
+                </div>
 
-              <div className="md:col-span-3">
-                <label
-                  htmlFor="comp-phone-input"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Số điện thoại
-                </label>
-                <input
-                  id="comp-phone-input"
-                  type="text"
-                  value={compPhone}
-                  onChange={(e) => setCompPhone(e.target.value)}
-                  placeholder="VD: 024 3800 0000"
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                />
-              </div>
+                <div className="md:col-span-3">
+                  <label
+                    htmlFor="comp-phone-input"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Số điện thoại
+                  </label>
+                  <input
+                    id="comp-phone-input"
+                    type="text"
+                    value={compPhone}
+                    onChange={(e) => setCompPhone(e.target.value)}
+                    placeholder="VD: 024 3800 0000"
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                  />
+                </div>
 
-              {/* Địa chỉ hành chính 2 cấp (34 Tỉnh/TP sau sáp nhập) & Nút Thêm */}
-              <div className="md:col-span-3">
-                <label
-                  htmlFor="comp-addr-province"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Tỉnh / Thành phố (34 Tỉnh/TP)
-                </label>
-                <select
-                  id="comp-addr-province"
-                  value={compProvince}
-                  onChange={(e) => setCompProvince(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                >
-                  <option value="">-- Chọn Tỉnh / Thành phố (34) --</option>
-                  <optgroup label="6 Thành phố trực thuộc Trung ương">
-                    {VN_6_CENTRAL_CITIES.map((city) => (
-                      <option key={city} value={city}>
-                        {city}
-                      </option>
+                <div className="md:col-span-3">
+                  <label
+                    htmlFor="comp-addr-province"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Tỉnh / Thành phố (34 Tỉnh/TP)
+                  </label>
+                  <select
+                    id="comp-addr-province"
+                    value={compProvince}
+                    onChange={(e) => setCompProvince(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                  >
+                    <option value="">-- Chọn Tỉnh / Thành phố (34) --</option>
+                    <optgroup label="6 Thành phố trực thuộc Trung ương">
+                      {VN_6_CENTRAL_CITIES.map((city) => (
+                        <option key={city} value={city}>
+                          {city}
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label="28 Tỉnh">
+                      {VN_28_PROVINCES.map((prov) => (
+                        <option key={prov} value={prov}>
+                          {prov}
+                        </option>
+                      ))}
+                    </optgroup>
+                  </select>
+                </div>
+
+                <div className="md:col-span-3">
+                  <label
+                    htmlFor="comp-addr-commune"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Xã / Phường / Đặc khu
+                  </label>
+                  <input
+                    id="comp-addr-commune"
+                    type="text"
+                    list="comp-commune-datalist"
+                    value={compCommune}
+                    onChange={(e) => setCompCommune(e.target.value)}
+                    placeholder={
+                      compProvince
+                        ? `Chọn/nhập Xã, Phường (${compProvince})...`
+                        : 'Chọn hoặc nhập Xã/Phường...'
+                    }
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                  />
+                  <datalist id="comp-commune-datalist">
+                    {compCommuneSuggestions.map((comm) => (
+                      <option key={comm} value={comm} />
                     ))}
-                  </optgroup>
-                  <optgroup label="28 Tỉnh">
-                    {VN_28_PROVINCES.map((prov) => (
-                      <option key={prov} value={prov}>
-                        {prov}
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-              </div>
+                  </datalist>
+                </div>
 
-              <div className="md:col-span-3">
-                <label
-                  htmlFor="comp-addr-commune"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Xã / Phường / Đặc khu
-                </label>
-                <input
-                  id="comp-addr-commune"
-                  type="text"
-                  list="comp-commune-datalist"
-                  value={compCommune}
-                  onChange={(e) => setCompCommune(e.target.value)}
-                  placeholder={
-                    compProvince
-                      ? `Chọn/nhập Xã, Phường (${compProvince})...`
-                      : 'Chọn hoặc nhập Xã/Phường...'
-                  }
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                />
-                <datalist id="comp-commune-datalist">
-                  {compCommuneSuggestions.map((comm) => (
-                    <option key={comm} value={comm} />
-                  ))}
-                </datalist>
-              </div>
+                <div className="md:col-span-3">
+                  <label
+                    htmlFor="comp-address-input"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Địa chỉ trụ sở / Chi nhánh chi tiết
+                  </label>
+                  <input
+                    id="comp-address-input"
+                    type="text"
+                    value={compAddress}
+                    onChange={(e) => setCompAddress(e.target.value)}
+                    placeholder="Số nhà, Đường, KCN, Tòa nhà..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                  />
+                </div>
 
-              <div className="md:col-span-3">
-                <label
-                  htmlFor="comp-address-input"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Địa chỉ trụ sở / Chi nhánh chi tiết
-                </label>
-                <input
-                  id="comp-address-input"
-                  type="text"
-                  value={compAddress}
-                  onChange={(e) => setCompAddress(e.target.value)}
-                  placeholder="Số nhà, Đường, KCN, Tòa nhà..."
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                />
+                <div className="md:col-span-3 flex items-end pt-4 md:pt-5">
+                  <button
+                    type="submit"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Thêm đơn vị</span>
+                  </button>
+                </div>
               </div>
+            </form>
 
-              <div className="md:col-span-3 flex items-end pt-4 md:pt-5">
-                <button
-                  type="submit"
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Thêm đơn vị</span>
-                </button>
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider">
+                    <th className="py-2.5 px-3 w-20">Ảnh Logo</th>
+                    <th className="py-2.5 px-3">Tên Đơn vị / Chi nhánh</th>
+                    <th className="py-2.5 px-3">Địa chỉ</th>
+                    <th className="py-2.5 px-3">Số điện thoại</th>
+                    <th className="py-2.5 px-3 text-center">Trạng thái chọn</th>
+                    <th className="py-2.5 px-3 text-center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70">
+                  {companyUnits.map((unit) => {
+                    const isActive = unit.id === activeCompanyId;
+                    const isInlineEditing = inlineCompId === unit.id;
+
+                    return (
+                      <tr
+                        key={unit.id}
+                        className={
+                          isActive ? 'bg-blue-50/40' : 'hover:bg-slate-50/80'
+                        }
+                      >
+                        <td className="py-2.5 px-3">
+                          {isInlineEditing ? (
+                            <div className="flex items-center gap-2">
+                              {inlineCompLogoUrl ? (
+                                <img
+                                  src={inlineCompLogoUrl}
+                                  alt={unit.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-10 h-10 rounded-lg object-cover border border-[#14539E] bg-white shrink-0"
+                                />
+                              ) : (
+                                <div className="w-10 h-10 rounded-lg bg-[#0F232E] flex items-center justify-center text-blue-300 font-bold text-[10px] shrink-0">
+                                  TS
+                                </div>
+                              )}
+                              <label className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 cursor-pointer">
+                                {isUploadingInlineLogo ? '...' : 'Đổi ảnh'}
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={isUploadingInlineLogo}
+                                  onChange={(e) => handleLogoFileChange(e, true)}
+                                  className="hidden"
+                                />
+                              </label>
+                            </div>
+                          ) : unit.logoUrl ? (
+                            <img
+                              src={unit.logoUrl}
+                              alt={unit.name}
+                              referrerPolicy="no-referrer"
+                              className="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white shadow-2xs"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-lg bg-[#0F232E] flex items-center justify-center text-blue-300 font-extrabold text-xs">
+                              TS
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 font-bold text-slate-900">
+                          {isInlineEditing ? (
+                            <input
+                              type="text"
+                              value={inlineCompName}
+                              onChange={(e) => setInlineCompName(e.target.value)}
+                              className="w-full px-2.5 py-1.5 text-xs rounded border border-[#14539E] bg-white"
+                            />
+                          ) : (
+                            unit.name
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 text-slate-600">
+                          {isInlineEditing ? (
+                            <div className="flex flex-col sm:flex-row gap-1.5">
+                              <select
+                                aria-label="Chọn Tỉnh/Thành phố cho đơn vị"
+                                value={inlineCompProvince}
+                                onChange={(e) =>
+                                  setInlineCompProvince(e.target.value)
+                                }
+                                className="px-2 py-1.5 text-xs rounded border border-[#14539E] bg-white shrink-0"
+                              >
+                                <option value="">-- Tỉnh/TP (34) --</option>
+                                <optgroup label="6 Thành phố trực thuộc Trung ương">
+                                  {VN_6_CENTRAL_CITIES.map((city) => (
+                                    <option key={city} value={city}>
+                                      {city}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                                <optgroup label="28 Tỉnh">
+                                  {VN_28_PROVINCES.map((prov) => (
+                                    <option key={prov} value={prov}>
+                                      {prov}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </select>
+                              <input
+                                type="text"
+                                value={inlineCompCommune}
+                                onChange={(e) =>
+                                  setInlineCompCommune(e.target.value)
+                                }
+                                placeholder="Xã / Phường..."
+                                className="w-32 px-2 py-1.5 text-xs rounded border border-[#14539E] bg-white"
+                              />
+                              <input
+                                type="text"
+                                value={inlineCompAddress}
+                                onChange={(e) =>
+                                  setInlineCompAddress(e.target.value)
+                                }
+                                placeholder="Địa chỉ chi tiết..."
+                                className="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs rounded border border-[#14539E] bg-white"
+                              />
+                            </div>
+                          ) : (
+                            unit.address || '—'
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 font-mono text-slate-600">
+                          {isInlineEditing ? (
+                            <input
+                              type="text"
+                              value={inlineCompPhone}
+                              onChange={(e) => setInlineCompPhone(e.target.value)}
+                              className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#14539E] bg-white"
+                            />
+                          ) : (
+                            unit.phone || '—'
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 text-center">
+                          {isActive ? (
+                            <span className="font-bold text-[#14539E]">
+                              Đang làm việc
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onSelectActiveCompany(unit.id)}
+                              className="text-slate-600 hover:text-[#14539E] underline cursor-pointer font-medium"
+                            >
+                              Chuyển sang ĐV này
+                            </button>
+                          )}
+                        </td>
+
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          {isInlineEditing ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => saveInlineEditCompany(unit)}
+                                className="px-2.5 py-1 rounded bg-[#14539E] text-white text-[11px] font-semibold cursor-pointer"
+                              >
+                                Lưu
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInlineCompId(null)}
+                                className="px-2 py-1 rounded border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => startInlineEditCompany(unit)}
+                                aria-label={`Sửa đơn vị ${unit.name}`}
+                                className="p-1.5 rounded-md text-slate-600 hover:text-[#14539E] hover:bg-slate-100 cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={companyUnits.length <= 1}
+                                onClick={() => onDeleteCompanyUnit(unit.id)}
+                                aria-label={`Xóa đơn vị ${unit.name}`}
+                                className={`p-1.5 rounded-md ${
+                                  companyUnits.length <= 1
+                                    ? 'text-slate-300 cursor-not-allowed'
+                                    : 'text-[#EF4444] hover:bg-[#FEF2F2] cursor-pointer'
+                                }`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {activeTab === 'company_info' && companyInfoView === 'departments' && (
+          <CompanyOrgStructureTab
+            sectionMode="departments"
+            groups={groups}
+            positions={positions}
+            employees={employees}
+            defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
+            onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
+            onAddGroup={onAddGroup}
+            onUpdateGroup={onUpdateGroup}
+            onDeleteGroup={onDeleteGroup}
+            onReorderGroups={onReorderGroups}
+            onAddPosition={onAddPosition}
+            onUpdatePosition={onUpdatePosition}
+            onDeletePosition={onDeletePosition}
+            onReorderPositions={onReorderPositions}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {activeTab === 'company_info' && companyInfoView === 'groups' && (
+          <CompanyOrgStructureTab
+            sectionMode="groups"
+            groups={groups}
+            positions={positions}
+            employees={employees}
+            defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
+            onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
+            onAddGroup={onAddGroup}
+            onUpdateGroup={onUpdateGroup}
+            onDeleteGroup={onDeleteGroup}
+            onReorderGroups={onReorderGroups}
+            onAddPosition={onAddPosition}
+            onUpdatePosition={onUpdatePosition}
+            onDeletePosition={onDeletePosition}
+            onReorderPositions={onReorderPositions}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {/* ===================================================================
+            TAB 2: BẢO MẬT VÀ CẤU HÌNH
+        =================================================================== */}
+        {activeTab === 'security_config' && securityConfigView === 'accounts' && (
+          <section
+            aria-label="Quản lý Tài khoản đăng nhập"
+            className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
+          >
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#14539E]">
+                <UsersRound className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Quản lý Tài khoản Đăng nhập &amp; Phân quyền ({accounts.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Chọn trực tiếp nhân sự từ danh sách hiện có để cấp tài khoản theo Mã Nhân Viên và phân quyền Admin / User
+                </p>
               </div>
             </div>
-          </form>
 
-          {/* Company Units Table */}
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider">
-                  <th className="py-2.5 px-3 w-20">Ảnh Logo</th>
-                  <th className="py-2.5 px-3">Tên Đơn vị / Chi nhánh</th>
-                  <th className="py-2.5 px-3">Địa chỉ</th>
-                  <th className="py-2.5 px-3">Số điện thoại</th>
-                  <th className="py-2.5 px-3 text-center">Trạng thái chọn</th>
-                  <th className="py-2.5 px-3 text-center">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/70">
-                {companyUnits.map((unit) => {
-                  const isActive = unit.id === activeCompanyId;
-                  const isInlineEditing = inlineCompId === unit.id;
+            {unassignedEmployees.length === 0 ? (
+              <div
+                data-testid="no-unassigned-employees-notice"
+                className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/90 flex items-center gap-3 text-xs text-amber-900"
+              >
+                <Info className="w-5 h-5 text-amber-600 shrink-0" />
+                <span className="font-semibold">
+                  Vui lòng thêm hồ sơ nhân viên trong mục Quản lý Nhân sự trước khi cấp tài khoản đăng nhập.
+                </span>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleCreateAccountSubmit}
+                className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+              >
+                <div className="sm:col-span-4">
+                  <label
+                    htmlFor="acc-emp-select"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Chọn Nhân sự (Mã NV làm Tên đăng nhập) *
+                  </label>
+                  <select
+                    id="acc-emp-select"
+                    value={selectedEmpIdForAcc}
+                    onChange={(e) => setSelectedEmpIdForAcc(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                  >
+                    {unassignedEmployees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.employeeCode} — {emp.fullName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                  return (
-                    <tr
-                      key={unit.id}
-                      className={
-                        isActive ? 'bg-teal-50/40' : 'hover:bg-slate-50/80'
-                      }
+                <div className="sm:col-span-3">
+                  <label
+                    htmlFor="acc-fullname-readonly"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Họ và tên nhân viên (Tự động)
+                  </label>
+                  <input
+                    id="acc-fullname-readonly"
+                    type="text"
+                    readOnly
+                    value={selectedEmployeeForAccount?.fullName || ''}
+                    className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-100 text-slate-700 cursor-not-allowed"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="acc-password-input"
+                    className="block text-[11px] font-semibold text-slate-600 mb-1"
+                  >
+                    Mật khẩu *
+                  </label>
+                  <input
+                    id="acc-password-input"
+                    type="text"
+                    required
+                    value={accPassword}
+                    onChange={(e) => setAccPassword(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                  />
+                </div>
+
+                <div className="sm:col-span-3 flex items-center gap-2">
+                  <div className="flex-1">
+                    <label
+                      htmlFor="acc-role-select"
+                      className="block text-[11px] font-semibold text-slate-600 mb-1"
                     >
-                      <td className="py-2.5 px-3">
-                        {isInlineEditing ? (
-                          <div className="flex items-center gap-2">
-                            {inlineCompLogoUrl ? (
-                              <img
-                                src={inlineCompLogoUrl}
-                                alt={unit.name}
-                                referrerPolicy="no-referrer"
-                                className="w-10 h-10 rounded-lg object-cover border border-[#0D9488] bg-white shrink-0"
-                              />
-                            ) : (
-                              <div className="w-10 h-10 rounded-lg bg-[#0F232E] flex items-center justify-center text-[#2DD4BF] font-bold text-[10px] shrink-0">
-                                TS
-                              </div>
-                            )}
-                            <label className="px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-50 text-[10px] font-semibold text-slate-700 cursor-pointer">
-                              {isUploadingInlineLogo ? '...' : 'Đổi ảnh'}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                disabled={isUploadingInlineLogo}
-                                onChange={(e) => handleLogoFileChange(e, true)}
-                                className="hidden"
-                              />
-                            </label>
-                          </div>
-                        ) : unit.logoUrl ? (
-                          <img
-                            src={unit.logoUrl}
-                            alt={unit.name}
-                            referrerPolicy="no-referrer"
-                            className="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white shadow-2xs"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-lg bg-[#0F232E] flex items-center justify-center text-[#2DD4BF] font-extrabold text-xs">
-                            TS
-                          </div>
-                        )}
-                      </td>
+                      Vai trò
+                    </label>
+                    <select
+                      id="acc-role-select"
+                      value={accRole}
+                      onChange={(e) => setAccRole(e.target.value as UserRole)}
+                      className="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#14539E]"
+                    >
+                      <option value="user">User (Nhân viên)</option>
+                      <option value="admin">Admin (Quản trị)</option>
+                    </select>
+                  </div>
 
-                      <td className="py-2.5 px-3 font-bold text-slate-900">
-                        {isInlineEditing ? (
-                          <input
-                            type="text"
-                            value={inlineCompName}
-                            onChange={(e) => setInlineCompName(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs rounded border border-[#0D9488] bg-white"
-                          />
-                        ) : (
-                          unit.name
-                        )}
-                      </td>
+                  <button
+                    type="submit"
+                    className="mt-5 inline-flex items-center justify-center gap-1 px-3.5 py-2 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Cấp TK</span>
+                  </button>
+                </div>
+              </form>
+            )}
 
-                      <td className="py-2.5 px-3 text-slate-600">
-                        {isInlineEditing ? (
-                          <div className="flex flex-col sm:flex-row gap-1.5">
-                            <select
-                              aria-label="Chọn Tỉnh/Thành phố cho đơn vị"
-                              value={inlineCompProvince}
-                              onChange={(e) =>
-                                setInlineCompProvince(e.target.value)
-                              }
-                              className="px-2 py-1.5 text-xs rounded border border-[#0D9488] bg-white shrink-0"
-                            >
-                              <option value="">-- Tỉnh/TP (34) --</option>
-                              <optgroup label="6 Thành phố trực thuộc Trung ương">
-                                {VN_6_CENTRAL_CITIES.map((city) => (
-                                  <option key={city} value={city}>
-                                    {city}
-                                  </option>
-                                ))}
-                              </optgroup>
-                              <optgroup label="28 Tỉnh">
-                                {VN_28_PROVINCES.map((prov) => (
-                                  <option key={prov} value={prov}>
-                                    {prov}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            </select>
-                            <input
-                              type="text"
-                              value={inlineCompCommune}
-                              onChange={(e) =>
-                                setInlineCompCommune(e.target.value)
-                              }
-                              placeholder="Xã / Phường..."
-                              className="w-32 px-2 py-1.5 text-xs rounded border border-[#0D9488] bg-white"
-                            />
-                            <input
-                              type="text"
-                              value={inlineCompAddress}
-                              onChange={(e) =>
-                                setInlineCompAddress(e.target.value)
-                              }
-                              placeholder="Địa chỉ chi tiết..."
-                              className="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs rounded border border-[#0D9488] bg-white"
-                            />
-                          </div>
-                        ) : (
-                          unit.address || '—'
-                        )}
-                      </td>
-
-                      <td className="py-2.5 px-3 font-mono text-slate-600">
-                        {isInlineEditing ? (
-                          <input
-                            type="text"
-                            value={inlineCompPhone}
-                            onChange={(e) => setInlineCompPhone(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#0D9488] bg-white"
-                          />
-                        ) : (
-                          unit.phone || '—'
-                        )}
-                      </td>
-
-                      <td className="py-2.5 px-3 text-center">
-                        {isActive ? (
-                          <span className="font-bold text-[#0D9488]">
-                            Đang làm việc
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => onSelectActiveCompany(unit.id)}
-                            className="text-slate-600 hover:text-[#0D9488] underline cursor-pointer font-medium"
-                          >
-                            Chuyển sang ĐV này
-                          </button>
-                        )}
-                      </td>
-
-                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                        {isInlineEditing ? (
-                          <div className="inline-flex items-center gap-1.5">
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider">
+                    <th className="py-2.5 px-3">Tên đăng nhập (Mã NV)</th>
+                    <th className="py-2.5 px-3">Họ và tên</th>
+                    <th className="py-2.5 px-3">Mật khẩu</th>
+                    <th className="py-2.5 px-3">Nhóm</th>
+                    <th className="py-2.5 px-3">Vai trò hiện tại</th>
+                    <th className="py-2.5 px-3 text-center">Đổi vai trò / Xóa</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70">
+                  {accounts.map((acc) => {
+                    const isSelf = acc.id === currentAccountId;
+                    const isRootAdmin = acc.username.toLowerCase() === 'admin';
+                    return (
+                      <tr key={acc.id} className="hover:bg-slate-50/80">
+                        <td className="py-2.5 px-3 font-mono font-bold text-[#14539E]">
+                          {acc.username}
+                        </td>
+                        <td className="py-2.5 px-3 font-bold text-slate-900">
+                          {acc.fullName}
+                          {isSelf && (
+                            <span className="ml-1.5 text-[11px] font-normal text-[#14539E]">
+                              (Đang đăng nhập)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-slate-500">
+                          {acc.password}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600">
+                          {acc.department || 'Toàn hệ thống'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {acc.role === 'admin' ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-[#14539E]">
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              QUẢN TRỊ VIÊN (Admin)
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-semibold text-sky-700">
+                              <UserCheck className="w-3.5 h-3.5" />
+                              NHÂN VIÊN (User)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => saveInlineEditCompany(unit)}
-                              className="px-2.5 py-1 rounded bg-[#0D9488] text-white text-[11px] font-semibold cursor-pointer"
+                              disabled={isRootAdmin && isSelf}
+                              onClick={() =>
+                                onUpdateAccountRole(
+                                  acc.id,
+                                  acc.role === 'admin' ? 'user' : 'admin'
+                                )
+                              }
+                              className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             >
-                              Lưu
+                              Đổi sang {acc.role === 'admin' ? 'User' : 'Admin'}
                             </button>
                             <button
                               type="button"
-                              onClick={() => setInlineCompId(null)}
-                              className="px-2 py-1 rounded border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
-                            >
-                              Hủy
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => startInlineEditCompany(unit)}
-                              aria-label={`Sửa đơn vị ${unit.name}`}
-                              className="p-1.5 rounded-md text-slate-600 hover:text-[#0D9488] hover:bg-slate-100 cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={companyUnits.length <= 1}
-                              onClick={() => onDeleteCompanyUnit(unit.id)}
-                              aria-label={`Xóa đơn vị ${unit.name}`}
+                              disabled={isSelf || isRootAdmin}
+                              onClick={() => onDeleteAccount(acc.id)}
+                              aria-label={`Xóa tài khoản ${acc.username}`}
                               className={`p-1.5 rounded-md ${
-                                companyUnits.length <= 1
+                                isSelf || isRootAdmin
                                   ? 'text-slate-300 cursor-not-allowed'
                                   : 'text-[#EF4444] hover:bg-[#FEF2F2] cursor-pointer'
                               }`}
@@ -1290,678 +1096,224 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {/* =====================================================================
-          TAB 2: BỘ PHẬN CẤP CÔNG TY & NHÓM KỸ THUẬT & QUỸ PHÉP CHUẨN
-      ===================================================================== */}
-      {activeSubTab === 'departments' && (
-        <CompanyOrgStructureTab
-          groups={groups}
-          positions={positions}
-          employees={employees}
-          defaultAnnualLeaveQuota={defaultAnnualLeaveQuota}
-          onChangeDefaultAnnualLeaveQuota={onChangeDefaultAnnualLeaveQuota}
-          onAddGroup={onAddGroup}
-          onUpdateGroup={onUpdateGroup}
-          onDeleteGroup={onDeleteGroup}
-          onReorderGroups={onReorderGroups}
-          onAddPosition={onAddPosition}
-          onUpdatePosition={onUpdatePosition}
-          onDeletePosition={onDeletePosition}
-          onReorderPositions={onReorderPositions}
-          onShowToast={onShowToast}
-        />
-      )}
-
-      {/* =====================================================================
-          TAB 3: TÀI KHOẢN & PHÂN QUYỀN (THEO MÃ NHÂN VIÊN CÓ SẴN)
-      ===================================================================== */}
-      {activeSubTab === 'accounts' && (
-        <section
-          aria-label="Quản lý Tài khoản đăng nhập"
-          className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-            <div className="w-10 h-10 rounded-xl bg-purple-50 flex items-center justify-center text-purple-600">
-              <UsersRound className="w-5 h-5" />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Quản lý Tài khoản Đăng nhập &amp; Phân quyền ({accounts.length})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Chọn trực tiếp nhân sự từ danh sách hiện có để cấp tài khoản theo Mã Nhân Viên và phân quyền Admin / User
-              </p>
-            </div>
-          </div>
+          </section>
+        )}
 
-          {/* Create Account from Existing Employee Dropdown */}
-          {unassignedEmployees.length === 0 ? (
-            <div
-              data-testid="no-unassigned-employees-notice"
-              className="mt-4 p-4 rounded-xl bg-amber-50 border border-amber-200/90 flex items-center gap-3 text-xs text-amber-900"
-            >
-              <Info className="w-5 h-5 text-amber-600 shrink-0" />
-              <span className="font-semibold">
-                Vui lòng thêm hồ sơ nhân viên trong mục Quản lý Nhân sự trước khi cấp tài khoản đăng nhập.
-              </span>
-            </div>
-          ) : (
-            <form
-              onSubmit={handleCreateAccountSubmit}
-              className="mt-4 p-4 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
-            >
-              {/* Dropdown Select Employee Code */}
-              <div className="sm:col-span-4">
-                <label
-                  htmlFor="acc-emp-select"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Chọn Nhân sự (Mã NV làm Tên đăng nhập) *
-                </label>
-                <select
-                  id="acc-emp-select"
-                  value={selectedEmpIdForAcc}
-                  onChange={(e) => setSelectedEmpIdForAcc(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                >
-                  {unassignedEmployees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.employeeCode} — {emp.fullName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Auto-filled Full Name */}
-              <div className="sm:col-span-3">
-                <label
-                  htmlFor="acc-fullname-readonly"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Họ và tên nhân viên (Tự động)
-                </label>
-                <input
-                  id="acc-fullname-readonly"
-                  type="text"
-                  readOnly
-                  value={selectedEmployeeForAccount?.fullName || ''}
-                  className="w-full px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-slate-100 text-slate-700 cursor-not-allowed"
-                />
-              </div>
-
-              {/* Password */}
-              <div className="sm:col-span-2">
-                <label
-                  htmlFor="acc-password-input"
-                  className="block text-[11px] font-semibold text-slate-600 mb-1"
-                >
-                  Mật khẩu *
-                </label>
-                <input
-                  id="acc-password-input"
-                  type="text"
-                  required
-                  value={accPassword}
-                  onChange={(e) => setAccPassword(e.target.value)}
-                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                />
-              </div>
-
-              {/* Role */}
-              <div className="sm:col-span-3 flex items-center gap-2">
-                <div className="flex-1">
-                  <label
-                    htmlFor="acc-role-select"
-                    className="block text-[11px] font-semibold text-slate-600 mb-1"
-                  >
-                    Vai trò
-                  </label>
-                  <select
-                    id="acc-role-select"
-                    value={accRole}
-                    onChange={(e) => setAccRole(e.target.value as UserRole)}
-                    className="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-[#0D9488]"
-                  >
-                    <option value="user">User (Nhân viên)</option>
-                    <option value="admin">Admin (Quản trị)</option>
-                  </select>
-                </div>
-
-                <button
-                  type="submit"
-                  className="mt-5 inline-flex items-center justify-center gap-1 px-3.5 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold transition-colors cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Cấp TK</span>
-                </button>
-              </div>
-            </form>
+        {activeTab === 'security_config' &&
+          securityConfigView === 'ai_settings' && (
+            <AiSettingsTab onShowToast={onShowToast} />
           )}
 
-          {/* Accounts Table */}
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider">
-                  <th className="py-2.5 px-3">Tên đăng nhập (Mã NV)</th>
-                  <th className="py-2.5 px-3">Họ và tên</th>
-                  <th className="py-2.5 px-3">Mật khẩu</th>
-                  <th className="py-2.5 px-3">Nhóm</th>
-                  <th className="py-2.5 px-3">Vai trò hiện tại</th>
-                  <th className="py-2.5 px-3 text-center">Đổi vai trò / Xóa</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/70">
-                {accounts.map((acc) => {
-                  const isSelf = acc.id === currentAccountId;
-                  const isRootAdmin = acc.username.toLowerCase() === 'admin';
-                  return (
-                    <tr key={acc.id} className="hover:bg-slate-50/80">
-                      <td className="py-2.5 px-3 font-mono font-bold text-[#0D9488]">
-                        {acc.username}
-                      </td>
-                      <td className="py-2.5 px-3 font-bold text-slate-900">
-                        {acc.fullName}
-                        {isSelf && (
-                          <span className="ml-1.5 text-[11px] font-normal text-teal-600">
-                            (Đang đăng nhập)
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-slate-500">
-                        {acc.password}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600">
-                        {acc.department || 'Toàn hệ thống'}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        {acc.role === 'admin' ? (
-                          <span className="inline-flex items-center gap-1 font-bold text-[#0F766E]">
-                            <ShieldCheck className="w-3.5 h-3.5" />
-                            QUẢN TRỊ VIÊN (Admin)
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 font-semibold text-sky-700">
-                            <UserCheck className="w-3.5 h-3.5" />
-                            NHÂN VIÊN (User)
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={isRootAdmin && isSelf}
-                            onClick={() =>
-                              onUpdateAccountRole(
-                                acc.id,
-                                acc.role === 'admin' ? 'user' : 'admin'
-                              )
-                            }
-                            className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                          >
-                            Đổi sang {acc.role === 'admin' ? 'User' : 'Admin'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isSelf || isRootAdmin}
-                            onClick={() => onDeleteAccount(acc.id)}
-                            aria-label={`Xóa tài khoản ${acc.username}`}
-                            className={`p-1.5 rounded-md ${
-                              isSelf || isRootAdmin
-                                ? 'text-slate-300 cursor-not-allowed'
-                                : 'text-[#EF4444] hover:bg-[#FEF2F2] cursor-pointer'
-                            }`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {/* =====================================================================
-          TAB 4: QUẢN TRỊ & SAO LƯU DỮ LIỆU (BACKUP / CLEAR / RESTORE .JSON)
-      ===================================================================== */}
-      {activeSubTab === 'backup' && (
-        <section
-          aria-label="Quản trị và Sao lưu dữ liệu"
-          className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5 space-y-5"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
-            <div className="w-10 h-10 rounded-xl bg-teal-50 flex items-center justify-center text-[#0D9488]">
-              <Database className="w-5 h-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900">
-                Quản trị Dữ liệu, Sao lưu (Backup) &amp; Khôi phục Hệ thống
-              </h3>
-              <p className="text-xs text-slate-500">
-                Hiện có{' '}
-                <strong className="font-mono text-slate-800">
-                  {allEmployees.length}
-                </strong>{' '}
-                nhân sự và{' '}
-                <strong className="font-mono text-slate-800">
-                  {recordCount}
-                </strong>{' '}
-                bản ghi nghỉ phép/đi muộn trên hệ thống.
-              </p>
-            </div>
-          </div>
-
-          {backupErrorMsg && (
-            <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-red-200 text-xs font-semibold text-[#EF4444]">
-              {backupErrorMsg}
-            </div>
+        {activeTab === 'security_config' &&
+          securityConfigView === 'r2_storage' && (
+            <R2StorageSettingsTab onShowToast={onShowToast} />
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* 1. Sao lưu dữ liệu hiện tại về máy (.json) */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-900">
-                  <Download className="w-4 h-4 text-[#0D9488]" />
-                  <span>1. Sao lưu dữ liệu hiện tại</span>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Xuất toàn bộ dữ liệu hiện có (Đơn vị, Bộ phận &amp; Nhóm, Danh sách nhân sự, Lịch sử nghỉ phép/đi muộn, Tài khoản) thành file{' '}
-                  <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">
-                    HR_Backup_YYYY-MM-DD.json
-                  </code>{' '}
-                  lưu về thư mục máy tính/điện thoại.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isProcessingData}
-                data-testid="download-backup-json-btn"
-                onClick={onDownloadBackup}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>Tải file Sao lưu (Backup .json)</span>
-              </button>
-            </div>
+        {activeTab === 'security_config' &&
+          securityConfigView === 'system_logs' && (
+            <SystemLogsTab accounts={accounts} onShowToast={onShowToast} />
+          )}
 
-            {/* 2. Khôi phục dữ liệu từ File Backup (.json) */}
-            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-900">
-                  <FileJson className="w-4 h-4 text-sky-600" />
-                  <span>2. Khôi phục từ file Backup (.json)</span>
-                </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Chọn file{' '}
-                  <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">
-                    .json
-                  </code>{' '}
-                  đã sao lưu trong thư mục máy tính hoặc điện thoại để nạp và đồng bộ toàn bộ dữ liệu trở lại hệ thống và đám mây Supabase.
-                </p>
+        {activeTab === 'security_config' && securityConfigView === 'backup' && (
+          <section
+            aria-label="Quản trị và Sao lưu dữ liệu"
+            className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5 space-y-5"
+          >
+            <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#14539E]">
+                <Database className="w-5 h-5" />
               </div>
               <div>
-                <input
-                  ref={backupFileInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={handleBackupFileSelected}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  disabled={isProcessingData}
-                  data-testid="restore-backup-json-btn"
-                  onClick={() => backupFileInputRef.current?.click()}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isProcessingData ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-[#0D9488]" />
-                  ) : (
-                    <Upload className="w-4 h-4 shrink-0 text-sky-600" />
-                  )}
-                  <span>
-                    {isProcessingData
-                      ? 'Đang nạp dữ liệu...'
-                      : 'Khôi phục dữ liệu từ file Backup (.json)'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* 3. Xóa trắng toàn bộ dữ liệu & Làm mới hệ thống */}
-            <div className="p-4 rounded-xl border border-red-200 bg-[#FEF2F2]/60 flex flex-col justify-between gap-4">
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-2 text-xs font-bold text-red-900">
-                  <Trash2 className="w-4 h-4 text-[#EF4444]" />
-                  <span>3. Xóa trắng &amp; Làm mới hệ thống</span>
-                </div>
-                <p className="text-xs text-red-800/90 leading-relaxed">
-                  Xóa sạch danh sách nhân sự và lịch sử nghỉ phép trên cả máy và Supabase về 0 bản ghi (có tùy chọn tự động tải file Backup dữ liệu cũ về máy trước khi xóa).
+                <h3 className="text-sm font-bold text-slate-900">
+                  Quản trị Dữ liệu, Sao lưu (Backup) &amp; Khôi phục Hệ thống
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Hiện có{' '}
+                  <strong className="font-mono text-slate-800">
+                    {allEmployees.length}
+                  </strong>{' '}
+                  nhân sự và{' '}
+                  <strong className="font-mono text-slate-800">
+                    {recordCount}
+                  </strong>{' '}
+                  bản ghi nghỉ phép/đi muộn trên hệ thống.
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={isProcessingData}
-                data-testid="clear-all-data-btn"
-                onClick={() => setConfirmClearOpen(true)}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-red-300 bg-[#FEF2F2] hover:bg-red-100 text-[#EF4444] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Trash2 className="w-4 h-4 shrink-0" />
-                <span>Xóa trắng dữ liệu &amp; Làm mới hệ thống</span>
-              </button>
             </div>
-          </div>
 
-          {/* Confirmation Box for Clear All Data (with Auto-Backup Checkbox) */}
-          {confirmClearOpen && (
-            <div className="p-4 rounded-xl bg-[#FEF2F2] border border-red-200 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0 mt-0.5" />
-                <div className="text-xs text-red-900 space-y-1">
-                  <div className="font-bold text-sm">
-                    Xác nhận xóa trắng toàn bộ dữ liệu nhân sự và lịch sử nghỉ phép?
+            {backupErrorMsg && (
+              <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-red-200 text-xs font-semibold text-[#EF4444]">
+                {backupErrorMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* 1. Sao lưu dữ liệu hiện tại (.json) */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-900">
+                    <Download className="w-4 h-4 text-[#14539E]" />
+                    <span>1. Sao lưu dữ liệu hiện tại</span>
                   </div>
-                  <p className="text-red-700">
-                    Sau khi xác nhận, toàn bộ danh sách nhân sự và lịch sử nghỉ phép trên cả máy tính và Supabase sẽ về 0 bản ghi.
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Xuất toàn bộ dữ liệu hiện có (Đơn vị, Bộ phận &amp; Nhóm, Danh sách nhân sự, Lịch sử nghỉ phép/đi muộn, Tài khoản) thành file{' '}
+                    <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">
+                      HR_Backup_YYYY-MM-DD.json
+                    </code>{' '}
+                    lưu về thư mục máy tính/điện thoại.
                   </p>
                 </div>
+                <button
+                  type="button"
+                  disabled={isProcessingData}
+                  data-testid="download-backup-json-btn"
+                  onClick={onDownloadBackup}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Tải file Sao lưu (Backup .json)</span>
+                </button>
               </div>
 
-              <div className="pl-7">
-                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+              {/* 2. Khôi phục dữ liệu từ File Backup (.json) */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 text-xs font-bold text-slate-900">
+                    <FileJson className="w-4 h-4 text-sky-600" />
+                    <span>2. Khôi phục từ file Backup (.json)</span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Chọn file{' '}
+                    <code className="font-mono text-[11px] bg-white px-1 py-0.5 rounded border border-slate-200">
+                      .json
+                    </code>{' '}
+                    đã sao lưu trong thư mục máy tính hoặc điện thoại để nạp và đồng bộ toàn bộ dữ liệu trở lại hệ thống và đám mây Supabase.
+                  </p>
+                </div>
+                <div>
                   <input
-                    type="checkbox"
-                    checked={autoBackupBeforeClear}
-                    onChange={(e) => setAutoBackupBeforeClear(e.target.checked)}
-                    data-testid="auto-backup-before-clear-checkbox"
-                    className="w-4 h-4 accent-[#0D9488] rounded cursor-pointer"
+                    ref={backupFileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleBackupFileSelected}
+                    className="hidden"
                   />
-                  <span className="text-xs font-bold text-slate-800">
-                    Tự động tải file Backup dữ liệu cũ về máy trước khi xóa trắng
-                  </span>
-                </label>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={isProcessingData}
-                  onClick={() => setConfirmClearOpen(false)}
-                  className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Hủy bỏ
-                </button>
-                <button
-                  type="button"
-                  disabled={isProcessingData}
-                  data-testid="confirm-clear-all-data-btn"
-                  onClick={async () => {
-                    await onClearAllData(autoBackupBeforeClear);
-                    setConfirmClearOpen(false);
-                  }}
-                  className="px-4 py-2 rounded-lg bg-[#EF4444] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
-                >
-                  {isProcessingData
-                    ? 'Đang xử lý...'
-                    : 'Xác nhận Xóa trắng & Làm mới'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Khối Đồng bộ Cloud & Mã SQL Bảng leave_logs */}
-          <div className="p-4 rounded-xl border border-teal-200 bg-teal-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="text-xs font-bold text-slate-900 flex items-center gap-2">
-                <CloudUpload className="w-4 h-4 text-[#0D9488]" />
-                <span>Đồng bộ Nghỉ phép &amp; Đi muộn từ trình duyệt lên Supabase Cloud</span>
-              </div>
-              <p className="text-xs text-slate-600">
-                Đẩy toàn bộ các bản ghi Nghỉ phép &amp; Đi muộn hiện có trong máy (`localStorage`) lên bảng{' '}
-                <code className="font-mono text-[11px] bg-white px-1.5 py-0.5 rounded border border-slate-200">
-                  public.leave_logs
-                </code>{' '}
-                trên Supabase hoặc lấy mã SQL để tạo đủ cột còn thiếu.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {onSyncLocalToCloud && (
-                <button
-                  type="button"
-                  disabled={isProcessingData}
-                  onClick={onSyncLocalToCloud}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  <CloudUpload className="w-3.5 h-3.5" />
-                  <span>Đồng bộ dữ liệu từ máy lên Cloud</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsSqlModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F232E] hover:bg-[#163546] text-white text-xs font-bold transition-colors cursor-pointer"
-              >
-                <Terminal className="w-3.5 h-3.5 text-teal-300" />
-                <span>Xem &amp; Sao chép mã SQL</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {activeSubTab === 'ai_settings' && (
-        <AiSettingsTab onShowToast={onShowToast} />
-      )}
-
-      {activeSubTab === 'r2_storage' && (
-        <R2StorageSettingsTab onShowToast={onShowToast} />
-      )}
-
-      {activeSubTab === 'st_lines' && (
-        <section
-          aria-label="Quản lý Line sản xuất ST"
-          className="h-[calc(100vh-140px)] min-h-[420px] flex flex-col"
-        >
-          <StGeneralSetupTab forcedMode="lines" />
-        </section>
-      )}
-
-      {activeSubTab === 'st_customers' && (
-        <section
-          aria-label="Quản lý Khách hàng ST"
-          className="h-[calc(100vh-140px)] min-h-[420px] flex flex-col"
-        >
-          <StGeneralSetupTab forcedMode="customers" />
-        </section>
-      )}
-
-      {/* =====================================================================
-          HỘP THOẠI (MODAL) LẤY MÃ SQL CHUẨN HÓA BẢNG LEAVE_LOGS TRÊN SUPABASE
-      ===================================================================== */}
-      {isSqlModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Mã SQL chuẩn hóa bảng Nghỉ phép và Đi muộn trên Supabase"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
-            {/* Modal Header */}
-            <div className="px-5 py-4 bg-white border-b border-slate-200 text-slate-800 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Terminal className="w-5 h-5 text-[#14539E] shrink-0" />
-                <div>
-                  <h3 className="text-sm font-bold text-slate-800 truncate">
-                    Mã SQL Chuẩn hóa Bảng Nghỉ phép &amp; Đi muộn (public.leave_logs)
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Dán đoạn mã này vào mục SQL Editor trên Supabase rồi bấm Run để tạo đủ cột
-                  </p>
+                  <button
+                    type="button"
+                    disabled={isProcessingData}
+                    data-testid="restore-backup-json-btn"
+                    onClick={() => backupFileInputRef.current?.click()}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {isProcessingData ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#14539E]" />
+                    ) : (
+                      <Upload className="w-4 h-4 shrink-0 text-sky-600" />
+                    )}
+                    <span>
+                      {isProcessingData
+                        ? 'Đang nạp dữ liệu...'
+                        : 'Khôi phục dữ liệu từ file Backup (.json)'}
+                    </span>
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsSqlModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            {/* Modal Body */}
-            <div className="p-5 overflow-y-auto space-y-3 flex-1 min-h-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700">
-                  Cấu trúc chuẩn 100% khớp với API của hệ thống (bảng <code className="font-mono text-[#0D9488]">public.leave_logs</code>):
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold transition-colors cursor-pointer shadow-2xs"
-                >
-                  {sqlCopied ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Đã sao chép mã SQL!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Sao chép mã SQL</span>
-                    </>
-                  )}
-                </button>
-              </div>
-
-              <pre className="p-4 rounded-xl bg-slate-900 text-teal-300 font-mono text-xs overflow-x-auto leading-relaxed select-all border border-slate-800">
-                <code>{SUPABASE_LEAVE_LOGS_SQL}</code>
-              </pre>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-              {onSyncLocalToCloud ? (
+              {/* 3. Xóa trắng toàn bộ dữ liệu & Làm mới hệ thống */}
+              <div className="p-4 rounded-xl border border-red-200 bg-[#FEF2F2]/60 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-2 text-xs font-bold text-red-900">
+                    <Trash2 className="w-4 h-4 text-[#EF4444]" />
+                    <span>3. Xóa trắng &amp; Làm mới hệ thống</span>
+                  </div>
+                  <p className="text-xs text-red-800/90 leading-relaxed">
+                    Xóa sạch danh sách nhân sự và lịch sử nghỉ phép trên cả máy và Supabase về 0 bản ghi (có tùy chọn tự động tải file Backup dữ liệu cũ về máy trước khi xóa).
+                  </p>
+                </div>
                 <button
                   type="button"
                   disabled={isProcessingData}
-                  onClick={onSyncLocalToCloud}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-50 hover:bg-teal-100 text-[#0F766E] border border-teal-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  data-testid="clear-all-data-btn"
+                  onClick={() => setConfirmClearOpen(true)}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-red-300 bg-[#FEF2F2] hover:bg-red-100 text-[#EF4444] text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  <CloudUpload className="w-3.5 h-3.5" />
-                  <span>Đồng bộ dữ liệu từ máy lên Cloud ngay</span>
-                </button>
-              ) : (
-                <div />
-              )}
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopySql}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{sqlCopied ? 'Đã sao chép!' : 'Sao chép mã SQL'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsSqlModalOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
-                >
-                  Đóng
+                  <Trash2 className="w-4 h-4 shrink-0" />
+                  <span>Xóa trắng dữ liệu &amp; Làm mới hệ thống</span>
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* PWA Installation Guide Modal */}
-      {showInstallGuide && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) {
-              setShowInstallGuide(false);
-            }
-          }}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 text-slate-800"
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <img
-                  src="/app-icon.svg"
-                  alt="Quản lý nhân sự"
-                  className="w-10 h-10 rounded-xl shadow-xs"
-                />
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Cài đặt Ứng dụng về Máy tính / Điện thoại
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Chạy độc lập ngoài màn hình Desktop &amp; Taskbar
-                  </p>
+            {confirmClearOpen && (
+              <div className="p-4 rounded-xl bg-[#FEF2F2] border border-red-200 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-[#EF4444] shrink-0 mt-0.5" />
+                  <div className="text-xs text-red-900 space-y-1">
+                    <div className="font-bold text-sm">
+                      Xác nhận xóa trắng toàn bộ dữ liệu nhân sự và lịch sử nghỉ phép?
+                    </div>
+                    <p className="text-red-700">
+                      Sau khi xác nhận, toàn bộ danh sách nhân sự và lịch sử nghỉ phép trên cả máy tính và Supabase sẽ về 0 bản ghi.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="pl-7">
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoBackupBeforeClear}
+                      onChange={(e) => setAutoBackupBeforeClear(e.target.checked)}
+                      data-testid="auto-backup-before-clear-checkbox"
+                      className="w-4 h-4 accent-[#14539E] rounded cursor-pointer"
+                    />
+                    <span className="text-xs font-bold text-slate-800">
+                      Tự động tải file Backup dữ liệu cũ về máy trước khi xóa trắng
+                    </span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isProcessingData}
+                    onClick={() => setConfirmClearOpen(false)}
+                    className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                  >
+                    Hủy bỏ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isProcessingData}
+                    data-testid="confirm-clear-all-data-btn"
+                    onClick={async () => {
+                      await onClearAllData(autoBackupBeforeClear);
+                      setConfirmClearOpen(false);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-[#EF4444] hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {isProcessingData
+                      ? 'Đang xử lý...'
+                      : 'Xác nhận Xóa trắng & Làm mới'}
+                  </button>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowInstallGuide(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            )}
+          </section>
+        )}
 
-            <div className="mt-3.5 space-y-3 text-xs text-slate-600 leading-relaxed">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                <p className="font-bold text-slate-800 mb-1">
-                  💻 Trên máy tính (Chrome / Microsoft Edge / Cốc Cốc):
-                </p>
-                <p>
-                  Nhấn vào biểu tượng <strong>Cài đặt (hình màn hình có mũi tên xuống)</strong> nằm ở góc bên phải của thanh địa chỉ trình duyệt (URL), sau đó chọn <strong>Cài đặt (Install)</strong>.
-                </p>
-              </div>
-
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                <p className="font-bold text-slate-800 mb-1">
-                  📱 Trên iPhone / iPad / Mac (Safari):
-                </p>
-                <p>
-                  Nhấn nút <strong>Chia sẻ (Share)</strong> trên thanh công cụ trình duyệt, sau đó chọn <strong>Thêm vào Màn hình chính (Add to Home Screen)</strong> hoặc <strong>Thêm vào Dock (Add to Dock)</strong>.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowInstallGuide(false)}
-                className="px-4 py-2 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-bold transition-colors cursor-pointer"
-              >
-                Đã hiểu
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        {/* ===================================================================
+            TAB 3: GIAO DIỆN & HIỂN THỊ
+        =================================================================== */}
+        {activeTab === 'appearance' && (
+          <AppearanceSettingsTab onShowToast={onShowToast} />
+        )}
       </div>
     </div>
   );

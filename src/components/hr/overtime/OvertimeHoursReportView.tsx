@@ -27,10 +27,8 @@ import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
 } from '../../common/DataTableCardShell';
-import {
-  DEFAULT_PAGE_SIZE,
-  paginateItems,
-} from '../../../utils/paginationLogic';
+import { paginateItems } from '../../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../../hooks/useConfiguredPageSize';
 import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
 
 export interface OvertimeHoursReportViewProps {
@@ -70,7 +68,7 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
 
   const onShowToastRef = useRef(onShowToast);
   onShowToastRef.current = onShowToast;

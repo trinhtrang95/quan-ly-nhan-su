@@ -52,6 +52,7 @@ export interface CompanyOrgStructureTabProps {
   onDeletePosition: (id: string) => void;
   onReorderPositions?: (reorderedPositions: PositionItem[]) => void;
   onShowToast?: (message: string) => void;
+  sectionMode?: 'all' | 'departments' | 'groups';
 }
 
 export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
@@ -69,6 +70,7 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
   onDeletePosition,
   onReorderPositions,
   onShowToast,
+  sectionMode = 'all',
 }) => {
   // =========================================================================
   // KHỐI 1: BỘ PHẬN CẤP CÔNG TY (COMPANY DEPARTMENTS)
@@ -309,11 +311,12 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
       {/* ===================================================================
           KHỐI 1: QUẢN LÝ BỘ PHẬN (CẤP CÔNG TY)
       =================================================================== */}
-      <section
-        aria-label="Quản lý Bộ phận cấp công ty"
-        data-testid="company-departments-section"
-        className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
-      >
+      {(sectionMode === 'all' || sectionMode === 'departments') && (
+        <section
+          aria-label="Quản lý Bộ phận cấp công ty"
+          data-testid="company-departments-section"
+          className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
+        >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-[#14539E]">
@@ -465,16 +468,18 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
             ))}
           </div>
         )}
-      </section>
+        </section>
+      )}
 
       {/* ===================================================================
           KHỐI 2: QUẢN LÝ NHÓM (TRỰC THUỘC BỘ PHẬN KỸ THUẬT) & QUỸ PHÉP
       =================================================================== */}
-      <section
-        aria-label="Quản lý Nhóm trực thuộc Bộ phận Kỹ thuật và Cấu hình Phép chuẩn"
-        data-testid="technical-groups-section"
-        className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
-      >
+      {(sectionMode === 'all' || sectionMode === 'groups') && (
+        <section
+          aria-label="Quản lý Nhóm trực thuộc Bộ phận Kỹ thuật và Cấu hình Phép chuẩn"
+          data-testid="technical-groups-section"
+          className="bg-white rounded-xl border border-slate-200/80 shadow-xs p-5"
+        >
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600">
@@ -965,7 +970,8 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
             </div>
           </div>
         </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 };

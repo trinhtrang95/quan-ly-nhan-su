@@ -1,4 +1,5 @@
 import { UserAccount } from '../types/hr';
+import { loadSavedThemeConfig } from './themeManager';
 
 /**
  * Chuẩn JSON trả về thống nhất cho mọi lỗi từ tầng Service / API
@@ -9,12 +10,8 @@ export interface StandardApiErrorResponse {
   code: number;
 }
 
-const viNumberFormatter = new Intl.NumberFormat('vi-VN', {
-  maximumFractionDigits: 2,
-});
-
 /**
- * Định dạng số theo chuẩn Việt Nam (dấu '.' phân cách hàng nghìn, dấu ',' cho phần thập phân).
+ * Định dạng số theo cấu hình hệ thống (mặc định Việt Nam: dấu '.' hàng nghìn, dấu ',' thập phân, tối đa 2 chữ số).
  * Nếu giá trị bằng 0 và zeroAsDash = true thì trả về '-'.
  */
 export function formatNumberVN(
@@ -24,7 +21,10 @@ export function formatNumberVN(
   const num = Number(value ?? 0);
   if (!Number.isFinite(num)) return zeroAsDash ? '-' : '0';
   if (num === 0 && zeroAsDash) return '-';
-  return viNumberFormatter.format(num);
+  const cfg = loadSavedThemeConfig();
+  return new Intl.NumberFormat(cfg.numberLocale, {
+    maximumFractionDigits: cfg.decimalPlaces,
+  }).format(num);
 }
 
 /**

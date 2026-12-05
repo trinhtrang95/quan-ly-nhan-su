@@ -35,14 +35,52 @@ export interface ThemePresetMeta {
 }
 
 export type DisplayDensityMode = 'large' | 'standard' | 'small';
+export type DateFormatMode = 'DD/MM/YYYY' | 'YYYY-MM-DD';
+export type TimeFormatMode = '24h' | '12h';
+export type FontFamilyMode = 'inter' | 'roboto' | 'system';
+export type HeadingWeightMode = 'medium' | 'semibold' | 'bold';
+export type NumberLocaleMode = 'vi-VN' | 'en-US';
+export type DecimalPlacesMode = 0 | 1 | 2;
+export type CurrencyUnitMode = 'VND' | 'USD';
+export type TablePageSizeMode = 20 | 50 | 100;
+export type TableBorderStyleMode = 'horizontal' | 'full';
 
 export interface ThemeConfig {
   preset: ThemePresetId;
   autoDark: boolean;
   density: DisplayDensityMode;
+  dateFormat: DateFormatMode;
+  timeFormat: TimeFormatMode;
+  showWeekdayOnTopBar: boolean;
+  fontFamily: FontFamilyMode;
+  headingWeight: HeadingWeightMode;
+  numberLocale: NumberLocaleMode;
+  decimalPlaces: DecimalPlacesMode;
+  currency: CurrencyUnitMode;
+  defaultPageSize: TablePageSizeMode;
+  tableBorderStyle: TableBorderStyleMode;
+  stickyTableHeader: boolean;
 }
 
-const THEME_STORAGE_KEY = 'hr_pro_theme_config_v1';
+export const THEME_STORAGE_KEY = 'hr_pro_theme_config_v1';
+export const THEME_CONFIG_CHANGE_EVENT = 'hr-theme-config-change';
+
+export const DEFAULT_THEME_CONFIG: ThemeConfig = {
+  preset: 'blue',
+  autoDark: false,
+  density: 'standard',
+  dateFormat: 'DD/MM/YYYY',
+  timeFormat: '24h',
+  showWeekdayOnTopBar: true,
+  fontFamily: 'inter',
+  headingWeight: 'bold',
+  numberLocale: 'vi-VN',
+  decimalPlaces: 2,
+  currency: 'VND',
+  defaultPageSize: 20,
+  tableBorderStyle: 'horizontal',
+  stickyTableHeader: true,
+};
 
 export const THEME_PRESETS: ThemePresetMeta[] = [
   {
@@ -253,45 +291,108 @@ function normalizeDensityMode(raw: unknown): DisplayDensityMode {
   return 'standard';
 }
 
+export function normalizeThemeConfig(raw?: Partial<ThemeConfig> | null): ThemeConfig {
+  const validPreset = THEME_PRESETS.some((p) => p.id === raw?.preset)
+    ? (raw!.preset as ThemePresetId)
+    : DEFAULT_THEME_CONFIG.preset;
+  const dateFormat: DateFormatMode =
+    raw?.dateFormat === 'YYYY-MM-DD' ? 'YYYY-MM-DD' : 'DD/MM/YYYY';
+  const timeFormat: TimeFormatMode = raw?.timeFormat === '12h' ? '12h' : '24h';
+  const showWeekdayOnTopBar =
+    typeof raw?.showWeekdayOnTopBar === 'boolean'
+      ? raw.showWeekdayOnTopBar
+      : DEFAULT_THEME_CONFIG.showWeekdayOnTopBar;
+  const fontFamily: FontFamilyMode =
+    raw?.fontFamily === 'roboto' || raw?.fontFamily === 'system'
+      ? raw.fontFamily
+      : 'inter';
+  const headingWeight: HeadingWeightMode =
+    raw?.headingWeight === 'medium' || raw?.headingWeight === 'semibold'
+      ? raw.headingWeight
+      : 'bold';
+  const numberLocale: NumberLocaleMode =
+    raw?.numberLocale === 'en-US' ? 'en-US' : 'vi-VN';
+  const decimalPlaces: DecimalPlacesMode =
+    raw?.decimalPlaces === 0 || raw?.decimalPlaces === 1 || raw?.decimalPlaces === 2
+      ? raw.decimalPlaces
+      : 2;
+  const currency: CurrencyUnitMode = raw?.currency === 'USD' ? 'USD' : 'VND';
+  const defaultPageSize: TablePageSizeMode =
+    raw?.defaultPageSize === 50 || raw?.defaultPageSize === 100
+      ? raw.defaultPageSize
+      : 20;
+  const tableBorderStyle: TableBorderStyleMode =
+    raw?.tableBorderStyle === 'full' ? 'full' : 'horizontal';
+  const stickyTableHeader =
+    typeof raw?.stickyTableHeader === 'boolean'
+      ? raw.stickyTableHeader
+      : DEFAULT_THEME_CONFIG.stickyTableHeader;
+
+  return {
+    preset: validPreset,
+    autoDark: Boolean(raw?.autoDark),
+    density: normalizeDensityMode(raw?.density),
+    dateFormat,
+    timeFormat,
+    showWeekdayOnTopBar,
+    fontFamily,
+    headingWeight,
+    numberLocale,
+    decimalPlaces,
+    currency,
+    defaultPageSize,
+    tableBorderStyle,
+    stickyTableHeader,
+  };
+}
+
 export function loadSavedThemeConfig(): ThemeConfig {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw);
-        const validPreset = THEME_PRESETS.some((p) => p.id === parsed?.preset)
-          ? (parsed.preset as ThemePresetId)
-          : 'blue';
-        const validDensity = normalizeDensityMode(parsed?.density);
-        return {
-          preset: validPreset,
-          autoDark: Boolean(parsed?.autoDark),
-          density: validDensity,
-        };
+        const parsed = JSON.parse(raw) as Partial<ThemeConfig>;
+        return normalizeThemeConfig(parsed);
       }
     }
   } catch {
     // Ignore storage read errors
   }
-  return {
-    preset: 'blue',
-    autoDark: false,
-    density: 'standard',
-  };
+  return { ...DEFAULT_THEME_CONFIG };
 }
 
 export function saveThemeConfig(config: ThemeConfig): void {
+  const normalized = normalizeThemeConfig(config);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(config));
+      window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(normalized));
     }
   } catch {
     // Ignore storage write errors
   }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(THEME_CONFIG_CHANGE_EVENT, { detail: normalized })
+    );
+  }
 }
 
-export function applyThemeToDocument(config: ThemeConfig): void {
+const FONT_FAMILY_STACKS: Record<FontFamilyMode, string> = {
+  inter: '"Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif',
+  roboto: '"Roboto", -apple-system, BlinkMacSystemFont, sans-serif',
+  system:
+    'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+};
+
+const HEADING_WEIGHT_VALUES: Record<HeadingWeightMode, string> = {
+  medium: '500',
+  semibold: '600',
+  bold: '700',
+};
+
+export function applyThemeToDocument(rawConfig: Partial<ThemeConfig>): void {
   if (typeof document === 'undefined') return;
+  const config = normalizeThemeConfig(rawConfig);
 
   const osPrefersDark =
     typeof window !== 'undefined' &&
@@ -310,6 +411,10 @@ export function applyThemeToDocument(config: ThemeConfig): void {
   root.setAttribute('data-theme', config.preset);
   root.setAttribute('data-dark-mode', isDarkEffective ? 'true' : 'false');
   root.setAttribute('data-density', density);
+  root.setAttribute('data-table-border', config.tableBorderStyle);
+  root.setAttribute('data-sticky-header', config.stickyTableHeader ? 'true' : 'false');
+  root.setAttribute('data-font-family', config.fontFamily);
+  root.setAttribute('data-heading-weight', config.headingWeight);
 
   root.classList.remove(
     'density-large',
@@ -340,7 +445,16 @@ export function applyThemeToDocument(config: ThemeConfig): void {
     window.dispatchEvent(
       new CustomEvent('hr-theme-density-change', { detail: density })
     );
+    window.dispatchEvent(
+      new CustomEvent(THEME_CONFIG_CHANGE_EVENT, { detail: config })
+    );
   }
+
+  root.style.setProperty('--font-sans', FONT_FAMILY_STACKS[config.fontFamily]);
+  root.style.setProperty(
+    '--app-heading-weight',
+    HEADING_WEIGHT_VALUES[config.headingWeight]
+  );
 
   root.style.setProperty(
     '--theme-sidebar-bg',
@@ -374,4 +488,12 @@ export function applyThemeToDocument(config: ThemeConfig): void {
   root.style.setProperty('--color-teal-700', selectedMeta.scale[700]);
   root.style.setProperty('--color-teal-800', selectedMeta.scale[800]);
   root.style.setProperty('--color-teal-900', selectedMeta.scale[900]);
+}
+
+export function getConfiguredDefaultPageSize(): TablePageSizeMode {
+  return loadSavedThemeConfig().defaultPageSize;
+}
+
+export function getConfiguredCurrency(): CurrencyUnitMode {
+  return loadSavedThemeConfig().currency;
 }

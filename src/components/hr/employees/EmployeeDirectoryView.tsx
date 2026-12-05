@@ -55,7 +55,8 @@ import {
 import { StandardPageToolbar } from '../../common/StandardPageToolbar';
 import { OrgChartView } from '../orgChart/OrgChartView';
 import { EmployeesViewMode } from '../../../utils/routeManager';
-import { DEFAULT_PAGE_SIZE, paginateItems } from '../../../utils/paginationLogic';
+import { paginateItems } from '../../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../../hooks/useConfiguredPageSize';
 import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 
 interface EmployeeDirectoryViewProps {
@@ -144,7 +145,7 @@ export const EmployeeDirectoryView: React.FC<EmployeeDirectoryViewProps> = ({
     loadVisibleEmployeeColumns(currentUsername)
   );
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
 
   const exportDropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);

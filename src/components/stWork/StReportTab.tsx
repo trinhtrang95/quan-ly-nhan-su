@@ -22,7 +22,8 @@ import {
   StProductWithStatus,
   StReportPeriodMode,
 } from '../../utils/stWorkLogic';
-import { DEFAULT_PAGE_SIZE, paginateItems } from '../../utils/paginationLogic';
+import { paginateItems } from '../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../hooks/useConfiguredPageSize';
 import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
@@ -58,7 +59,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
   const [selectedYear, setSelectedYear] = useState<number>(lastMonthYM.year);
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
 
   const periodRange = useMemo(
     () =>

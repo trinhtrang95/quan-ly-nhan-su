@@ -29,10 +29,8 @@ import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
 } from '../../common/DataTableCardShell';
-import {
-  DEFAULT_PAGE_SIZE,
-  paginateItems,
-} from '../../../utils/paginationLogic';
+import { paginateItems } from '../../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../../hooks/useConfiguredPageSize';
 
 interface AnnualLeaveFundViewProps {
   employees: Employee[];
@@ -98,7 +96,7 @@ export const AnnualLeaveFundView: React.FC<AnnualLeaveFundViewProps> = ({
     useState<boolean>(false);
   const [isRulesModalOpen, setIsRulesModalOpen] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = useConfiguredPageSize();
 
   // Đồng bộ thời gian thực khi thay đổi quy định ở modal "Quy định phép năm" hoặc khi Chốt số dư đầu kỳ
   useEffect(() => {

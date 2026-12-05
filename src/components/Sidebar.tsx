@@ -20,6 +20,9 @@ import {
   FileSpreadsheet,
   BarChart3,
   Target,
+  Building2,
+  ShieldCheck,
+  Palette,
 } from 'lucide-react';
 import {
   ActiveModule as BaseActiveModule,
@@ -28,6 +31,7 @@ import {
   UserAccount,
 } from '../types/hr';
 import { StWorkSubTab } from '../utils/stWorkLogic';
+import { SettingsSubTabId } from '../utils/routeManager';
 
 export type ActiveModule = BaseActiveModule | 'overtime';
 
@@ -55,7 +59,16 @@ export type StWorkChildMenuId =
   | 'st_customer_quotes'
   | 'st_reports';
 
-export type NavChildMenuId = HomeChildMenuId | HrChildMenuId | StWorkChildMenuId;
+export type SettingsChildMenuId =
+  | 'settings_company_info'
+  | 'settings_security_config'
+  | 'settings_appearance';
+
+export type NavChildMenuId =
+  | HomeChildMenuId
+  | HrChildMenuId
+  | StWorkChildMenuId
+  | SettingsChildMenuId;
 
 export interface NavChildItem {
   id: NavChildMenuId;
@@ -213,6 +226,32 @@ export const NAVIGATION_DATA: NavParentItem[] = [
     path: '/cai-dat',
     icon: Settings,
     adminOnly: true,
+    children: [
+      {
+        id: 'settings_company_info',
+        label: 'Thông tin công ty',
+        shortLabel: 'Công ty',
+        path: '/cai-dat-thong-tin-cong-ty',
+        icon: Building2,
+        testId: 'sidebar-subnav-settings-company-info',
+      },
+      {
+        id: 'settings_security_config',
+        label: 'Bảo mật và cấu hình',
+        shortLabel: 'Bảo mật',
+        path: '/cai-dat-bao-mat-cau-hinh',
+        icon: ShieldCheck,
+        testId: 'sidebar-subnav-settings-security-config',
+      },
+      {
+        id: 'settings_appearance',
+        label: 'Giao diện & Hiển thị',
+        shortLabel: 'Giao diện',
+        path: '/cai-dat-giao-dien',
+        icon: Palette,
+        testId: 'sidebar-subnav-settings-appearance',
+      },
+    ],
   },
 ];
 
@@ -227,6 +266,8 @@ interface SidebarProps {
   onSelectReportSubTab?: (subTab: ReportSubTab) => void;
   stWorkSubTab?: StWorkSubTab;
   onSelectStWorkSubTab?: (subTab: StWorkSubTab) => void;
+  settingsSubTab?: SettingsSubTabId;
+  onSelectSettingsSubTab?: (subTab: SettingsSubTabId) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
   employeeCount: number;
@@ -250,6 +291,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectReportSubTab,
   stWorkSubTab = 'overview',
   onSelectStWorkSubTab,
+  settingsSubTab = 'company_info',
+  onSelectSettingsSubTab,
   collapsed,
   onToggleCollapse,
   currentUser,
@@ -282,6 +325,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     activeModule === 'general_settings';
 
   const isInsideStWorkModule = activeModule === 'st_work';
+  const isInsideSettingsModule = activeModule === 'settings';
 
   // Global state quản lý trạng thái đóng/mở chung của tất cả các Menu cha
   const [isAllExpanded, setIsAllExpanded] = useState<boolean>(true);
@@ -291,17 +335,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
     dashboard: true,
     hr_module: true,
     st_work: true,
+    settings: true,
   }));
 
   // Đảm bảo khi chuyển sang bất kỳ menu con nào của Module cha, menu cha luôn tự động mở (Expanded)
   useEffect(() => {
-    if (isInsideDashboardModule || isInsideHrModule || isInsideStWorkModule) {
+    if (
+      isInsideDashboardModule ||
+      isInsideHrModule ||
+      isInsideStWorkModule ||
+      isInsideSettingsModule
+    ) {
       setExpandedMap((prev) => {
         const next: Record<string, boolean> = {
           ...prev,
           ...(isInsideDashboardModule ? { dashboard: true } : {}),
           ...(isInsideHrModule ? { hr_module: true } : {}),
           ...(isInsideStWorkModule ? { st_work: true } : {}),
+          ...(isInsideSettingsModule ? { settings: true } : {}),
         };
         const allOpen = expandableParentIds.every((id) => Boolean(next[id]));
         setIsAllExpanded(allOpen);
@@ -312,11 +363,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     isInsideDashboardModule,
     isInsideHrModule,
     isInsideStWorkModule,
+    isInsideSettingsModule,
     activeModule,
     dashboardSubTab,
     leaveSubTab,
     reportSubTab,
     stWorkSubTab,
+    settingsSubTab,
     expandableParentIds,
   ]);
 
@@ -370,13 +423,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return activeModule === 'st_work' && stWorkSubTab === 'customer_quotes';
       case 'st_reports':
         return activeModule === 'st_work' && stWorkSubTab === 'reports';
+      case 'settings_company_info':
+        return activeModule === 'settings' && settingsSubTab === 'company_info';
+      case 'settings_security_config':
+        return activeModule === 'settings' && settingsSubTab === 'security_config';
+      case 'settings_appearance':
+        return activeModule === 'settings' && settingsSubTab === 'appearance';
       default:
         return false;
     }
   };
 
   const handleSelectNavChild = (
-    parentId: 'dashboard' | 'hr_module' | 'st_work',
+    parentId: 'dashboard' | 'hr_module' | 'st_work' | 'settings',
     childId: NavChildMenuId
   ) => {
     setExpandedMap((prev) => {
@@ -435,6 +494,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       case 'st_reports':
         onSelectModule('st_work');
         onSelectStWorkSubTab?.('reports');
+        break;
+      case 'settings_company_info':
+        onSelectModule('settings');
+        onSelectSettingsSubTab?.('company_info');
+        break;
+      case 'settings_security_config':
+        onSelectModule('settings');
+        onSelectSettingsSubTab?.('security_config');
+        break;
+      case 'settings_appearance':
+        onSelectModule('settings');
+        onSelectSettingsSubTab?.('appearance');
         break;
     }
   };
@@ -506,11 +577,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
 
-            // Module cha dạng Accordion: "Trang chủ", "Nhân sự" hoặc "Quản lý công việc ST"
+            // Module cha dạng Accordion: "Trang chủ", "Nhân sự", "Quản lý công việc ST", hoặc "Hệ thống / Cài đặt"
             if (
               (item.id === 'dashboard' ||
                 item.id === 'hr_module' ||
-                item.id === 'st_work') &&
+                item.id === 'st_work' ||
+                item.id === 'settings') &&
               item.children
             ) {
               const parentKey = item.id;
@@ -519,20 +591,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ? isInsideDashboardModule
                   : parentKey === 'hr_module'
                     ? isInsideHrModule
-                    : isInsideStWorkModule;
+                    : parentKey === 'st_work'
+                      ? isInsideStWorkModule
+                      : isInsideSettingsModule;
               const isModuleExpanded = Boolean(expandedMap[item.id]);
               const parentTestId =
                 parentKey === 'dashboard'
                   ? 'sidebar-nav-dashboard-parent'
                   : parentKey === 'hr_module'
                     ? 'sidebar-nav-hr-parent'
-                    : 'sidebar-nav-st-work-parent';
+                    : parentKey === 'st_work'
+                      ? 'sidebar-nav-st-work-parent'
+                      : 'sidebar-nav-settings-parent';
               const childrenTestId =
                 parentKey === 'dashboard'
                   ? 'sidebar-dashboard-children'
                   : parentKey === 'hr_module'
                     ? 'sidebar-hr-children'
-                    : 'sidebar-st-work-children';
+                    : parentKey === 'st_work'
+                      ? 'sidebar-st-work-children'
+                      : 'sidebar-settings-children';
 
               return (
                 <div key={item.id} className="space-y-1">
@@ -555,9 +633,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             onSelectDashboardSubTab?.(dashboardSubTab);
                           } else if (parentKey === 'hr_module') {
                             onSelectModule('employees');
-                          } else {
+                          } else if (parentKey === 'st_work') {
                             onSelectModule('st_work');
                             onSelectStWorkSubTab?.(stWorkSubTab);
+                          } else {
+                            onSelectModule('settings');
+                            onSelectSettingsSubTab?.(settingsSubTab);
                           }
                         }
                       } else {

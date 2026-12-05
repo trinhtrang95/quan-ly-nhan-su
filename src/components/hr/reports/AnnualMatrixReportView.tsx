@@ -41,10 +41,8 @@ import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
 } from '../../common/DataTableCardShell';
-import {
-  DEFAULT_PAGE_SIZE,
-  paginateItems,
-} from '../../../utils/paginationLogic';
+import { paginateItems } from '../../../utils/paginationLogic';
+import { useConfiguredPageSize } from '../../../hooks/useConfiguredPageSize';
 
 interface AnnualMatrixReportViewProps {
   employees: Employee[];
@@ -146,9 +144,9 @@ export const AnnualMatrixReportView: React.FC<AnnualMatrixReportViewProps> = ({
 
   // Pagination states
   const [monthlyPage, setMonthlyPage] = useState<number>(1);
-  const [monthlyPageSize, setMonthlyPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [monthlyPageSize, setMonthlyPageSize] = useConfiguredPageSize();
   const [annualPage, setAnnualPage] = useState<number>(1);
-  const [annualPageSize, setAnnualPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  const [annualPageSize, setAnnualPageSize] = useConfiguredPageSize();
 
   // Export dropdown state
   const [isExportDropdownOpen, setIsExportDropdownOpen] =

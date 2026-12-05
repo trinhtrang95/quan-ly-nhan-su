@@ -116,8 +116,25 @@ test('getBreadcrumbForState maps every top-level module and ST sub-tab to Trang 
 
   assert.deepEqual(getBreadcrumbForState('settings'), {
     parent: 'Trang chủ',
-    current: 'Hệ thống / Cài đặt',
+    middle: 'Hệ thống / Cài đặt',
+    current: 'Thông tin công ty',
   });
+  assert.deepEqual(
+    getBreadcrumbForState('settings', 'overview', 'overview', 'list', 'security_config'),
+    {
+      parent: 'Trang chủ',
+      middle: 'Hệ thống / Cài đặt',
+      current: 'Bảo mật và cấu hình',
+    }
+  );
+  assert.deepEqual(
+    getBreadcrumbForState('settings', 'overview', 'overview', 'list', 'appearance'),
+    {
+      parent: 'Trang chủ',
+      middle: 'Hệ thống / Cài đặt',
+      current: 'Giao diện & Hiển thị',
+    }
+  );
 });
 
 test('formatTopBarDate, formatTopBarTimeWithSeconds, and formatTopBarDateTime format properly', () => {

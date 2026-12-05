@@ -50,7 +50,6 @@ import {
   fetchHrOrgSnapshotFromSupabase,
   fetchLeaveLogsFromSupabase,
   loadOrSeedSupabaseData,
-  syncLocalLeaveLogsToSupabase,
   updateEmployeeInSupabase,
   updateEmployeeShortNameInSupabase,
   updateLeaveLogInSupabase,
@@ -109,6 +108,7 @@ import {
 import {
   EmployeesViewMode,
   HRRouteManager,
+  SettingsSubTabId,
   useHRRouteSync,
 } from './utils/routeManager';
 import {
@@ -117,6 +117,11 @@ import {
 } from './utils/errorAndSecurityService';
 import { AttendanceSymbolsProvider } from './contexts/AttendanceSymbolsContext';
 import { AI_NOTIFICATION_EVENT } from './services/aiSettingsService';
+import {
+  recordSystemLog,
+  SystemLogActionCategory,
+  SystemLogStatus,
+} from './services/systemLogsService';
 import { useGlobalRealtimeSync } from './hooks/useGlobalRealtimeSync';
 
 const DATA_VERSION = 'v2_cloud_strict';
@@ -183,6 +188,7 @@ function AppContent() {
           leaveSubTab: 'leave_requests' as LeaveSubTab,
           reportSubTab: 'monthly_summary' as ReportSubTab,
           stWorkSubTab: 'overview' as StWorkSubTab,
+          settingsSubTab: 'company_info' as SettingsSubTabId,
         };
 
   const [activeModule, setActiveModule] = useState<ActiveModule>(
@@ -201,6 +207,9 @@ function AppContent() {
   );
   const [stWorkSubTab, setStWorkSubTab] = useState<StWorkSubTab>(
     initialRoute.stWorkSubTab
+  );
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTabId>(
+    initialRoute.settingsSubTab
   );
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [isCloudConnected, setIsCloudConnected] = useState<boolean>(true);
@@ -259,6 +268,7 @@ function AppContent() {
     stWorkSubTab,
     dashboardSubTab,
     employeesViewMode,
+    settingsSubTab,
     (resolved) => {
       setActiveModule(resolved.module);
       setDashboardSubTab(resolved.dashboardSubTab);
@@ -266,6 +276,7 @@ function AppContent() {
       setLeaveSubTab(resolved.leaveSubTab);
       setReportSubTab(resolved.reportSubTab);
       setStWorkSubTab(resolved.stWorkSubTab);
+      setSettingsSubTab(resolved.settingsSubTab);
     }
   );
 
@@ -889,6 +900,28 @@ function AppContent() {
     return `NV${String(maxNum + 1).padStart(3, '0')}`;
   })();
 
+  const logSystemActivity = useCallback(
+    (
+      actionCategory: SystemLogActionCategory,
+      actionTitle: string,
+      detail: string,
+      status: SystemLogStatus = 'Thành công',
+      actorOverride?: UserAccount
+    ) => {
+      const actor = actorOverride || currentUser;
+      recordSystemLog({
+        actorUsername: actor?.username || 'system',
+        actorFullName: actor?.fullName || 'Hệ thống',
+        actorRole: actor?.role || 'user',
+        actionCategory,
+        actionTitle,
+        detail,
+        status,
+      });
+    },
+    [currentUser]
+  );
+
   // Employee Handlers (persisted to Supabase `employees` with `company_id`)
   const handleSaveEmployee = async (
     empData: Omit<Employee, 'id'>,
@@ -926,10 +959,21 @@ function AppContent() {
         setEmployees((prev) =>
           prev.map((e) => (e.id === existingId ? updated : e))
         );
+        logSystemActivity(
+          'Nhân sự',
+          'Cập nhật hồ sơ nhân sự',
+          `${empData.fullName} (${empData.employeeCode})`
+        );
         showToast(
           `Đã lưu cập nhật nhân sự ${empData.fullName} (${empData.employeeCode}) lên Supabase.`
         );
       } catch {
+        logSystemActivity(
+          'Nhân sự',
+          'Cập nhật hồ sơ nhân sự',
+          `${empData.fullName} (${empData.employeeCode})`,
+          'Cảnh báo'
+        );
         showToast(
           `Đã cập nhật hồ sơ nhân sự ${empData.fullName} (${empData.employeeCode}).`
         );
@@ -944,10 +988,21 @@ function AppContent() {
         setEmployees((prev) =>
           prev.map((e) => (e.id === tempId ? created : e))
         );
+        logSystemActivity(
+          'Nhân sự',
+          'Thêm nhân sự mới',
+          `${created.fullName} (${created.employeeCode})`
+        );
         showToast(
           `Đã thêm nhân sự ${created.fullName} (${created.employeeCode}) lên Supabase Cloud.`
         );
       } catch {
+        logSystemActivity(
+          'Nhân sự',
+          'Thêm nhân sự mới',
+          `${optimisticEmp.fullName} (${optimisticEmp.employeeCode})`,
+          'Cảnh báo'
+        );
         showToast(
           `Đã thêm nhân sự mới: ${optimisticEmp.fullName} (${optimisticEmp.employeeCode}).`
         );
@@ -1020,6 +1075,11 @@ function AppContent() {
 
     try {
       await deleteEmployeesFromSupabase([emp.id]);
+      logSystemActivity(
+        'Nhân sự',
+        'Xóa hồ sơ nhân sự',
+        `${emp.fullName} (${emp.employeeCode})`
+      );
       showToast(
         `Đã xóa nhân sự ${emp.fullName} (${emp.employeeCode}) khỏi Supabase Cloud.`
       );
@@ -1064,6 +1124,11 @@ function AppContent() {
 
       try {
         await deleteEmployeesFromSupabase(deletableIds);
+        logSystemActivity(
+          'Nhân sự',
+          'Xóa hàng loạt nhân sự',
+          `Đã xóa ${deletableIds.length} hồ sơ nhân sự`
+        );
         showToast(
           `Đã xóa ${deletableIds.length} hồ sơ nhân sự trên Supabase Cloud.`
         );
@@ -1162,6 +1227,7 @@ function AppContent() {
     try {
       const created = await createDepartmentInSupabase(grpData, activeCompany.id);
       setGroups((prev) => prev.map((g) => (g.id === tempId ? created : g)));
+      logSystemActivity('Cài đặt', 'Thêm nhóm mới', created.name);
       showToast(`Đã lưu nhóm "${created.name}" lên bảng departments (Supabase).`);
     } catch {
       showToast(`Đã thêm nhóm mới: ${optimistic.name}.`);
@@ -1203,6 +1269,7 @@ function AppContent() {
         activeCompany.id
       );
       setGroups((prev) => prev.map((g) => (g.id === id ? updated : g)));
+      logSystemActivity('Cài đặt', 'Cập nhật nhóm', updated.name);
       showToast(`Đã cập nhật nhóm "${updated.name}" trên Supabase.`);
     } catch {
       showToast(`Đã cập nhật thông tin nhóm: ${data.name}.`);
@@ -1262,6 +1329,11 @@ function AppContent() {
     }
     try {
       await deleteDepartmentFromSupabase(id);
+      logSystemActivity(
+        'Cài đặt',
+        'Xóa nhóm',
+        deletedGrp ? deletedGrp.name : id
+      );
       showToast('Đã xóa nhóm khỏi bảng departments (Supabase).');
     } catch {
       showToast('Đã xóa nhóm khỏi danh mục.');
@@ -1390,6 +1462,7 @@ function AppContent() {
         prev.map((c) => (c.id === tempId ? created : c))
       );
       setActiveCompanyId(created.id);
+      logSystemActivity('Cài đặt', 'Thêm đơn vị / chi nhánh', created.name);
       showToast(`Đã thêm đơn vị "${created.name}" lên bảng companies (Supabase).`);
     } catch {
       showToast(`Đã thêm đơn vị mới: ${optimistic.name}.`);
@@ -1408,6 +1481,7 @@ function AppContent() {
       setCompanyUnits((prev) =>
         prev.map((c) => (c.id === id ? updated : c))
       );
+      logSystemActivity('Cài đặt', 'Cập nhật đơn vị / chi nhánh', updated.name);
       showToast(`Đã cập nhật đơn vị "${updated.name}" trên Supabase.`);
     } catch {
       showToast(`Đã cập nhật đơn vị: ${unitData.name}.`);
@@ -1416,6 +1490,7 @@ function AppContent() {
 
   const handleDeleteCompany = async (id: string) => {
     if (companyUnits.length <= 1) return;
+    const targetCompany = companyUnits.find((c) => c.id === id);
     setCompanyUnits((prev) => {
       const remaining = prev.filter((c) => c.id !== id);
       if (activeCompanyId === id && remaining.length > 0) {
@@ -1426,6 +1501,11 @@ function AppContent() {
 
     try {
       await deleteCompanyFromSupabase(id);
+      logSystemActivity(
+        'Cài đặt',
+        'Xóa đơn vị / chi nhánh',
+        targetCompany?.name || id
+      );
       showToast('Đã xóa đơn vị thành viên khỏi bảng companies (Supabase).');
     } catch {
       showToast('Đã xóa đơn vị thành viên.');
@@ -1444,6 +1524,11 @@ function AppContent() {
       await updateCompanyInSupabase(activeCompany.id, {
         defaultLeaveQuota: quota,
       });
+      logSystemActivity(
+        'Cài đặt',
+        'Cập nhật định mức phép chuẩn',
+        `${activeCompany.name}: ${quota} ngày/năm`
+      );
       showToast(
         `Đã lưu định mức phép chuẩn (${quota} ngày/năm) vào bảng companies trên Supabase.`
       );
@@ -1470,6 +1555,11 @@ function AppContent() {
     try {
       const created = await createAppUserInSupabase(accData, activeCompany.id);
       setAccounts((prev) => prev.map((a) => (a.id === tempId ? created : a)));
+      logSystemActivity(
+        'Cài đặt',
+        'Cấp tài khoản đăng nhập mới',
+        `${created.username} (${created.role})`
+      );
       showToast(
         `Đã tạo tài khoản "${created.username}" trên bảng app_users (Supabase).`
       );
@@ -1483,6 +1573,7 @@ function AppContent() {
   };
 
   const handleUpdateAccountRole = async (id: string, role: UserRole) => {
+    const targetAcc = accounts.find((a) => a.id === id);
     setAccounts((prev) =>
       prev.map((a) => (a.id === id ? { ...a, role } : a))
     );
@@ -1493,6 +1584,11 @@ function AppContent() {
     try {
       const updated = await updateAppUserRoleInSupabase(id, role);
       setAccounts((prev) => prev.map((a) => (a.id === id ? updated : a)));
+      logSystemActivity(
+        'Cài đặt',
+        'Thay đổi phân quyền tài khoản',
+        `${targetAcc?.username || id} -> ${role}`
+      );
       showToast(
         `Đã cập nhật quyền "${
           role === 'admin' ? 'QUẢN TRỊ VIÊN' : 'NHÂN VIÊN'
@@ -1508,9 +1604,15 @@ function AppContent() {
   };
 
   const handleDeleteAccount = async (id: string) => {
+    const targetAcc = accounts.find((a) => a.id === id);
     setAccounts((prev) => prev.filter((a) => a.id !== id));
     try {
       await deleteAppUserFromSupabase(id);
+      logSystemActivity(
+        'Cài đặt',
+        'Xóa tài khoản',
+        targetAcc?.username || id
+      );
       showToast('Đã xóa tài khoản khỏi bảng app_users (Supabase).');
     } catch {
       showToast('Đã xóa tài khoản khỏi hệ thống.');
@@ -1549,6 +1651,11 @@ function AppContent() {
         showToast(
           `Đã cập nhật bản ghi chấm phép của ${emp?.fullName || ''} trên Supabase.`
         );
+        logSystemActivity(
+          'Đơn nghỉ',
+          'Cập nhật đơn nghỉ / đi muộn',
+          `${emp?.fullName || recData.employeeId} (${recData.startDate})`
+        );
       } catch {
         showToast(`Đã cập nhật bản ghi chấm phép của ${emp?.fullName || ''}.`);
       }
@@ -1572,6 +1679,11 @@ function AppContent() {
                 }
               : r
           )
+        );
+        logSystemActivity(
+          'Đơn nghỉ',
+          'Tạo đơn nghỉ / đi muộn',
+          `${emp?.fullName || recData.employeeId} (${recData.startDate}, ${recData.amount})`
         );
         showToast(
           `Đã lưu ${recData.amount} ${
@@ -1669,6 +1781,11 @@ function AppContent() {
     });
     try {
       await deleteLeaveLogFromSupabase(rec.id, rec);
+      logSystemActivity(
+        'Đơn nghỉ',
+        'Xóa đơn nghỉ / đi muộn',
+        `Mã bản ghi ${rec.id} (${rec.startDate})`
+      );
       showToast('Đã xóa bản ghi nghỉ phép / đi muộn khỏi Supabase Cloud.');
     } catch {
       showToast('Đã xóa bản ghi nghỉ phép / đi muộn.');
@@ -1704,28 +1821,12 @@ function AppContent() {
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    logSystemActivity(
+      'Sao lưu & Hệ thống',
+      'Xuất tệp sao lưu JSON',
+      `HR_Backup_${todayStr}.json (${employees.length} nhân sự, ${records.length} đơn)`
+    );
     showToast(`Đã tải xuống tệp sao lưu HR_Backup_${todayStr}.json thành công.`);
-  };
-
-  const handleSyncLocalToCloud = async () => {
-    setIsProcessingData(true);
-    try {
-      const synced = await syncLocalLeaveLogsToSupabase(records, employees);
-      setRecords(synced.records);
-      setIsCloudConnected(true);
-      showToast(
-        `Đã đồng bộ dữ liệu thành công lên hệ thống Cloud! (Cập nhật mới ${synced.syncedCount} bản ghi, tổng ${synced.records.length} bản ghi).`
-      );
-    } catch (err) {
-      showToast(
-        getFriendlyErrorMessage(
-          err,
-          'Đã xảy ra lỗi hệ thống khi đồng bộ dữ liệu, vui lòng thử lại sau.'
-        )
-      );
-    } finally {
-      setIsProcessingData(false);
-    }
   };
 
   const handleClearAllData = async (autoBackupFirst: boolean) => {
@@ -1743,6 +1844,12 @@ function AppContent() {
       setSelectedEmpIds([]);
 
       await clearAllDataInSupabase();
+      logSystemActivity(
+        'Sao lưu & Hệ thống',
+        'Làm mới toàn bộ dữ liệu nhân sự & đơn nghỉ',
+        autoBackupFirst ? 'Có tự động sao lưu trước khi xóa' : 'Không sao lưu trước',
+        'Cảnh báo'
+      );
       showToast(
         autoBackupFirst
           ? 'Đã tải bản sao lưu (.json) và làm mới toàn bộ dữ liệu nhân sự, phép năm trên hệ thống.'
@@ -1801,6 +1908,11 @@ function AppContent() {
       setRecords(restored.records);
       setSelectedEmpIds([]);
 
+      logSystemActivity(
+        'Sao lưu & Hệ thống',
+        'Khôi phục dữ liệu từ file Backup JSON',
+        `${restored.employees.length} nhân sự, ${restored.records.length} đơn nghỉ`
+      );
       showToast(
         `Đã khôi phục thành công từ file Backup: ${restored.employees.length} nhân sự, ${restored.records.length} bản ghi phép & ${restored.departments.length} phòng ban.`
       );
@@ -1824,6 +1936,12 @@ function AppContent() {
       if (Array.isArray(backup.accounts) && backup.accounts.length > 0) {
         setAccounts(backup.accounts);
       }
+      logSystemActivity(
+        'Sao lưu & Hệ thống',
+        'Khôi phục dữ liệu cục bộ từ file Backup JSON',
+        `${backup.employees?.length || 0} nhân sự, ${backup.records?.length || 0} đơn nghỉ`,
+        'Cảnh báo'
+      );
       showToast(
         `Đã khôi phục dữ liệu từ file Backup (.json): ${
           backup.employees?.length || 0
@@ -1861,6 +1979,13 @@ function AppContent() {
           }
 
           setCurrentUser(acc);
+          logSystemActivity(
+            'Đăng nhập',
+            'Đăng nhập hệ thống',
+            `${acc.fullName} (${acc.username})`,
+            'Thành công',
+            acc
+          );
           if (acc.companyId) {
             const matchedComp = companyUnits.find((c) => c.id === acc.companyId);
             if (matchedComp) {
@@ -1940,6 +2065,8 @@ function AppContent() {
         onSelectReportSubTab={(subTab) => setReportSubTab(subTab)}
         stWorkSubTab={stWorkSubTab}
         onSelectStWorkSubTab={(subTab) => setStWorkSubTab(subTab)}
+        settingsSubTab={settingsSubTab}
+        onSelectSettingsSubTab={(subTab) => setSettingsSubTab(subTab)}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         employeeCount={companyEmployees.length}
@@ -1972,14 +2099,18 @@ function AppContent() {
           dashboardSubTab={dashboardSubTab}
           employeesViewMode={employeesViewMode}
           stWorkSubTab={stWorkSubTab}
+          settingsSubTab={settingsSubTab}
           currentUser={currentUser}
           employees={employees}
           onQuickCreate={handleQuickCreate}
-          onNavigate={(mod, subTab, dashSubTab, empViewMode) => {
+          onNavigate={(mod, subTab, dashSubTab, empViewMode, nextSettingsSubTab) => {
             if (mod === 'settings' && !isAdmin) return;
             setLeaveInitialTypeFilter('ALL');
             if (subTab) {
               setStWorkSubTab(subTab);
+            }
+            if (nextSettingsSubTab) {
+              setSettingsSubTab(nextSettingsSubTab);
             }
             if (dashSubTab) {
               setDashboardSubTab(dashSubTab);
@@ -2410,6 +2541,7 @@ function AppContent() {
 
             {activeModule === 'settings' && isAdmin && (
               <SystemSettingsView
+                activeTab={settingsSubTab}
                 companyUnits={companyUnits}
                 activeCompanyId={activeCompany.id}
                 onSelectActiveCompany={(id) => {
@@ -2451,7 +2583,6 @@ function AppContent() {
                 onDownloadBackup={handleDownloadBackup}
                 onClearAllData={handleClearAllData}
                 onRestoreFromBackupFile={handleRestoreFromBackupFile}
-                onSyncLocalToCloud={handleSyncLocalToCloud}
                 onShowToast={showToast}
               />
             )}
