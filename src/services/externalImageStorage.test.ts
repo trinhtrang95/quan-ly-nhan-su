@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  MAX_R2_ATTACHMENT_BYTES,
   computeResizeDimensions,
   extractR2UrlFromResponse,
   isValidHttpUrl,
   isValidPublicImageUrl,
   resolveEffectiveR2Config,
   sanitizePublicImageUrl,
+  uploadAttachmentToCloudflareR2,
   uploadImageToCloudflareR2,
 } from './externalImageStorage';
 
@@ -137,4 +139,79 @@ describe('externalImageStorage pure helpers', () => {
     assert.equal(result.url, 'https://pub-test.r2.dev/st/phieu_01.jpg');
     assert.equal(result.compressedSizeKB, 180);
   });
+
+  it('uploads PDF attachments <= 15MB directly via POST FormData and rejects oversized or unsupported files', async () => {
+    let capturedUrl = '';
+    let capturedInit: RequestInit | undefined;
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      capturedUrl = String(input);
+      capturedInit = init;
+      return new Response(
+        JSON.stringify({ url: 'https://pub-test.r2.dev/st-customer-quotes/quote.pdf' }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    const validPdf = new File([new Uint8Array([37, 80, 68, 70])], 'quote.pdf', {
+      type: 'application/pdf',
+    });
+
+    const pdfResult = await uploadAttachmentToCloudflareR2(validPdf, {
+      folder: 'st-customer-quotes',
+      configOverride: {
+        workerUrl: 'https://r2-worker.example.com/upload',
+        uploadToken: 'pdf-tok',
+      },
+      fetchFn: fakeFetch,
+    });
+
+    assert.equal(capturedUrl, 'https://r2-worker.example.com/upload');
+    assert.equal(capturedInit?.method, 'POST');
+    assert.equal(
+      (capturedInit?.headers as Record<string, string>)['X-Upload-Token'],
+      'pdf-tok'
+    );
+    assert.ok(capturedInit?.body instanceof FormData);
+    assert.equal(
+      pdfResult.url,
+      'https://pub-test.r2.dev/st-customer-quotes/quote.pdf'
+    );
+    assert.equal(pdfResult.isPdf, true);
+
+    const oversizedPdf = new File(
+      [new Uint8Array(MAX_R2_ATTACHMENT_BYTES + 1)],
+      'too-big.pdf',
+      { type: 'application/pdf' }
+    );
+    await assert.rejects(
+      () =>
+        uploadAttachmentToCloudflareR2(oversizedPdf, {
+          folder: 'st-customer-quotes',
+          configOverride: {
+            workerUrl: 'https://r2-worker.example.com/upload',
+            uploadToken: 'pdf-tok',
+          },
+          fetchFn: fakeFetch,
+        }),
+      /15MB/
+    );
+
+    const badExtFile = new File([new Uint8Array([1, 2])], 'malware.exe', {
+      type: 'application/octet-stream',
+    });
+    await assert.rejects(
+      () =>
+        uploadAttachmentToCloudflareR2(badExtFile, {
+          folder: 'st-customer-quotes',
+          configOverride: {
+            workerUrl: 'https://r2-worker.example.com/upload',
+            uploadToken: 'pdf-tok',
+          },
+          fetchFn: fakeFetch,
+        }),
+      /PDF|ảnh/i
+    );
+  });
 });
+

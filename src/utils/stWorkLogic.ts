@@ -327,6 +327,9 @@ export interface StCustomerQuote {
   id: string;
   quote_code: string | null;
   customer_short_name: string | null;
+  source_department?: string | null;
+  assignee_name?: string | null;
+  attachment_url?: string | null;
   product_query?: string | null;
   spec_info?: string | null;
   received_at?: string | null;
@@ -336,6 +339,177 @@ export interface StCustomerQuote {
   notes: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export const DEFAULT_QUOTE_SOURCE_DEPARTMENTS: readonly string[] = [
+  'Ban Giám Đốc / Sếp trực tiếp',
+  'Kinh doanh',
+] as const;
+
+export function buildQuoteSourceDepartmentOptions(
+  companyDepartmentNames: ReadonlyArray<string>,
+  existingQuotes: ReadonlyArray<Pick<StCustomerQuote, 'source_department'>>
+): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const push = (raw: string | null | undefined) => {
+    const clean = (raw || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(clean);
+  };
+  DEFAULT_QUOTE_SOURCE_DEPARTMENTS.forEach(push);
+  companyDepartmentNames.forEach(push);
+  existingQuotes.forEach((q) => push(q.source_department));
+  return result;
+}
+
+export interface QuoteAssigneeCandidate {
+  id?: string;
+  fullName: string;
+  employeeCode?: string;
+  department?: string;
+  group?: string;
+  status?: string;
+}
+
+export interface QuoteAssigneeOption {
+  value: string;
+  label: string;
+  group: 'st_group' | 'current_user';
+}
+
+export function isStGroupMember(raw: string | null | undefined): boolean {
+  const s = (raw || '').trim();
+  if (!s) return false;
+  const normalized = s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase();
+  return normalized === 'st' || /\bst\b/.test(normalized);
+}
+
+export function isEmployeeInStGroup(emp: {
+  department?: string | null;
+  group?: string | null;
+}): boolean {
+  return isStGroupMember(emp.department) || isStGroupMember(emp.group);
+}
+
+export function isTechnicalOrStDepartment(dept: string | null | undefined): boolean {
+  return isStGroupMember(dept);
+}
+
+export function resolveDefaultStQuoteAssignee(
+  employees: ReadonlyArray<QuoteAssigneeCandidate>,
+  currentUser?: {
+    fullName?: string | null;
+    employeeCode?: string | null;
+    department?: string | null;
+    group?: string | null;
+  } | null
+): string {
+  const currentFullName = (currentUser?.fullName || '').trim();
+  const currentCode = (currentUser?.employeeCode || '').trim().toLowerCase();
+  if (!currentFullName) return '';
+
+  const activeEmployees = employees.filter(
+    (e) => (e.status || '') !== 'Đã nghỉ việc' && Boolean(e.fullName?.trim())
+  );
+
+  const matchedEmp = activeEmployees.find(
+    (e) =>
+      e.fullName.trim().toLowerCase() === currentFullName.toLowerCase() ||
+      (Boolean(currentCode) &&
+        (e.employeeCode || '').trim().toLowerCase() === currentCode)
+  );
+
+  if (matchedEmp) {
+    return isEmployeeInStGroup(matchedEmp) ? matchedEmp.fullName.trim() : '';
+  }
+
+  return isEmployeeInStGroup({
+    department: currentUser?.department,
+    group: currentUser?.group,
+  })
+    ? currentFullName
+    : '';
+}
+
+export function buildQuoteAssigneeOptions(
+  employees: ReadonlyArray<QuoteAssigneeCandidate>,
+  currentUser?: {
+    fullName?: string | null;
+    employeeCode?: string | null;
+    department?: string | null;
+    group?: string | null;
+  } | null
+): QuoteAssigneeOption[] {
+  const seen = new Set<string>();
+  const stList: QuoteAssigneeOption[] = [];
+
+  const addUnique = (
+    name: string | null | undefined,
+    label: string,
+    group: QuoteAssigneeOption['group']
+  ) => {
+    const clean = (name || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    stList.push({ value: clean, label, group });
+  };
+
+  const activeStEmployees = employees.filter(
+    (e) =>
+      (e.status || '') !== 'Đã nghỉ việc' &&
+      Boolean(e.fullName?.trim()) &&
+      isEmployeeInStGroup(e)
+  );
+
+  for (const emp of activeStEmployees) {
+    const groupOrDept = (emp.group || emp.department || '').trim();
+    const code = (emp.employeeCode || '').trim();
+    const suffix = [code, groupOrDept].filter(Boolean).join(' · ');
+    const label = suffix ? `${emp.fullName.trim()} (${suffix})` : emp.fullName.trim();
+    addUnique(emp.fullName, label, 'st_group');
+  }
+
+  const cleanCurrentUser = (currentUser?.fullName || '').trim();
+  if (
+    cleanCurrentUser &&
+    !seen.has(cleanCurrentUser.toLowerCase()) &&
+    isEmployeeInStGroup({
+      department: currentUser?.department,
+      group: currentUser?.group,
+    })
+  ) {
+    const deptLabel = (currentUser?.group || currentUser?.department || 'ST').trim();
+    addUnique(
+      cleanCurrentUser,
+      `${cleanCurrentUser} (${deptLabel} · Đang đăng nhập)`,
+      'current_user'
+    );
+  }
+
+  stList.sort((a, b) => a.value.localeCompare(b.value, 'vi'));
+  return stList;
+}
+
+export function getQuotesInBatch(
+  quotes: ReadonlyArray<StCustomerQuote>,
+  targetQuote: StCustomerQuote
+): StCustomerQuote[] {
+  const code = (targetQuote.quote_code || '').trim().toLowerCase();
+  if (!code) return [targetQuote];
+  const matched = quotes.filter(
+    (q) => (q.quote_code || '').trim().toLowerCase() === code
+  );
+  return matched.length > 0 ? matched : [targetQuote];
 }
 
 export interface StRealtimeChangeEvent {
@@ -1538,6 +1712,9 @@ export function normalizeStChangeRequestRow(
 
 interface StEncodedQuoteMetaPayload {
   qc?: string | null;
+  sd?: string | null;
+  an?: string | null;
+  au?: string | null;
   pq?: string | null;
   sp?: string | null;
   ra?: string | null;
@@ -1574,6 +1751,9 @@ export function encodeQuoteMetaIntoNotes(
   userNotes: string | null | undefined,
   meta: {
     quote_code?: string | null;
+    source_department?: string | null;
+    assignee_name?: string | null;
+    attachment_url?: string | null;
     product_query?: string | null;
     spec_info?: string | null;
     received_at?: string | null;
@@ -1581,8 +1761,12 @@ export function encodeQuoteMetaIntoNotes(
   }
 ): string | null {
   const clean = (userNotes || '').replace(QUOTE_META_REGEX, '').trim();
+  const safeAttachment = normalizePublicAttachmentUrl(meta.attachment_url);
   const payload: StEncodedQuoteMetaPayload = {
     ...(meta.quote_code?.trim() ? { qc: meta.quote_code.trim() } : {}),
+    ...(meta.source_department?.trim() ? { sd: meta.source_department.trim() } : {}),
+    ...(meta.assignee_name?.trim() ? { an: meta.assignee_name.trim() } : {}),
+    ...(safeAttachment ? { au: safeAttachment } : {}),
     ...(meta.product_query?.trim() ? { pq: meta.product_query.trim() } : {}),
     ...(meta.spec_info?.trim() ? { sp: meta.spec_info.trim() } : {}),
     ...(meta.received_at?.trim() ? { ra: meta.received_at.trim() } : {}),
@@ -1699,6 +1883,18 @@ export function normalizeStCustomerQuoteRow(
     typeof row.quote_code === 'string' && row.quote_code.trim()
       ? row.quote_code.trim()
       : meta?.qc?.trim() || null;
+  const rawSourceDepartment =
+    typeof row.source_department === 'string' && row.source_department.trim()
+      ? row.source_department.trim()
+      : meta?.sd?.trim() || null;
+  const rawAssigneeName =
+    typeof row.assignee_name === 'string' && row.assignee_name.trim()
+      ? row.assignee_name.trim()
+      : meta?.an?.trim() || null;
+  const rawAttachmentUrl =
+    normalizePublicAttachmentUrl(row.attachment_url) ||
+    normalizePublicAttachmentUrl(meta?.au) ||
+    null;
 
   return {
     id: String(row.id || ''),
@@ -1708,6 +1904,9 @@ export function normalizeStCustomerQuoteRow(
       row.customer_short_name.trim()
         ? row.customer_short_name.trim()
         : null,
+    source_department: rawSourceDepartment,
+    assignee_name: rawAssigneeName,
+    attachment_url: rawAttachmentUrl,
     product_query: rawProductQuery,
     spec_info: rawSpecInfo,
     received_at: rawReceivedAt,

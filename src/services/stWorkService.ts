@@ -2036,12 +2036,16 @@ export async function deleteStChangeRequest(id: string): Promise<void> {
 // Hoàn toàn tách biệt với `st_products`
 // ==========================================
 
+let supportsQuoteRichColumns: boolean | null = null;
 let supportsQuoteExtendedColumns: boolean | null = null;
 let supportsQuoteCodeColumn: boolean | null = null;
 
 export interface StCustomerQuoteWriteInput {
   quote_code?: string | null;
   customer_short_name: string;
+  source_department?: string | null;
+  assignee_name?: string | null;
+  attachment_url?: string | null;
   product_query: string;
   spec_info?: string | null;
   received_at: string;
@@ -2055,7 +2059,8 @@ function buildQuotePayloads(
   input: StCustomerQuoteWriteInput,
   nowIso: string
 ): {
-  fullPayload: Record<string, unknown>;
+  richPayload: Record<string, unknown>;
+  midExtendedPayload: Record<string, unknown>;
   compatWithCodePayload: Record<string, unknown>;
   minimalCompatPayload: Record<string, unknown>;
 } {
@@ -2066,7 +2071,19 @@ function buildQuotePayloads(
       'Vui lòng nhập Khách hàng và Mã hàng / Tên hàng khách hỏi.'
     );
   }
+  const rawAttachment = input.attachment_url?.trim() || '';
+  const cleanAttachmentUrl = rawAttachment
+    ? sanitizePublicImageUrl(rawAttachment)
+    : null;
+  if (rawAttachment && !cleanAttachmentUrl) {
+    throw new Error(
+      'Đường dẫn File thông số / Bản vẽ không hợp lệ (chỉ hỗ trợ liên kết https:// hoặc http://).'
+    );
+  }
+
   const cleanQuoteCode = input.quote_code?.trim() || null;
+  const cleanSourceDept = input.source_department?.trim() || null;
+  const cleanAssignee = input.assignee_name?.trim() || null;
   const cleanSpec = input.spec_info?.trim() || null;
   const cleanReceivedAt = input.received_at?.trim() || getLocalIsoDateToday();
   const cleanDueDate = input.due_date?.trim() || null;
@@ -2077,9 +2094,12 @@ function buildQuotePayloads(
   );
   const cleanNotes = input.notes?.trim() || null;
 
-  const fullPayload: Record<string, unknown> = {
+  const richPayload: Record<string, unknown> = {
     quote_code: cleanQuoteCode,
     customer_short_name: cleanCustomer,
+    source_department: cleanSourceDept,
+    assignee_name: cleanAssignee,
+    attachment_url: cleanAttachmentUrl,
     product_query: cleanProductQuery,
     spec_info: cleanSpec,
     received_at: cleanReceivedAt,
@@ -2090,8 +2110,30 @@ function buildQuotePayloads(
     updated_at: nowIso,
   };
 
-  const encodedNotes = encodeQuoteMetaIntoNotes(cleanNotes, {
+  const midEncodedNotes = encodeQuoteMetaIntoNotes(cleanNotes, {
+    source_department: cleanSourceDept,
+    assignee_name: cleanAssignee,
+    attachment_url: cleanAttachmentUrl,
+  });
+
+  const midExtendedPayload: Record<string, unknown> = {
     quote_code: cleanQuoteCode,
+    customer_short_name: cleanCustomer,
+    product_query: cleanProductQuery,
+    spec_info: cleanSpec,
+    received_at: cleanReceivedAt,
+    due_date: cleanDueDate,
+    quoted_at: cleanQuotedAt,
+    status: cleanStatus,
+    notes: midEncodedNotes,
+    updated_at: nowIso,
+  };
+
+  const fullEncodedNotes = encodeQuoteMetaIntoNotes(cleanNotes, {
+    quote_code: cleanQuoteCode,
+    source_department: cleanSourceDept,
+    assignee_name: cleanAssignee,
+    attachment_url: cleanAttachmentUrl,
     product_query: cleanProductQuery,
     spec_info: cleanSpec,
     received_at: cleanReceivedAt,
@@ -2103,7 +2145,7 @@ function buildQuotePayloads(
     customer_short_name: cleanCustomer,
     quoted_at: cleanQuotedAt,
     status: cleanStatus,
-    notes: encodedNotes,
+    notes: fullEncodedNotes,
     updated_at: nowIso,
   };
 
@@ -2111,11 +2153,16 @@ function buildQuotePayloads(
     customer_short_name: cleanCustomer,
     quoted_at: cleanQuotedAt,
     status: cleanStatus,
-    notes: encodedNotes,
+    notes: fullEncodedNotes,
     updated_at: nowIso,
   };
 
-  return { fullPayload, compatWithCodePayload, minimalCompatPayload };
+  return {
+    richPayload,
+    midExtendedPayload,
+    compatWithCodePayload,
+    minimalCompatPayload,
+  };
 }
 
 export async function batchCreateStCustomerQuotes(
@@ -2148,9 +2195,22 @@ export async function batchCreateStCustomerQuotes(
     return createdAll;
   };
 
+  if (supportsQuoteRichColumns !== false) {
+    try {
+      const created = await postBatch(built.map((b) => b.richPayload));
+      supportsQuoteRichColumns = true;
+      supportsQuoteExtendedColumns = true;
+      supportsQuoteCodeColumn = true;
+      return created;
+    } catch (err) {
+      if (!isMissingWorkflowColumnError(err)) throw err;
+      supportsQuoteRichColumns = false;
+    }
+  }
+
   if (supportsQuoteExtendedColumns !== false) {
     try {
-      const created = await postBatch(built.map((b) => b.fullPayload));
+      const created = await postBatch(built.map((b) => b.midExtendedPayload));
       supportsQuoteExtendedColumns = true;
       supportsQuoteCodeColumn = true;
       return created;
@@ -2192,8 +2252,12 @@ export async function updateStCustomerQuote(
     throw new Error('Thiếu mã bản ghi (id) để cập nhật Báo giá khách hàng.');
   }
   const nowIso = new Date().toISOString();
-  const { fullPayload, compatWithCodePayload, minimalCompatPayload } =
-    buildQuotePayloads(input, nowIso);
+  const {
+    richPayload,
+    midExtendedPayload,
+    compatWithCodePayload,
+    minimalCompatPayload,
+  } = buildQuotePayloads(input, nowIso);
 
   const patchRow = async (
     payload: Record<string, unknown>
@@ -2212,9 +2276,22 @@ export async function updateStCustomerQuote(
     return normalizeStCustomerQuoteRow(rows[0]);
   };
 
+  if (supportsQuoteRichColumns !== false) {
+    try {
+      const updated = await patchRow(richPayload);
+      supportsQuoteRichColumns = true;
+      supportsQuoteExtendedColumns = true;
+      supportsQuoteCodeColumn = true;
+      return updated;
+    } catch (err) {
+      if (!isMissingWorkflowColumnError(err)) throw err;
+      supportsQuoteRichColumns = false;
+    }
+  }
+
   if (supportsQuoteExtendedColumns !== false) {
     try {
-      const updated = await patchRow(fullPayload);
+      const updated = await patchRow(midExtendedPayload);
       supportsQuoteExtendedColumns = true;
       supportsQuoteCodeColumn = true;
       return updated;
@@ -2238,9 +2315,48 @@ export async function updateStCustomerQuote(
   return patchRow(minimalCompatPayload);
 }
 
+export async function saveStCustomerQuoteBatch(params: {
+  updates: Array<{ id: string; input: StCustomerQuoteWriteInput }>;
+  creates: StCustomerQuoteWriteInput[];
+}): Promise<{
+  updated: StCustomerQuote[];
+  created: StCustomerQuote[];
+}> {
+  const updated: StCustomerQuote[] = [];
+  for (const item of params.updates) {
+    const saved = await updateStCustomerQuote(item.id, item.input);
+    updated.push(saved);
+  }
+  const created =
+    params.creates.length > 0
+      ? await batchCreateStCustomerQuotes(params.creates)
+      : [];
+  return { updated, created };
+}
+
 export async function deleteStCustomerQuote(id: string): Promise<void> {
   await overtimeSupabase.request<void>(
     `st_customer_quotes?id=eq.${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
+export async function deleteStCustomerQuotes(
+  ids: ReadonlyArray<string>
+): Promise<void> {
+  const uniqueIds = Array.from(
+    new Set(ids.map((id) => (id || '').trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return;
+  if (uniqueIds.length === 1) {
+    await deleteStCustomerQuote(uniqueIds[0]);
+    return;
+  }
+  const inFilter = uniqueIds.map((id) => encodeURIComponent(id)).join(',');
+  await overtimeSupabase.request<void>(
+    `st_customer_quotes?id=in.(${inFilter})`,
     {
       method: 'DELETE',
     }

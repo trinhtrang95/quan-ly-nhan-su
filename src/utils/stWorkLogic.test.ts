@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyRealtimeStRow,
+  buildQuoteAssigneeOptions,
+  buildQuoteSourceDepartmentOptions,
   calculateCompletionDays,
   classifyNewProductKanbanColumn,
   computeAutoVerificationConclusion,
@@ -27,10 +29,12 @@ import {
   generateNextRequestCode,
   getNewProductWaitingLabel,
   getPendingWorkflowStep,
+  getQuotesInBatch,
   getStNewProductWeekOptions,
   groupNewProductsByKanbanColumn,
   isNewProductCompleted,
   isQuoteCompleted,
+  isStGroupMember,
   mergeProductsWithStatus,
   mergeVerificationsWithProducts,
   normalizeChangeRequestProcessStage,
@@ -43,6 +47,7 @@ import {
   normalizeStProductRow,
   normalizeStVerificationRow,
   normalizeStVerificationStatus,
+  resolveDefaultStQuoteAssignee,
   resolveOverviewPeriodRange,
   resolveReportPeriodRange,
   sanitizeSequentialLotValues,
@@ -1567,7 +1572,7 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     );
   });
 
-  it('handles customer quote statuses, [ST_QUOTE_META] fallback, quote_code sequence, wait days, and Excel export cleanly', () => {
+  it('handles customer quote statuses, [ST_QUOTE_META] fallback, quote_code sequence, wait days, batch grouping, options, and 14-column Excel export cleanly', () => {
     // 1. Status normalization & completion helper
     assert.equal(normalizeStCustomerQuoteStatus(null), 'Chờ báo giá');
     assert.equal(normalizeStCustomerQuoteStatus('Đang chờ'), 'Chờ báo giá');
@@ -1579,9 +1584,12 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(normalizeStCustomerQuoteStatus('Từ chối / Hủy'), 'Từ chối / Hủy');
     assert.equal(normalizeStCustomerQuoteStatus('Chờ báo giá', '2026-12-05'), 'Đã báo giá');
 
-    // 2. [ST_QUOTE_META] encoding & row normalization (both fallback and native precedence)
+    // 2. [ST_QUOTE_META] encoding & row normalization (both fallback and native precedence + unsafe URL blocking)
     const encoded = encodeQuoteMetaIntoNotes('Khách cần gấp trong tuần', {
       quote_code: 'BG-0512-01',
+      source_department: 'Kinh doanh',
+      assignee_name: 'Nguyễn Văn ST',
+      attachment_url: 'https://pub-test.r2.dev/st-customer-quotes/coil-drawing.pdf',
       product_query: 'Motor Coil 48V (mẫu mới)',
       spec_info: 'Dây đồng 0.4mm, lõi ferrite EE25',
       received_at: '2026-12-01',
@@ -1598,6 +1606,12 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       created_at: '2026-12-01T03:00:00Z',
     });
     assert.equal(fallbackRow.quote_code, 'BG-0512-01');
+    assert.equal(fallbackRow.source_department, 'Kinh doanh');
+    assert.equal(fallbackRow.assignee_name, 'Nguyễn Văn ST');
+    assert.equal(
+      fallbackRow.attachment_url,
+      'https://pub-test.r2.dev/st-customer-quotes/coil-drawing.pdf'
+    );
     assert.equal(fallbackRow.product_query, 'Motor Coil 48V (mẫu mới)');
     assert.equal(fallbackRow.spec_info, 'Dây đồng 0.4mm, lõi ferrite EE25');
     assert.equal(fallbackRow.received_at, '2026-12-01');
@@ -1605,9 +1619,24 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(fallbackRow.notes, 'Khách cần gấp trong tuần');
     assert.equal(isQuoteCompleted(fallbackRow), false);
 
+    // Unsafe javascript: / data: attachment URLs must be stripped to null
+    const unsafeEncoded = encodeQuoteMetaIntoNotes('Note', {
+      quote_code: 'BG-0512-99',
+      attachment_url: 'javascript:alert(1)',
+    });
+    const unsafeRow = normalizeStCustomerQuoteRow({
+      id: 'q-unsafe',
+      attachment_url: 'data:text/html,<script>alert(1)</script>',
+      notes: unsafeEncoded,
+    });
+    assert.equal(unsafeRow.attachment_url, null);
+
     const nativeRow = normalizeStCustomerQuoteRow({
       id: 'q-nat-1',
       quote_code: 'BG-0512-02',
+      source_department: 'Ban Giám Đốc / Sếp trực tiếp',
+      assignee_name: 'Trần Thị Kỹ Thuật',
+      attachment_url: 'https://drive.google.com/file/d/abc123/view',
       customer_short_name: 'LG',
       product_query: 'Sensor Housing V2',
       spec_info: 'ABS chống cháy',
@@ -1619,6 +1648,12 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       created_at: '2026-12-02T03:00:00Z',
     });
     assert.equal(nativeRow.quote_code, 'BG-0512-02');
+    assert.equal(nativeRow.source_department, 'Ban Giám Đốc / Sếp trực tiếp');
+    assert.equal(nativeRow.assignee_name, 'Trần Thị Kỹ Thuật');
+    assert.equal(
+      nativeRow.attachment_url,
+      'https://drive.google.com/file/d/abc123/view'
+    );
     assert.equal(nativeRow.product_query, 'Sensor Housing V2');
     assert.equal(nativeRow.spec_info, 'ABS chống cháy');
     assert.equal(nativeRow.received_at, '2026-12-02');
@@ -1626,7 +1661,127 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     assert.equal(nativeRow.status, 'Khách chốt đơn');
     assert.equal(isQuoteCompleted(nativeRow), true);
 
-    // 3. Quote code generator BG-DDMM-XX
+    // 3. Source department & assignee options + batch grouping
+    const deptOptions = buildQuoteSourceDepartmentOptions(
+      ['Phát triển', 'Kinh doanh', 'Sản xuất'],
+      [fallbackRow, nativeRow]
+    );
+    assert.equal(deptOptions[0], 'Ban Giám Đốc / Sếp trực tiếp');
+    assert.ok(deptOptions.includes('Kinh doanh'));
+    assert.ok(deptOptions.includes('Phát triển'));
+    assert.ok(deptOptions.includes('Sản xuất'));
+    assert.equal(
+      deptOptions.filter((d) => d.toLowerCase() === 'kinh doanh').length,
+      1
+    );
+
+    assert.equal(isStGroupMember('ST'), true);
+    assert.equal(isStGroupMember('st'), true);
+    assert.equal(isStGroupMember('Nhóm ST'), true);
+    assert.equal(isStGroupMember('Kỹ thuật ST'), true);
+    assert.equal(isStGroupMember('Kinh doanh'), false);
+    assert.equal(isStGroupMember('JIG/AUTO 2'), false);
+    assert.equal(isStGroupMember('Testing'), false);
+
+    const mockEmployees = [
+      {
+        id: 'e1',
+        fullName: 'Lê Văn A',
+        employeeCode: 'NV01',
+        department: 'Kinh doanh',
+        status: 'Đang làm việc',
+      },
+      {
+        id: 'e2',
+        fullName: 'Phạm Văn ST',
+        employeeCode: 'NV02',
+        department: 'Kỹ thuật ST',
+        status: 'Đang làm việc',
+      },
+      {
+        id: 'e4',
+        fullName: 'Trần Thị Nhóm ST',
+        employeeCode: 'NV04',
+        department: 'Kỹ thuật',
+        group: 'st',
+        status: 'Đang làm việc',
+      },
+      {
+        id: 'e5',
+        fullName: 'Hoàng JIG Auto',
+        employeeCode: 'NV05',
+        department: 'JIG/AUTO',
+        status: 'Đang làm việc',
+      },
+      {
+        id: 'e3',
+        fullName: 'Cựu Nhân Viên ST',
+        employeeCode: 'NV03',
+        department: 'ST',
+        status: 'Đã nghỉ việc',
+      },
+    ];
+
+    const assigneeOptionsNonStUser = buildQuoteAssigneeOptions(mockEmployees, {
+      fullName: 'Quản trị Viên',
+      department: 'Ban Giám Đốc',
+    });
+    assert.deepEqual(
+      assigneeOptionsNonStUser.map((o) => o.value),
+      ['Phạm Văn ST', 'Trần Thị Nhóm ST']
+    );
+    assert.equal(
+      resolveDefaultStQuoteAssignee(mockEmployees, {
+        fullName: 'Quản trị Viên',
+        department: 'Ban Giám Đốc',
+      }),
+      ''
+    );
+    assert.equal(
+      resolveDefaultStQuoteAssignee(mockEmployees, {
+        fullName: 'Phạm Văn ST',
+        employeeCode: 'NV02',
+        department: 'Kỹ thuật ST',
+      }),
+      'Phạm Văn ST'
+    );
+    assert.equal(
+      resolveDefaultStQuoteAssignee(mockEmployees, {
+        fullName: 'Nguyễn ST Mới',
+        department: 'ST',
+      }),
+      'Nguyễn ST Mới'
+    );
+    const assigneeOptionsWithStUser = buildQuoteAssigneeOptions(mockEmployees, {
+      fullName: 'Nguyễn ST Mới',
+      department: 'ST',
+    });
+    assert.ok(
+      assigneeOptionsWithStUser.some((o) => o.value === 'Nguyễn ST Mới')
+    );
+
+    const secondInBatch = {
+      ...fallbackRow,
+      id: 'q-fb-2',
+      product_query: 'Motor Coil 24V',
+    };
+    const batchItems = getQuotesInBatch(
+      [fallbackRow, nativeRow, secondInBatch],
+      fallbackRow
+    );
+    assert.deepEqual(
+      batchItems.map((b) => b.id),
+      ['q-fb-1', 'q-fb-2']
+    );
+    assert.deepEqual(
+      getQuotesInBatch([fallbackRow, nativeRow], {
+        ...fallbackRow,
+        quote_code: null,
+      }).map((b) => b.id),
+      ['q-fb-1']
+    );
+
+    // 4. Quote code generator BG-DDMM-XX
     assert.equal(
       generateNextQuoteCode([fallbackRow, nativeRow], '2026-12-05'),
       'BG-0512-03'
@@ -1636,7 +1791,7 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       'BG-0612-01'
     );
 
-    // 4. Wait days calculation & >=3 days overdue warning
+    // 5. Wait days calculation & >=3 days overdue warning
     const overdueWait = computeQuoteWaitDays(fallbackRow, '2026-12-04');
     assert.deepEqual(overdueWait, {
       days: 3,
@@ -1656,7 +1811,7 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       isOverdueWarning: false,
     });
 
-    // 5. Excel export workbook for Báo giá khách hàng
+    // 6. Excel export workbook (14 columns) for Báo giá khách hàng
     const wb = buildCustomerQuotesWorkbook([fallbackRow, nativeRow], 'Dữ liệu kiểm thử');
     assert.deepEqual(
       wb.worksheets.map((ws) => ws.name),
@@ -1664,27 +1819,39 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
     );
     const sheet = wb.getWorksheet('Báo giá khách hàng');
     assert.ok(sheet);
-    assert.equal(sheet.columnCount, 11);
+    assert.equal(sheet.columnCount, 14);
     const headers = sheet.getRow(3).values as unknown[];
     assert.equal(headers[1], 'STT');
     assert.equal(headers[2], 'Mã đợt / Email');
-    assert.equal(headers[3], 'Khách hàng');
-    assert.equal(headers[4], 'Mã hàng / Tên hàng khách hỏi');
-    assert.equal(headers[5], 'Quy cách / Thông tin tạm');
-    assert.equal(headers[6], 'Ngày nhận');
-    assert.equal(headers[7], 'Hạn báo giá');
-    assert.equal(headers[8], 'Ngày gửi báo giá');
-    assert.equal(headers[9], 'Số ngày chờ');
-    assert.equal(headers[10], 'Trạng thái');
-    assert.equal(headers[11], 'Ghi chú');
+    assert.equal(headers[3], 'Nguồn / Bộ phận');
+    assert.equal(headers[4], 'Khách hàng');
+    assert.equal(headers[5], 'Mã hàng / Tên hàng khách hỏi');
+    assert.equal(headers[6], 'Quy cách / Thông tin tạm');
+    assert.equal(headers[7], 'Người phụ trách');
+    assert.equal(headers[8], 'Ngày nhận');
+    assert.equal(headers[9], 'Hạn báo giá');
+    assert.equal(headers[10], 'Ngày gửi báo giá');
+    assert.equal(headers[11], 'Số ngày chờ');
+    assert.equal(headers[12], 'Trạng thái');
+    assert.equal(headers[13], 'Tài liệu / PDF');
+    assert.equal(headers[14], 'Ghi chú');
 
     assert.equal(sheet.getCell(4, 2).value, 'BG-0512-01');
-    assert.equal(sheet.getCell(4, 3).value, 'SAMSUNG');
-    assert.equal(sheet.getCell(4, 4).value, 'Motor Coil 48V (mẫu mới)');
-    assert.equal(sheet.getCell(4, 10).value, 'Chờ báo giá');
+    assert.equal(sheet.getCell(4, 3).value, 'Kinh doanh');
+    assert.equal(sheet.getCell(4, 4).value, 'SAMSUNG');
+    assert.equal(sheet.getCell(4, 5).value, 'Motor Coil 48V (mẫu mới)');
+    assert.equal(sheet.getCell(4, 7).value, 'Nguyễn Văn ST');
+    assert.equal(sheet.getCell(4, 12).value, 'Chờ báo giá');
+    assert.equal(
+      sheet.getCell(4, 13).value,
+      'https://pub-test.r2.dev/st-customer-quotes/coil-drawing.pdf'
+    );
     assert.equal(sheet.getCell(5, 2).value, 'BG-0512-02');
-    assert.equal(sheet.getCell(5, 9).value, '2 ngày');
-    assert.equal(sheet.getCell(5, 10).value, 'Khách chốt đơn');
+    assert.equal(sheet.getCell(5, 3).value, 'Ban Giám Đốc / Sếp trực tiếp');
+    assert.equal(sheet.getCell(5, 7).value, 'Trần Thị Kỹ Thuật');
+    assert.equal(sheet.getCell(5, 11).value, '2 ngày');
+    assert.equal(sheet.getCell(5, 12).value, 'Khách chốt đơn');
   });
 });
+
 

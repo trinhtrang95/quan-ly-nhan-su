@@ -2609,6 +2609,8 @@ function AppContent() {
               >
                 <StWorkWorkspace
                   groups={effectiveGroups}
+                  employees={companyEmployees}
+                  currentUser={currentUser}
                   activeSubTab={stWorkSubTab}
                   onSubTabChange={(subTab) => setStWorkSubTab(subTab)}
                   quickAction={stQuickAction}

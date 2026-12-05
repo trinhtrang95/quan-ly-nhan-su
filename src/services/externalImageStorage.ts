@@ -505,3 +505,101 @@ export async function uploadImageToCloudflareR2(
     height: compressed.height,
   };
 }
+
+export const MAX_R2_ATTACHMENT_BYTES = 15 * 1024 * 1024; // 15MB
+
+export function isPdfAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean {
+  return (
+    file.type === 'application/pdf' || /\.pdf$/i.test((file.name || '').trim())
+  );
+}
+
+export function isImageAttachmentFile(file: Pick<File, 'name' | 'type'>): boolean {
+  return (
+    file.type.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp)$/i.test((file.name || '').trim())
+  );
+}
+
+export async function uploadAttachmentToCloudflareR2(
+  file: File,
+  options: R2UploadOptions = {}
+): Promise<R2UploadResult & { isPdf: boolean }> {
+  if (!file) {
+    throw new Error('Chưa chọn tệp PDF hoặc ảnh để tải lên.');
+  }
+
+  const isPdf = isPdfAttachmentFile(file);
+  const isImage = isImageAttachmentFile(file);
+  if (!isPdf && !isImage) {
+    throw new Error('Chỉ hỗ trợ định dạng tệp PDF (.pdf) hoặc Ảnh (.png, .jpg, .webp).');
+  }
+
+  if (file.size > MAX_R2_ATTACHMENT_BYTES) {
+    throw new Error(
+      'Dung lượng tệp vượt quá giới hạn 15MB. Vui lòng chọn tệp nhẹ hơn.'
+    );
+  }
+
+  if (isImage) {
+    const imgRes = await uploadImageToCloudflareR2(file, {
+      ...options,
+      folder: options.folder || 'st-customer-quotes',
+    });
+    return { ...imgRes, isPdf: false };
+  }
+
+  const effective = options.configOverride
+    ? resolveEffectiveR2Config(options.configOverride, getEnvR2StorageConfig())
+    : (await fetchR2StorageConfig()).effective;
+
+  if (!effective.workerUrl || !isValidHttpUrl(effective.workerUrl)) {
+    throw new Error(
+      'Chưa cấu hình Cloudflare R2 Worker URL. Vui lòng vào Hệ thống / Cài đặt → Lưu trữ ảnh R2 để thiết lập.'
+    );
+  }
+  if (!effective.uploadToken) {
+    throw new Error(
+      'Chưa cấu hình Upload Token (X-Upload-Token) cho Cloudflare R2. Vui lòng vào Hệ thống / Cài đặt → Lưu trữ ảnh R2 để thiết lập.'
+    );
+  }
+
+  const originalSizeKB = Math.max(1, Math.round(file.size / 1024));
+  const formData = new FormData();
+  formData.append('file', file, file.name);
+  formData.append('folder', options.folder || 'st-customer-quotes');
+
+  const fetchImpl = options.fetchFn || fetch;
+  const response = await fetchImpl(effective.workerUrl, {
+    method: 'POST',
+    headers: {
+      'X-Upload-Token': effective.uploadToken,
+    },
+    body: formData,
+  });
+
+  const responseText = await response.text();
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      throw new Error(
+        'Xác thực Upload Token Cloudflare R2 thất bại (401/403). Vui lòng kiểm tra lại X-Upload-Token trong Cài đặt.'
+      );
+    }
+    throw new Error(
+      `Tải tệp PDF lên Cloudflare R2 thất bại (HTTP ${response.status}): ${
+        responseText.slice(0, 140) || response.statusText
+      }`
+    );
+  }
+
+  const publicUrl = extractR2UrlFromResponse(responseText);
+  return {
+    url: publicUrl,
+    compressedSizeKB: originalSizeKB,
+    originalSizeKB,
+    width: 0,
+    height: 0,
+    isPdf: true,
+  };
+}
+

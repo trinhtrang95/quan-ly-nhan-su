@@ -3,34 +3,50 @@ import {
   AlertCircle,
   AlertTriangle,
   Copy,
+  ExternalLink,
   FileSpreadsheet,
+  FileText,
+  Layers,
+  Link2,
   Loader2,
   MailPlus,
+  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
   Search,
-  Send,
   Trash2,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { useConfiguredPageSize } from '../../hooks/useConfiguredPageSize';
 import {
+  sanitizePublicImageUrl,
+  uploadAttachmentToCloudflareR2,
+} from '../../services/externalImageStorage';
+import {
   batchCreateStCustomerQuotes,
   deleteStCustomerQuote,
+  deleteStCustomerQuotes,
+  saveStCustomerQuoteBatch,
   StCustomerQuoteWriteInput,
   updateStCustomerQuote,
 } from '../../services/stWorkService';
+import { CompanyDepartment, Employee, UserAccount } from '../../types/hr';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import { paginateItems } from '../../utils/paginationLogic';
 import { exportCustomerQuotesExcel } from '../../utils/stWorkExportService';
 import {
+  buildQuoteAssigneeOptions,
+  buildQuoteSourceDepartmentOptions,
   computeQuoteWaitDays,
   formatNumberVN,
   formatStDateVN,
   generateNextQuoteCode,
   getLocalIsoDateToday,
+  getQuotesInBatch,
   normalizeStCustomerQuoteStatus,
+  resolveDefaultStQuoteAssignee,
   ST_CUSTOMER_QUOTE_STATUS_META,
   ST_CUSTOMER_QUOTE_STATUSES,
   StCustomer,
@@ -39,6 +55,7 @@ import {
   StProduct,
   toIsoDateOnly,
 } from '../../utils/stWorkLogic';
+import { LightboxModal } from '../LightboxModal';
 import {
   DataTableCardShell,
   ICON_ACTION_BTN_CLASS,
@@ -48,20 +65,60 @@ import {
 export interface StCustomerQuotesTabProps {
   customerQuotes?: StCustomerQuote[];
   customers?: StCustomer[];
+  companyDepartments?: CompanyDepartment[];
+  employees?: Employee[];
+  currentUser?: UserAccount | null;
   products?: StProduct[]; // Giữ tương thích prop cũ, tuyệt đối không liên kết nghiệp vụ với st_products
   isLoading?: boolean;
   onRefresh?: () => Promise<void> | void;
   onQuotesCreated?: (created: StCustomerQuote[]) => void;
   onQuoteUpdated?: (updated: StCustomerQuote) => void;
+  onBatchSaved?: (result: {
+    updated: StCustomerQuote[];
+    created: StCustomerQuote[];
+  }) => void;
   onQuoteDeleted?: (deletedId: string) => void;
+  onQuotesDeleted?: (deletedIds: string[]) => void;
   onShowToast?: (message: string) => void;
 }
+
+type DeleteConfirmTarget =
+  | {
+      mode: 'single_existing';
+      quoteId: string;
+      localKey: string;
+      label: string;
+      customerName: string;
+    }
+  | {
+      mode: 'batch';
+      quoteIds: string[];
+      quoteCode: string;
+      customerName: string;
+      totalLines: number;
+    };
 
 interface DraftQuoteLine {
   localKey: string;
   product_query: string;
   spec_info: string;
   notes: string;
+}
+
+interface BatchEditQuoteLine {
+  localKey: string;
+  existingId?: string;
+  product_query: string;
+  spec_info: string;
+  quoted_at: string;
+  status: StCustomerQuoteStatus;
+  notes: string;
+}
+
+interface AttachmentPreviewTarget {
+  url: string;
+  title: string;
+  subtitle?: string;
 }
 
 function createEmptyQuoteLine(): DraftQuoteLine {
@@ -73,20 +130,42 @@ function createEmptyQuoteLine(): DraftQuoteLine {
   };
 }
 
+function createEmptyBatchEditLine(): BatchEditQuoteLine {
+  return {
+    localKey: `ebline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    product_query: '',
+    spec_info: '',
+    quoted_at: '',
+    status: 'Chờ báo giá',
+    notes: '',
+  };
+}
+
+function isImageUrlLikely(url: string): boolean {
+  const cleanPath = url.split('?')[0].split('#')[0].toLowerCase();
+  return /\.(png|jpe?g|webp|gif|bmp|svg)$/.test(cleanPath);
+}
+
 type StatusFilterValue = 'ALL' | StCustomerQuoteStatus;
 
 export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   customerQuotes = [],
   customers = [],
+  companyDepartments = [],
+  employees = [],
+  currentUser = null,
   isLoading = false,
   onRefresh,
   onQuotesCreated,
   onQuoteUpdated,
+  onBatchSaved,
   onQuoteDeleted,
+  onQuotesDeleted,
   onShowToast,
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [customerFilter, setCustomerFilter] = useState<string>('ALL');
+  const [sourceDeptFilter, setSourceDeptFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilterValue>('ALL');
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useConfiguredPageSize();
@@ -95,9 +174,15 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   // Create Modal State ("1 Email / Phiếu báo giá — Nhiều dòng mã hàng")
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [createCustomerName, setCreateCustomerName] = useState<string>('');
+  const [createSourceDepartment, setCreateSourceDepartment] =
+    useState<string>('');
+  const [createAssigneeName, setCreateAssigneeName] = useState<string>('');
   const [createReceivedAt, setCreateReceivedAt] = useState<string>('');
   const [createDueDate, setCreateDueDate] = useState<string>('');
   const [createQuoteCode, setCreateQuoteCode] = useState<string>('');
+  const [createAttachmentUrl, setCreateAttachmentUrl] = useState<string>('');
+  const [isUploadingCreateFile, setIsUploadingCreateFile] =
+    useState<boolean>(false);
   const [createCommonNotes, setCreateCommonNotes] = useState<string>('');
   const [createLines, setCreateLines] = useState<DraftQuoteLine[]>([
     createEmptyQuoteLine(),
@@ -105,22 +190,29 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   const [createErrorMsg, setCreateErrorMsg] = useState<string>('');
   const [isSubmittingCreate, setIsSubmittingCreate] = useState<boolean>(false);
   const createWasOpenRef = useRef(false);
+  const createFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Edit Modal State
-  const [editingQuote, setEditingQuote] = useState<StCustomerQuote | null>(null);
-  const [editQuoteCode, setEditQuoteCode] = useState<string>('');
-  const [editCustomerName, setEditCustomerName] = useState<string>('');
-  const [editProductQuery, setEditProductQuery] = useState<string>('');
-  const [editSpecInfo, setEditSpecInfo] = useState<string>('');
-  const [editReceivedAt, setEditReceivedAt] = useState<string>('');
-  const [editDueDate, setEditDueDate] = useState<string>('');
-  const [editQuotedAt, setEditQuotedAt] = useState<string>('');
-  const [editStatus, setEditStatus] =
-    useState<StCustomerQuoteStatus>('Chờ báo giá');
-  const [editNotes, setEditNotes] = useState<string>('');
-  const [editAutoStatusHint, setEditAutoStatusHint] = useState<boolean>(false);
+  // Edit Batch Modal State ("Cập nhật đợt báo giá: [Mã đợt]")
+  const [editBatchTriggerQuote, setEditBatchTriggerQuote] =
+    useState<StCustomerQuote | null>(null);
+  const [editBatchQuoteCode, setEditBatchQuoteCode] = useState<string>('');
+  const [editBatchCustomerName, setEditBatchCustomerName] =
+    useState<string>('');
+  const [editBatchSourceDept, setEditBatchSourceDept] = useState<string>('');
+  const [editBatchAssigneeName, setEditBatchAssigneeName] =
+    useState<string>('');
+  const [editBatchReceivedAt, setEditBatchReceivedAt] = useState<string>('');
+  const [editBatchDueDate, setEditBatchDueDate] = useState<string>('');
+  const [editBatchAttachmentUrl, setEditBatchAttachmentUrl] =
+    useState<string>('');
+  const [isUploadingEditFile, setIsUploadingEditFile] =
+    useState<boolean>(false);
+  const [editBatchLines, setEditBatchLines] = useState<BatchEditQuoteLine[]>(
+    []
+  );
   const [editErrorMsg, setEditErrorMsg] = useState<string>('');
   const [isSubmittingEdit, setIsSubmittingEdit] = useState<boolean>(false);
+  const editFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Quick Status / Quote Date Modal State
   const [quickStatusQuote, setQuickStatusQuote] =
@@ -132,10 +224,14 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   const [isSubmittingQuickStatus, setIsSubmittingQuickStatus] =
     useState<boolean>(false);
 
-  // Delete Confirm Modal State
-  const [deleteTargetQuote, setDeleteTargetQuote] =
-    useState<StCustomerQuote | null>(null);
+  // Delete Confirm Modal State (dùng bên trong Modal Cập nhật đợt báo giá)
+  const [deleteConfirmTarget, setDeleteConfirmTarget] =
+    useState<DeleteConfirmTarget | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+
+  // Attachment Preview State (Image Lightbox or PDF/Document Preview Modal)
+  const [previewTarget, setPreviewTarget] =
+    useState<AttachmentPreviewTarget | null>(null);
 
   const todayIso = getLocalIsoDateToday();
 
@@ -155,7 +251,26 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     return list.sort((a, b) => a.localeCompare(b, 'vi'));
   }, [customers, customerQuotes]);
 
-  // Base filter (search + customer) used so status buttons show exact counts
+  const sourceDepartmentOptions = useMemo(
+    () =>
+      buildQuoteSourceDepartmentOptions(
+        companyDepartments.map((d) => d.name),
+        customerQuotes
+      ),
+    [companyDepartments, customerQuotes]
+  );
+
+  const assigneeOptions = useMemo(
+    () => buildQuoteAssigneeOptions(employees, currentUser),
+    [employees, currentUser]
+  );
+
+  const defaultSuggestedAssignee = useMemo(
+    () => resolveDefaultStQuoteAssignee(employees, currentUser),
+    [employees, currentUser]
+  );
+
+  // Base filter (search + customer + source department) used so status buttons show exact counts
   const baseFilteredQuotes = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return customerQuotes.filter((q) => {
@@ -165,10 +280,19 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       ) {
         return false;
       }
+      if (
+        sourceDeptFilter !== 'ALL' &&
+        (q.source_department || '').trim().toLowerCase() !==
+          sourceDeptFilter.trim().toLowerCase()
+      ) {
+        return false;
+      }
       if (query) {
         const hit =
           (q.quote_code || '').toLowerCase().includes(query) ||
+          (q.source_department || '').toLowerCase().includes(query) ||
           (q.customer_short_name || '').toLowerCase().includes(query) ||
+          (q.assignee_name || '').toLowerCase().includes(query) ||
           (q.product_query || '').toLowerCase().includes(query) ||
           (q.spec_info || '').toLowerCase().includes(query) ||
           (q.notes || '').toLowerCase().includes(query) ||
@@ -177,7 +301,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       }
       return true;
     });
-  }, [customerQuotes, customerFilter, searchQuery]);
+  }, [customerQuotes, customerFilter, sourceDeptFilter, searchQuery]);
 
   const statusCounts = useMemo(() => {
     const counts: Record<StCustomerQuoteStatus, number> = {
@@ -203,7 +327,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
 
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, customerFilter, statusFilter]);
+  }, [searchQuery, customerFilter, sourceDeptFilter, statusFilter]);
 
   const { slice: paginatedQuotes, meta: paginationMeta } = useMemo(
     () => paginateItems(filteredQuotes, page, pageSize),
@@ -230,6 +354,55 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   }, [filteredQuotes]);
 
   // =========================================================================
+  // ATTACHMENT UPLOAD TO CLOUDFLARE R2
+  // =========================================================================
+  const handleUploadR2File = async (
+    file: File | undefined | null,
+    mode: 'create' | 'edit'
+  ) => {
+    if (!file) return;
+    if (mode === 'create') {
+      setIsUploadingCreateFile(true);
+      setCreateErrorMsg('');
+    } else {
+      setIsUploadingEditFile(true);
+      setEditErrorMsg('');
+    }
+    try {
+      const result = await uploadAttachmentToCloudflareR2(file, {
+        folder: 'st-customer-quotes',
+      });
+      if (mode === 'create') {
+        setCreateAttachmentUrl(result.url);
+      } else {
+        setEditBatchAttachmentUrl(result.url);
+      }
+      onShowToast?.(
+        result.isPdf
+          ? `Đã tải tệp PDF lên Cloudflare R2 (${formatNumberVN(
+              result.originalSizeKB
+            )} KB).`
+          : `Đã nén & tải ảnh lên Cloudflare R2 (${formatNumberVN(
+              result.compressedSizeKB
+            )} KB).`
+      );
+    } catch (err) {
+      const msg = getFriendlyErrorMessage(err);
+      if (mode === 'create') setCreateErrorMsg(msg);
+      else setEditErrorMsg(msg);
+      onShowToast?.(msg);
+    } finally {
+      if (mode === 'create') {
+        setIsUploadingCreateFile(false);
+        if (createFileInputRef.current) createFileInputRef.current.value = '';
+      } else {
+        setIsUploadingEditFile(false);
+        if (editFileInputRef.current) editFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  // =========================================================================
   // CREATE MODAL HANDLERS
   // =========================================================================
   useEffect(() => {
@@ -241,13 +414,16 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     createWasOpenRef.current = true;
     const today = getLocalIsoDateToday();
     setCreateCustomerName('');
+    setCreateSourceDepartment('');
+    setCreateAssigneeName(defaultSuggestedAssignee);
     setCreateReceivedAt(today);
     setCreateDueDate('');
     setCreateQuoteCode(generateNextQuoteCode(customerQuotes, today));
+    setCreateAttachmentUrl('');
     setCreateCommonNotes('');
     setCreateLines([createEmptyQuoteLine()]);
     setCreateErrorMsg('');
-  }, [isCreateModalOpen, customerQuotes]);
+  }, [isCreateModalOpen, customerQuotes, defaultSuggestedAssignee]);
 
   const handleCreateReceivedAtChange = (nextDate: string) => {
     setCreateReceivedAt(nextDate);
@@ -295,6 +471,16 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       setCreateErrorMsg('Vui lòng chọn hoặc nhập tên Khách hàng.');
       return;
     }
+    const rawAttachment = createAttachmentUrl.trim();
+    const safeAttachment = rawAttachment
+      ? sanitizePublicImageUrl(rawAttachment)
+      : null;
+    if (rawAttachment && !safeAttachment) {
+      setCreateErrorMsg(
+        'Đường dẫn File thông số / Bản vẽ không hợp lệ (chỉ chấp nhận liên kết https:// hoặc http://).'
+      );
+      return;
+    }
     if (createLines.length === 0) {
       setCreateErrorMsg('Vui lòng thêm ít nhất 1 dòng mã hàng khách hỏi giá.');
       return;
@@ -323,6 +509,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       return {
         quote_code: effectiveCode,
         customer_short_name: cleanCustomer,
+        source_department: createSourceDepartment.trim() || null,
+        assignee_name: createAssigneeName.trim() || null,
+        attachment_url: safeAttachment,
         product_query: line.product_query.trim(),
         spec_info: line.spec_info.trim() || null,
         received_at: effectiveReceivedAt,
@@ -354,68 +543,189 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   };
 
   // =========================================================================
-  // EDIT MODAL HANDLERS
+  // EDIT BATCH MODAL HANDLERS ("Cập nhật đợt báo giá: [Mã đợt]")
   // =========================================================================
-  const openEditModal = (quote: StCustomerQuote) => {
-    setEditingQuote(quote);
-    setEditQuoteCode(quote.quote_code || '');
-    setEditCustomerName(quote.customer_short_name || '');
-    setEditProductQuery(quote.product_query || '');
-    setEditSpecInfo(quote.spec_info || '');
-    setEditReceivedAt(
+  const openEditBatchModal = (quote: StCustomerQuote) => {
+    const batchRows = getQuotesInBatch(customerQuotes, quote);
+    const firstNonEmpty = <T extends string | null | undefined>(
+      getter: (item: StCustomerQuote) => T
+    ): string => {
+      for (const item of batchRows) {
+        const val = getter(item);
+        if (val && val.trim()) return val.trim();
+      }
+      return '';
+    };
+
+    const effectiveReceived =
+      toIsoDateOnly(firstNonEmpty((i) => i.received_at)) ||
       toIsoDateOnly(quote.received_at) ||
-        toIsoDateOnly(quote.created_at) ||
-        getLocalIsoDateToday()
+      toIsoDateOnly(quote.created_at) ||
+      getLocalIsoDateToday();
+
+    setEditBatchTriggerQuote(quote);
+    setEditBatchQuoteCode(
+      quote.quote_code?.trim() ||
+        generateNextQuoteCode(customerQuotes, effectiveReceived)
     );
-    setEditDueDate(toIsoDateOnly(quote.due_date) || '');
-    setEditQuotedAt(toIsoDateOnly(quote.quoted_at) || '');
-    setEditStatus(
-      normalizeStCustomerQuoteStatus(quote.status, quote.quoted_at)
+    setEditBatchCustomerName(
+      firstNonEmpty((i) => i.customer_short_name) ||
+        quote.customer_short_name ||
+        ''
     );
-    setEditNotes(quote.notes || '');
-    setEditAutoStatusHint(false);
+    setEditBatchSourceDept(firstNonEmpty((i) => i.source_department));
+    setEditBatchAssigneeName(firstNonEmpty((i) => i.assignee_name));
+    setEditBatchReceivedAt(effectiveReceived);
+    setEditBatchDueDate(toIsoDateOnly(firstNonEmpty((i) => i.due_date)) || '');
+    setEditBatchAttachmentUrl(firstNonEmpty((i) => i.attachment_url));
+    setEditBatchLines(
+      batchRows.map((item) => ({
+        localKey: `existing-${item.id}`,
+        existingId: item.id,
+        product_query: item.product_query || '',
+        spec_info: item.spec_info || '',
+        quoted_at: toIsoDateOnly(item.quoted_at) || '',
+        status: normalizeStCustomerQuoteStatus(item.status, item.quoted_at),
+        notes: item.notes || '',
+      }))
+    );
     setEditErrorMsg('');
   };
 
-  const handleEditQuotedAtChange = (nextQuotedAt: string) => {
-    setEditQuotedAt(nextQuotedAt);
-    if (nextQuotedAt && editStatus === 'Chờ báo giá') {
-      setEditStatus('Đã báo giá');
-      setEditAutoStatusHint(true);
-    }
+  const updateEditBatchLine = (
+    localKey: string,
+    patch: Partial<BatchEditQuoteLine>
+  ) => {
+    setEditBatchLines((prev) =>
+      prev.map((item) => {
+        if (item.localKey !== localKey) return item;
+        const next: BatchEditQuoteLine = { ...item, ...patch };
+        if (
+          patch.quoted_at !== undefined &&
+          patch.quoted_at &&
+          item.status === 'Chờ báo giá' &&
+          patch.status === undefined
+        ) {
+          next.status = 'Đã báo giá';
+        }
+        return next;
+      })
+    );
   };
 
-  const handleEditSubmit = async (e: React.FormEvent) => {
+  const handleDuplicateEditBatchLine = (source: BatchEditQuoteLine) => {
+    const clone: BatchEditQuoteLine = {
+      localKey: `ebline-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      existingId: undefined, // Nhân bản thành dòng mới chưa lưu để insert chung đợt
+      product_query: source.product_query,
+      spec_info: source.spec_info,
+      quoted_at: '',
+      status: 'Chờ báo giá',
+      notes: source.notes,
+    };
+    setEditBatchLines((prev) => {
+      const idx = prev.findIndex((i) => i.localKey === source.localKey);
+      if (idx < 0) return [...prev, clone];
+      return [...prev.slice(0, idx + 1), clone, ...prev.slice(idx + 1)];
+    });
+  };
+
+  const handleRemoveNewEditBatchLine = (localKey: string) => {
+    setEditBatchLines((prev) =>
+      prev.length <= 1
+        ? prev
+        : prev.filter((item) => item.localKey !== localKey || Boolean(item.existingId))
+    );
+  };
+
+  const handleEditBatchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingQuote) return;
-    const cleanCustomer = editCustomerName.trim();
-    const cleanProduct = editProductQuery.trim();
-    if (!cleanCustomer || !cleanProduct) {
+    if (!editBatchTriggerQuote) return;
+    const cleanCustomer = editBatchCustomerName.trim();
+    if (!cleanCustomer) {
+      setEditErrorMsg('Vui lòng nhập tên Khách hàng.');
+      return;
+    }
+    const rawAttachment = editBatchAttachmentUrl.trim();
+    const safeAttachment = rawAttachment
+      ? sanitizePublicImageUrl(rawAttachment)
+      : null;
+    if (rawAttachment && !safeAttachment) {
       setEditErrorMsg(
-        'Vui lòng nhập Khách hàng và Mã hàng / Tên hàng khách hỏi.'
+        'Đường dẫn File thông số / Bản vẽ không hợp lệ (chỉ chấp nhận liên kết https:// hoặc http://).'
+      );
+      return;
+    }
+    const missingIdx = editBatchLines.findIndex(
+      (line) => !line.product_query.trim()
+    );
+    if (missingIdx !== -1) {
+      setEditErrorMsg(
+        `Dòng #${missingIdx + 1}: Vui lòng nhập Mã hàng / Tên hàng khách hỏi.`
       );
       return;
     }
 
+    const effectiveReceivedAt = editBatchReceivedAt || getLocalIsoDateToday();
+    const effectiveCode =
+      editBatchQuoteCode.trim() ||
+      (editBatchLines.length > 1
+        ? generateNextQuoteCode(customerQuotes, effectiveReceivedAt)
+        : null);
+
+    const buildLineInput = (
+      line: BatchEditQuoteLine
+    ): StCustomerQuoteWriteInput => ({
+      quote_code: effectiveCode,
+      customer_short_name: cleanCustomer,
+      source_department: editBatchSourceDept.trim() || null,
+      assignee_name: editBatchAssigneeName.trim() || null,
+      attachment_url: safeAttachment,
+      product_query: line.product_query.trim(),
+      spec_info: line.spec_info.trim() || null,
+      received_at: effectiveReceivedAt,
+      due_date: editBatchDueDate.trim() || null,
+      quoted_at: line.quoted_at.trim() || null,
+      status: line.status,
+      notes: line.notes.trim() || null,
+    });
+
+    const updates = editBatchLines
+      .filter((line): line is BatchEditQuoteLine & { existingId: string } =>
+        Boolean(line.existingId)
+      )
+      .map((line) => ({
+        id: line.existingId,
+        input: buildLineInput(line),
+      }));
+
+    const creates = editBatchLines
+      .filter((line) => !line.existingId)
+      .map(buildLineInput);
+
     setIsSubmittingEdit(true);
     setEditErrorMsg('');
     try {
-      const updated = await updateStCustomerQuote(editingQuote.id, {
-        quote_code: editQuoteCode.trim() || null,
-        customer_short_name: cleanCustomer,
-        product_query: cleanProduct,
-        spec_info: editSpecInfo.trim() || null,
-        received_at: editReceivedAt || getLocalIsoDateToday(),
-        due_date: editDueDate.trim() || null,
-        quoted_at: editQuotedAt.trim() || null,
-        status: editStatus,
-        notes: editNotes.trim() || null,
-      });
-      onQuoteUpdated?.(updated);
+      const result = await saveStCustomerQuoteBatch({ updates, creates });
+      if (onBatchSaved) {
+        onBatchSaved(result);
+      } else {
+        result.updated.forEach((u) => onQuoteUpdated?.(u));
+        if (result.created.length > 0) {
+          onQuotesCreated?.(result.created);
+        }
+      }
+      const msgParts: string[] = [];
+      if (result.updated.length > 0) {
+        msgParts.push(`cập nhật ${formatNumberVN(result.updated.length)} dòng`);
+      }
+      if (result.created.length > 0) {
+        msgParts.push(`thêm mới ${formatNumberVN(result.created.length)} dòng`);
+      }
       onShowToast?.(
-        `Đã cập nhật báo giá "${updated.product_query || updated.quote_code || ''}".`
+        `Đã lưu đợt báo giá ${effectiveCode || ''} (${msgParts.join(', ')}).`
       );
-      setEditingQuote(null);
+      setEditBatchTriggerQuote(null);
     } catch (err) {
       const msg = getFriendlyErrorMessage(err);
       setEditErrorMsg(msg);
@@ -426,21 +736,18 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   };
 
   // =========================================================================
-  // QUICK STATUS / QUOTE DATE MODAL HANDLERS
+  // QUICK STATUS / QUOTE DATE MODAL HANDLERS (Mở khi bấm Badge TRẠNG THÁI)
   // =========================================================================
   const openQuickStatusModal = (quote: StCustomerQuote) => {
     const currentStatus = normalizeStCustomerQuoteStatus(
       quote.status,
       quote.quoted_at
     );
-    const nextSuggestedStatus: StCustomerQuoteStatus =
-      currentStatus === 'Chờ báo giá' ? 'Đã báo giá' : currentStatus;
     setQuickStatusQuote(quote);
-    setQuickStatusVal(nextSuggestedStatus);
+    setQuickStatusVal(currentStatus);
     setQuickQuotedAt(
       toIsoDateOnly(quote.quoted_at) ||
-        (nextSuggestedStatus === 'Đã báo giá' ||
-        nextSuggestedStatus === 'Khách chốt đơn'
+        (currentStatus === 'Đã báo giá' || currentStatus === 'Khách chốt đơn'
           ? getLocalIsoDateToday()
           : '')
     );
@@ -455,6 +762,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       const updated = await updateStCustomerQuote(quickStatusQuote.id, {
         quote_code: quickStatusQuote.quote_code,
         customer_short_name: quickStatusQuote.customer_short_name || 'Khách lẻ',
+        source_department: quickStatusQuote.source_department || null,
+        assignee_name: quickStatusQuote.assignee_name || null,
+        attachment_url: quickStatusQuote.attachment_url || null,
         product_query:
           quickStatusQuote.product_query ||
           quickStatusQuote.quote_code ||
@@ -487,27 +797,81 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   };
 
   // =========================================================================
-  // DELETE CONFIRM HANDLER
+  // DELETE CONFIRM HANDLER (XÓA DÒNG HOẶC TOÀN BỘ ĐỢT TRONG MODAL SỬA)
   // =========================================================================
   const handleConfirmDelete = async () => {
-    if (!deleteTargetQuote) return;
+    if (!deleteConfirmTarget) return;
     setIsDeleting(true);
     try {
-      await deleteStCustomerQuote(deleteTargetQuote.id);
-      onQuoteDeleted?.(deleteTargetQuote.id);
-      onShowToast?.(
-        `Đã xóa hồ sơ báo giá "${
-          deleteTargetQuote.product_query ||
-          deleteTargetQuote.quote_code ||
-          deleteTargetQuote.id
-        }".`
-      );
-      setDeleteTargetQuote(null);
+      if (deleteConfirmTarget.mode === 'single_existing') {
+        await deleteStCustomerQuote(deleteConfirmTarget.quoteId);
+        if (onQuotesDeleted) {
+          onQuotesDeleted([deleteConfirmTarget.quoteId]);
+        } else {
+          onQuoteDeleted?.(deleteConfirmTarget.quoteId);
+        }
+        const remainingLines = editBatchLines.filter(
+          (l) =>
+            l.localKey !== deleteConfirmTarget.localKey &&
+            l.existingId !== deleteConfirmTarget.quoteId
+        );
+        setEditBatchLines(remainingLines);
+        if (remainingLines.length === 0) {
+          setEditBatchTriggerQuote(null);
+        } else if (
+          editBatchTriggerQuote?.id === deleteConfirmTarget.quoteId
+        ) {
+          const nextExistingId = remainingLines.find(
+            (l) => l.existingId
+          )?.existingId;
+          if (nextExistingId) {
+            const nextTrigger = customerQuotes.find(
+              (q) => q.id === nextExistingId
+            );
+            if (nextTrigger) setEditBatchTriggerQuote(nextTrigger);
+          }
+        }
+        onShowToast?.(
+          `Đã xóa dòng báo giá "${deleteConfirmTarget.label}".`
+        );
+      } else {
+        if (deleteConfirmTarget.quoteIds.length > 0) {
+          await deleteStCustomerQuotes(deleteConfirmTarget.quoteIds);
+          if (onQuotesDeleted) {
+            onQuotesDeleted(deleteConfirmTarget.quoteIds);
+          } else {
+            deleteConfirmTarget.quoteIds.forEach((id) => onQuoteDeleted?.(id));
+          }
+        }
+        onShowToast?.(
+          `Đã xóa toàn bộ đợt báo giá "${deleteConfirmTarget.quoteCode}" (${formatNumberVN(
+            deleteConfirmTarget.totalLines
+          )} dòng).`
+        );
+        setEditBatchTriggerQuote(null);
+      }
+      setDeleteConfirmTarget(null);
     } catch (err) {
       onShowToast?.(getFriendlyErrorMessage(err));
     } finally {
       setIsDeleting(false);
     }
+  };
+
+  // =========================================================================
+  // ATTACHMENT PREVIEW HANDLER
+  // =========================================================================
+  const openAttachmentPreview = (
+    url: string | null | undefined,
+    title: string,
+    subtitle?: string
+  ) => {
+    const safe = sanitizePublicImageUrl(url);
+    if (!safe) {
+      onShowToast?.('Đường dẫn tài liệu đính kèm không hợp lệ.');
+      return;
+    }
+    setPreviewTarget({ url: safe, title, subtitle });
   };
 
   // =========================================================================
@@ -523,6 +887,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       const filterDescParts: string[] = [];
       if (customerFilter !== 'ALL') {
         filterDescParts.push(`Khách hàng: ${customerFilter}`);
+      }
+      if (sourceDeptFilter !== 'ALL') {
+        filterDescParts.push(`Nguồn / BP: ${sourceDeptFilter}`);
       }
       if (statusFilter !== 'ALL') {
         filterDescParts.push(`Trạng thái: ${statusFilter}`);
@@ -545,6 +912,95 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     }
   };
 
+  const renderAttachmentFieldBlock = (params: {
+    mode: 'create' | 'edit';
+    urlValue: string;
+    onUrlChange: (next: string) => void;
+    isUploading: boolean;
+    fileInputRef: React.RefObject<HTMLInputElement | null>;
+    inputId: string;
+    previewTitle: string;
+  }) => {
+    const safePreviewUrl = sanitizePublicImageUrl(params.urlValue);
+    return (
+      <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label
+            htmlFor={params.inputId}
+            className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700"
+          >
+            <Paperclip className="w-3.5 h-3.5 text-[#14539E]" />
+            <span>File thông số / Bản vẽ (PDF, Ảnh ≤ 15MB — Lưu qua Cloudflare R2)</span>
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              ref={params.fileInputRef}
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+              className="hidden"
+              onChange={(e) =>
+                void handleUploadR2File(e.target.files?.[0], params.mode)
+              }
+            />
+            <button
+              type="button"
+              disabled={params.isUploading}
+              data-testid={`st-quotes-${params.mode}-upload-r2-btn`}
+              onClick={() => params.fileInputRef.current?.click()}
+              className="h-7 px-2.5 rounded-lg border border-[#14539E]/35 bg-blue-50/70 hover:bg-blue-100/80 text-[#14539E] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {params.isUploading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <UploadCloud className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {params.isUploading ? 'Đang tải lên R2...' : 'Tải PDF / Ảnh lên R2'}
+              </span>
+            </button>
+
+            {safePreviewUrl && (
+              <button
+                type="button"
+                onClick={() =>
+                  openAttachmentPreview(safePreviewUrl, params.previewTitle)
+                }
+                className="h-7 px-2.5 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Xem trước</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="relative flex items-center">
+          <Link2 className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+          <input
+            id={params.inputId}
+            type="url"
+            value={params.urlValue}
+            onChange={(e) => params.onUrlChange(e.target.value)}
+            placeholder="URL tự động sau khi tải lên R2 hoặc dán link Google Drive / tài liệu nội bộ (https://...)"
+            data-testid={`st-quotes-${params.mode}-attachment-url`}
+            className="w-full h-8 pl-8 pr-8 rounded-lg border border-slate-300 bg-slate-50/60 focus:bg-white text-[11px] font-mono text-slate-800 focus:outline-none focus:border-[#14539E]"
+          />
+          {params.urlValue && (
+            <button
+              type="button"
+              onClick={() => params.onUrlChange('')}
+              title="Gỡ liên kết đính kèm"
+              aria-label="Gỡ liên kết đính kèm"
+              className="absolute right-2 text-slate-400 hover:text-rose-600 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden font-sans">
       <DataTableCardShell
@@ -552,13 +1008,13 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
         toolbarTestId="st-customer-quotes-toolbar"
         leftControls={
           <>
-            <div className="relative w-full sm:w-64">
+            <div className="relative w-full sm:w-56">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã đợt, khách hàng, mã/tên hàng..."
+                placeholder="Tìm mã đợt, nguồn, khách, mã hàng..."
                 aria-label="Tìm kiếm báo giá khách hàng"
                 data-testid="st-quotes-search-input"
                 className="w-full h-8 pl-8 pr-7 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
@@ -586,6 +1042,21 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               {customerNames.map((name) => (
                 <option key={name} value={name}>
                   {name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={sourceDeptFilter}
+              onChange={(e) => setSourceDeptFilter(e.target.value)}
+              aria-label="Lọc báo giá theo Nguồn / Bộ phận gửi"
+              data-testid="st-quotes-source-dept-filter"
+              className="h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[190px]"
+            >
+              <option value="ALL">Tất cả Nguồn / Bộ phận</option>
+              {sourceDepartmentOptions.map((dept) => (
+                <option key={dept} value={dept}>
+                  {dept}
                 </option>
               ))}
             </select>
@@ -766,37 +1237,43 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
             </div>
           </div>
         ) : (
-          <table className="w-full min-w-[1100px] border-collapse text-left">
+          <table className="w-full min-w-[1320px] border-collapse text-left">
             <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase tracking-tight shadow-[0_1px_0_0_rgba(203,213,225,1)]">
               <tr>
                 <th className="px-2 py-2.5 w-11 text-center border-r border-b border-slate-200 whitespace-nowrap">
                   STT
                 </th>
-                <th className="px-2.5 py-2.5 w-32 border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 w-28 border-r border-b border-slate-200 whitespace-nowrap">
                   MÃ ĐỢT / EMAIL
                 </th>
-                <th className="px-2.5 py-2.5 w-32 border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 w-36 border-r border-b border-slate-200 whitespace-nowrap">
+                  NGUỒN / BỘ PHẬN
+                </th>
+                <th className="px-2.5 py-2.5 w-28 border-r border-b border-slate-200 whitespace-nowrap">
                   KHÁCH HÀNG
                 </th>
-                <th className="px-2.5 py-2.5 min-w-[200px] border-r border-b border-slate-200 whitespace-nowrap">
-                  MÃ HÀNG / TÊN HÀNG KHÁCH HỎI
+                <th className="px-2.5 py-2.5 min-w-[190px] border-r border-b border-slate-200 whitespace-nowrap">
+                  MÃ / TÊN HÀNG KHÁCH HỎI
                 </th>
-                <th className="px-2.5 py-2.5 min-w-[170px] border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 min-w-[160px] border-r border-b border-slate-200 whitespace-nowrap">
                   QUY CÁCH / THÔNG TIN TẠM
                 </th>
-                <th className="px-2.5 py-2.5 w-28 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 w-32 border-r border-b border-slate-200 whitespace-nowrap">
+                  NGƯỜI PHỤ TRÁCH
+                </th>
+                <th className="px-2.5 py-2.5 w-24 text-center border-r border-b border-slate-200 whitespace-nowrap">
                   NGÀY NHẬN
                 </th>
-                <th className="px-2.5 py-2.5 w-32 text-center border-r border-b border-slate-200 whitespace-nowrap">
-                  NGÀY GỬI BÁO GIÁ
+                <th className="px-2.5 py-2.5 w-24 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                  NGÀY GỬI BG
                 </th>
-                <th className="px-2.5 py-2.5 w-28 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 w-24 text-center border-r border-b border-slate-200 whitespace-nowrap">
                   SỐ NGÀY CHỜ
                 </th>
-                <th className="px-2.5 py-2.5 w-32 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 w-28 text-center border-r border-b border-slate-200 whitespace-nowrap">
                   TRẠNG THÁI
                 </th>
-                <th className="px-2.5 py-2.5 w-28 text-center border-b border-slate-200 whitespace-nowrap">
+                <th className="px-2.5 py-2.5 w-24 text-center border-b border-slate-200 whitespace-nowrap">
                   THAO TÁC
                 </th>
               </tr>
@@ -811,6 +1288,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                 const receivedIso =
                   toIsoDateOnly(q.received_at) || toIsoDateOnly(q.created_at);
                 const waitInfo = computeQuoteWaitDays(q, todayIso);
+                const safeAttachmentUrl = sanitizePublicImageUrl(
+                  q.attachment_url
+                );
 
                 return (
                   <tr
@@ -832,13 +1312,42 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                       )}
                     </td>
 
+                    <td className="px-2.5 py-2.5 border-r border-slate-100">
+                      {q.source_department ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium max-w-[165px] truncate" title={q.source_department}>
+                          {q.source_department}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">—</span>
+                      )}
+                    </td>
+
                     <td className="px-2.5 py-2.5 text-slate-800 font-semibold border-r border-slate-100 whitespace-nowrap">
                       {q.customer_short_name || '—'}
                     </td>
 
                     <td className="px-2.5 py-2.5 border-r border-slate-100">
-                      <div className="font-semibold text-slate-900">
-                        {q.product_query || '—'}
+                      <div className="flex items-start gap-1.5">
+                        <span className="font-semibold text-slate-900">
+                          {q.product_query || '—'}
+                        </span>
+                        {safeAttachmentUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openAttachmentPreview(
+                                safeAttachmentUrl,
+                                q.product_query || q.quote_code || 'Tài liệu báo giá',
+                                `${q.quote_code || ''} · ${q.customer_short_name || ''}`
+                              )
+                            }
+                            title="Xem file thông số PDF / Bản vẽ"
+                            aria-label={`Xem tài liệu ${q.product_query || ''}`}
+                            className="mt-0.5 shrink-0 text-rose-600 hover:text-[#14539E] cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                       {q.notes && (
                         <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
@@ -849,6 +1358,12 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
 
                     <td className="px-2.5 py-2.5 text-slate-600 border-r border-slate-100">
                       {q.spec_info || '—'}
+                    </td>
+
+                    <td className="px-2.5 py-2.5 text-slate-700 font-medium border-r border-slate-100 whitespace-nowrap">
+                      {q.assignee_name || (
+                        <span className="text-slate-400 font-normal">—</span>
+                      )}
                     </td>
 
                     <td className="px-2.5 py-2.5 text-center font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-100 whitespace-nowrap">
@@ -884,52 +1399,54 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                     </td>
 
                     <td className="px-2.5 py-2.5 text-center border-r border-slate-100 whitespace-nowrap">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
+                      <button
+                        type="button"
+                        onClick={() => openQuickStatusModal(q)}
+                        title="Bấm để cập nhật trạng thái & ngày gửi báo giá"
+                        aria-label={`Bấm để cập nhật trạng thái ${
+                          q.product_query || q.quote_code || ''
+                        }: ${status}`}
+                        data-testid={`st-quote-status-btn-${q.id}`}
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-all hover:shadow-sm hover:-translate-y-px hover:brightness-95 active:translate-y-0 ${statusMeta.bgClass} ${statusMeta.textClass} ${statusMeta.borderClass}`}
                       >
                         {status}
-                      </span>
+                      </button>
                     </td>
 
                     <td className="px-2 py-2.5 text-center whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openQuickStatusModal(q)}
-                          title="Cập nhật trạng thái / Ngày gửi báo giá"
-                          aria-label={`Cập nhật trạng thái ${
-                            q.product_query || q.quote_code || ''
-                          }`}
-                          data-testid={`st-quote-quick-status-${q.id}`}
-                          className="p-1.5 rounded-md text-[#14539E] hover:bg-blue-50 transition-colors cursor-pointer"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                        </button>
+                      <div className="inline-flex items-center justify-center gap-1">
+                        {safeAttachmentUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openAttachmentPreview(
+                                safeAttachmentUrl,
+                                q.product_query || q.quote_code || 'Tài liệu báo giá',
+                                `${q.quote_code || ''} · ${q.customer_short_name || ''}`
+                              )
+                            }
+                            title="Xem PDF / Tài liệu đính kèm"
+                            aria-label={`Xem PDF / Tài liệu ${
+                              q.product_query || q.quote_code || ''
+                            }`}
+                            data-testid={`st-quote-view-doc-${q.id}`}
+                            className="p-1.5 rounded-md text-rose-600 bg-rose-50/70 hover:bg-rose-100 transition-colors cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                          </button>
+                        )}
 
                         <button
                           type="button"
-                          onClick={() => openEditModal(q)}
-                          title="Sửa thông tin báo giá"
-                          aria-label={`Sửa ${
-                            q.product_query || q.quote_code || ''
+                          onClick={() => openEditBatchModal(q)}
+                          title="Sửa đợt báo giá / Thêm mã hàng vào đợt"
+                          aria-label={`Sửa đợt báo giá ${
+                            q.quote_code || q.product_query || ''
                           }`}
                           data-testid={`st-quote-edit-${q.id}`}
                           className="p-1.5 rounded-md text-slate-600 hover:text-[#14539E] hover:bg-slate-100 transition-colors cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setDeleteTargetQuote(q)}
-                          title="Xóa dòng báo giá"
-                          aria-label={`Xóa ${
-                            q.product_query || q.quote_code || ''
-                          }`}
-                          data-testid={`st-quote-delete-${q.id}`}
-                          className="p-1.5 rounded-md text-[#EF4444] hover:bg-rose-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </td>
@@ -941,10 +1458,16 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
         )}
       </DataTableCardShell>
 
-      {/* Datalist khách hàng dùng chung cho Create & Edit */}
+      {/* Datalists dùng chung cho Create & Edit */}
       <datalist id="st-quotes-customer-datalist">
         {customerNames.map((name) => (
           <option key={name} value={name} />
+        ))}
+      </datalist>
+
+      <datalist id="st-quotes-source-dept-datalist">
+        {sourceDepartmentOptions.map((dept) => (
+          <option key={dept} value={dept} />
         ))}
       </datalist>
 
@@ -958,7 +1481,11 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
           aria-label="Thêm báo giá khách hàng mới"
           data-testid="st-quotes-create-modal"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !isSubmittingCreate) {
+            if (
+              e.target === e.currentTarget &&
+              !isSubmittingCreate &&
+              !isUploadingCreateFile
+            ) {
               setIsCreateModalOpen(false);
             }
           }}
@@ -985,7 +1512,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               </div>
               <button
                 type="button"
-                disabled={isSubmittingCreate}
+                disabled={isSubmittingCreate || isUploadingCreateFile}
                 onClick={() => setIsCreateModalOpen(false)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
               >
@@ -1005,9 +1532,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               {/* Khối 1: Thông tin chung của Email */}
               <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
                 <div className="text-xs font-bold uppercase tracking-wider text-[#14539E]">
-                  1. Thông tin chung của Email hỏi giá
+                  1. Thông tin chung của Email / Đợt hỏi giá
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div>
                     <label
                       htmlFor="quote-create-customer"
@@ -1026,6 +1553,48 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                       data-testid="st-quotes-create-customer"
                       className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#14539E]"
                     />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="quote-create-source-dept"
+                      className="block text-[11px] font-semibold text-slate-700 mb-1"
+                    >
+                      Bộ phận gửi / Nguồn YC
+                    </label>
+                    <input
+                      id="quote-create-source-dept"
+                      type="text"
+                      list="st-quotes-source-dept-datalist"
+                      value={createSourceDepartment}
+                      onChange={(e) => setCreateSourceDepartment(e.target.value)}
+                      placeholder="Kinh doanh, Ban Giám Đốc / Sếp..."
+                      data-testid="st-quotes-create-source-dept"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-medium text-slate-900 focus:outline-none focus:border-[#14539E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="quote-create-assignee"
+                      className="block text-[11px] font-semibold text-slate-700 mb-1"
+                    >
+                      Người phụ trách (Nhóm ST)
+                    </label>
+                    <select
+                      id="quote-create-assignee"
+                      value={createAssigneeName}
+                      onChange={(e) => setCreateAssigneeName(e.target.value)}
+                      data-testid="st-quotes-create-assignee"
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-900 focus:outline-none focus:border-[#14539E] cursor-pointer"
+                    >
+                      <option value="">-- Chọn nhân sự ST --</option>
+                      {assigneeOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div>
@@ -1083,6 +1652,16 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                   </div>
                 </div>
 
+                {renderAttachmentFieldBlock({
+                  mode: 'create',
+                  urlValue: createAttachmentUrl,
+                  onUrlChange: setCreateAttachmentUrl,
+                  isUploading: isUploadingCreateFile,
+                  fileInputRef: createFileInputRef,
+                  inputId: 'quote-create-attachment-url',
+                  previewTitle: `Tài liệu đợt ${createQuoteCode || 'mới'}`,
+                })}
+
                 <div>
                   <label
                     htmlFor="quote-create-common-notes"
@@ -1105,7 +1684,8 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#14539E]">
-                    2. Danh sách mã hàng khách hỏi giá ({formatNumberVN(createLines.length)} dòng)
+                    2. Danh sách mã hàng khách hỏi giá (
+                    {formatNumberVN(createLines.length)} dòng)
                   </div>
                   <button
                     type="button"
@@ -1221,7 +1801,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={isSubmittingCreate}
+                  disabled={isSubmittingCreate || isUploadingCreateFile}
                   onClick={() => setIsCreateModalOpen(false)}
                   className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
                 >
@@ -1229,7 +1809,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmittingCreate}
+                  disabled={isSubmittingCreate || isUploadingCreateFile}
                   data-testid="st-quotes-create-submit"
                   className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 >
@@ -1247,202 +1827,468 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       )}
 
       {/* =====================================================================
-          MODAL 2: SỬA / CẬP NHẬT THÔNG TIN BÁO GIÁ
+          MODAL 2: CẬP NHẬT ĐỢT BÁO GIÁ (NẠP TOÀN BỘ MÃ HÀNG CHUNG MÃ ĐỢT + THÊM MÃ MỚI)
       ===================================================================== */}
-      {editingQuote && (
+      {editBatchTriggerQuote && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Cập nhật thông tin báo giá"
+          aria-label={`Cập nhật đợt báo giá ${editBatchQuoteCode || ''}`}
           data-testid="st-quotes-edit-modal"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget && !isSubmittingEdit) {
-              setEditingQuote(null);
+            if (
+              e.target === e.currentTarget &&
+              !isSubmittingEdit &&
+              !isUploadingEditFile &&
+              !deleteConfirmTarget
+            ) {
+              setEditBatchTriggerQuote(null);
             }
           }}
           className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
         >
           <form
-            onSubmit={(e) => void handleEditSubmit(e)}
-            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden"
+            onSubmit={(e) => void handleEditBatchSubmit(e)}
+            className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden"
           >
-            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">
-                Cập nhật Báo giá khách hàng
-              </h3>
+            {/* Header */}
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-[#14539E]/10 text-[#14539E] flex items-center justify-center shrink-0">
+                  <Layers className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 truncate">
+                    Cập nhật đợt báo giá:{' '}
+                    <span className="font-mono text-[#14539E]">
+                      {editBatchQuoteCode || 'Hồ sơ đơn lẻ'}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-500 truncate">
+                    Chỉnh sửa thông tin chung của email và quản lý / bổ sung mã hàng trong cùng đợt báo giá
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                disabled={isSubmittingEdit}
-                onClick={() => setEditingQuote(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                disabled={isSubmittingEdit || isUploadingEditFile}
+                onClick={() => setEditBatchTriggerQuote(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-3.5 text-xs">
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
               {editErrorMsg && (
-                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
-                  {editErrorMsg}
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{editErrorMsg}</span>
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Mã đợt / Email
-                  </label>
-                  <input
-                    type="text"
-                    value={editQuoteCode}
-                    onChange={(e) => setEditQuoteCode(e.target.value)}
-                    placeholder="VD: BG-0512-01"
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono font-bold text-[#14539E] focus:outline-none focus:border-[#14539E]"
-                  />
+              {/* Khối trên: Thông tin chung của đợt / Email */}
+              <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-200 space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#14539E]">
+                  1. Thông tin chung của đợt / Email
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Mã đợt / Email
+                    </label>
+                    <input
+                      type="text"
+                      value={editBatchQuoteCode}
+                      onChange={(e) => setEditBatchQuoteCode(e.target.value)}
+                      placeholder="VD: BG-0512-01"
+                      data-testid="st-quotes-edit-code"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-mono font-bold text-[#14539E] focus:outline-none focus:border-[#14539E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Khách hàng *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      list="st-quotes-customer-datalist"
+                      value={editBatchCustomerName}
+                      onChange={(e) => setEditBatchCustomerName(e.target.value)}
+                      data-testid="st-quotes-edit-customer"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#14539E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Bộ phận gửi / Nguồn YC
+                    </label>
+                    <input
+                      type="text"
+                      list="st-quotes-source-dept-datalist"
+                      value={editBatchSourceDept}
+                      onChange={(e) => setEditBatchSourceDept(e.target.value)}
+                      placeholder="Kinh doanh, Ban Giám Đốc / Sếp..."
+                      data-testid="st-quotes-edit-source-dept"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-medium text-slate-900 focus:outline-none focus:border-[#14539E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Người phụ trách (Nhóm ST)
+                    </label>
+                    <select
+                      value={editBatchAssigneeName}
+                      onChange={(e) => setEditBatchAssigneeName(e.target.value)}
+                      data-testid="st-quotes-edit-assignee"
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-900 focus:outline-none focus:border-[#14539E] cursor-pointer"
+                    >
+                      <option value="">-- Chọn nhân sự ST --</option>
+                      {editBatchAssigneeName &&
+                        !assigneeOptions.some(
+                          (opt) =>
+                            opt.value.toLowerCase() ===
+                            editBatchAssigneeName.trim().toLowerCase()
+                        ) && (
+                          <option value={editBatchAssigneeName}>
+                            {editBatchAssigneeName}
+                          </option>
+                        )}
+                      {assigneeOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Ngày nhận *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={editBatchReceivedAt}
+                      onChange={(e) => setEditBatchReceivedAt(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#14539E]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Hạn báo giá
+                    </label>
+                    <input
+                      type="date"
+                      value={editBatchDueDate}
+                      onChange={(e) => setEditBatchDueDate(e.target.value)}
+                      className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#14539E]"
+                    />
+                  </div>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Khách hàng *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    list="st-quotes-customer-datalist"
-                    value={editCustomerName}
-                    onChange={(e) => setEditCustomerName(e.target.value)}
-                    className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#14539E]"
-                  />
-                </div>
+                {renderAttachmentFieldBlock({
+                  mode: 'edit',
+                  urlValue: editBatchAttachmentUrl,
+                  onUrlChange: setEditBatchAttachmentUrl,
+                  isUploading: isUploadingEditFile,
+                  fileInputRef: editFileInputRef,
+                  inputId: 'quote-edit-attachment-url',
+                  previewTitle: `Tài liệu đợt ${editBatchQuoteCode || ''}`,
+                })}
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Mã / Tên hàng khách hỏi *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editProductQuery}
-                  onChange={(e) => setEditProductQuery(e.target.value)}
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#14539E]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Quy cách / Thông tin tạm
-                </label>
-                <input
-                  type="text"
-                  value={editSpecInfo}
-                  onChange={(e) => setEditSpecInfo(e.target.value)}
-                  placeholder="Mô tả kỹ thuật sơ bộ..."
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-[#14539E]"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Ngày nhận *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={editReceivedAt}
-                    onChange={(e) => setEditReceivedAt(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#14539E]"
-                  />
+              {/* Khối dưới: Danh sách các mã hàng trong đợt */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#14539E]">
+                    2. Danh sách các mã hàng trong đợt (
+                    {formatNumberVN(editBatchLines.length)} dòng)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditBatchLines((prev) => [
+                        ...prev,
+                        createEmptyBatchEditLine(),
+                      ])
+                    }
+                    data-testid="st-quotes-edit-add-line-btn"
+                    className="h-8 px-3 rounded-lg border border-[#14539E]/35 bg-blue-50/80 hover:bg-blue-100 text-[#14539E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Thêm mã hàng vào đợt này</span>
+                  </button>
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Hạn báo giá
-                  </label>
-                  <input
-                    type="date"
-                    value={editDueDate}
-                    onChange={(e) => setEditDueDate(e.target.value)}
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#14539E]"
-                  />
+                <div className="space-y-2.5">
+                  {editBatchLines.map((line, index) => {
+                    const isExisting = Boolean(line.existingId);
+                    const isHighlighted =
+                      isExisting && line.existingId === editBatchTriggerQuote.id;
+                    return (
+                      <div
+                        key={line.localKey}
+                        data-testid={`st-quotes-edit-line-${index}`}
+                        className={`p-3 rounded-xl border shadow-2xs space-y-2.5 ${
+                          isHighlighted
+                            ? 'border-[#14539E]/45 bg-blue-50/25'
+                            : isExisting
+                              ? 'border-slate-200 bg-white'
+                              : 'border-emerald-300 bg-emerald-50/25'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] font-bold text-slate-700">
+                              Dòng #{index + 1}
+                            </span>
+                            {isExisting ? (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-600 text-[10px] font-semibold">
+                                Đang lưu
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                                Mới thêm
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateEditBatchLine(line)}
+                              title="Nhân bản thành dòng mới trong đợt này"
+                              aria-label={`Nhân bản dòng ${index + 1}`}
+                              data-testid={`st-quotes-edit-duplicate-line-${index}`}
+                              className="h-7 px-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-[#14539E] hover:bg-blue-50 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>Nhân bản</span>
+                            </button>
+                            {isExisting && line.existingId ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteConfirmTarget({
+                                    mode: 'single_existing',
+                                    quoteId: line.existingId!,
+                                    localKey: line.localKey,
+                                    label:
+                                      line.product_query.trim() ||
+                                      editBatchQuoteCode.trim() ||
+                                      `Dòng #${index + 1}`,
+                                    customerName:
+                                      editBatchCustomerName.trim() || '—',
+                                  })
+                                }
+                                title="Xóa dòng báo giá này khỏi đợt"
+                                aria-label={`Xóa dòng báo giá ${index + 1}`}
+                                data-testid={`st-quotes-edit-delete-line-${index}`}
+                                className="h-7 px-2 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Xóa</span>
+                              </button>
+                            ) : (
+                              editBatchLines.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRemoveNewEditBatchLine(line.localKey)
+                                  }
+                                  title="Bỏ dòng mới thêm"
+                                  aria-label={`Bỏ dòng mới ${index + 1}`}
+                                  data-testid={`st-quotes-edit-remove-draft-${index}`}
+                                  className="h-7 px-2 rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-50 inline-flex items-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+                          <div className="md:col-span-4">
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Mã / Tên hàng khách hỏi *
+                            </label>
+                            <input
+                              type="text"
+                              required
+                              value={line.product_query}
+                              onChange={(e) =>
+                                updateEditBatchLine(line.localKey, {
+                                  product_query: e.target.value,
+                                })
+                              }
+                              placeholder="VD: Cuộn cảm SM-220..."
+                              data-testid={`st-quotes-edit-line-product-${index}`}
+                              className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#14539E]"
+                            />
+                          </div>
+
+                          <div className="md:col-span-3">
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Quy cách / Thông tin tạm
+                            </label>
+                            <input
+                              type="text"
+                              value={line.spec_info}
+                              onChange={(e) =>
+                                updateEditBatchLine(line.localKey, {
+                                  spec_info: e.target.value,
+                                })
+                              }
+                              placeholder="Mô tả kỹ thuật sơ bộ..."
+                              className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-[#14539E]"
+                            />
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Ngày gửi báo giá
+                            </label>
+                            <input
+                              type="date"
+                              value={line.quoted_at}
+                              onChange={(e) =>
+                                updateEditBatchLine(line.localKey, {
+                                  quoted_at: e.target.value,
+                                })
+                              }
+                              data-testid={
+                                isHighlighted
+                                  ? 'st-quotes-edit-quoted-at'
+                                  : undefined
+                              }
+                              className="w-full h-8 px-2 rounded-lg border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#14539E]"
+                            />
+                          </div>
+
+                          <div className="md:col-span-3">
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              Trạng thái
+                            </label>
+                            <select
+                              value={line.status}
+                              onChange={(e) =>
+                                updateEditBatchLine(line.localKey, {
+                                  status: e.target
+                                    .value as StCustomerQuoteStatus,
+                                })
+                              }
+                              data-testid={
+                                isHighlighted
+                                  ? 'st-quotes-edit-status'
+                                  : undefined
+                              }
+                              className="w-full h-8 px-2 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#14539E]"
+                            >
+                              {ST_CUSTOMER_QUOTE_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="md:col-span-12">
+                            <input
+                              type="text"
+                              value={line.notes}
+                              onChange={(e) =>
+                                updateEditBatchLine(line.localKey, {
+                                  notes: e.target.value,
+                                })
+                              }
+                              placeholder="Ghi chú riêng của dòng mã hàng này..."
+                              className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50/60 focus:bg-white text-slate-700 focus:outline-none focus:border-[#14539E]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Ngày gửi báo giá
-                  </label>
-                  <input
-                    type="date"
-                    value={editQuotedAt}
-                    onChange={(e) => handleEditQuotedAtChange(e.target.value)}
-                    data-testid="st-quotes-edit-quoted-at"
-                    className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-slate-900 focus:outline-none focus:border-[#14539E]"
-                  />
-                </div>
-              </div>
-
-              {editAutoStatusHint && (
-                <div className="px-3 py-2 rounded-lg bg-blue-50 border border-blue-200 text-[#14539E] text-[11px] font-medium">
-                  Đã tự động chuyển trạng thái sang <strong>Đã báo giá</strong> theo Ngày gửi báo giá vừa chọn.
-                </div>
-              )}
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Trạng thái
-                </label>
-                <select
-                  value={editStatus}
-                  onChange={(e) => {
-                    setEditStatus(e.target.value as StCustomerQuoteStatus);
-                    setEditAutoStatusHint(false);
-                  }}
-                  data-testid="st-quotes-edit-status"
-                  className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-white font-semibold text-slate-900 focus:outline-none focus:border-[#14539E]"
-                >
-                  {ST_CUSTOMER_QUOTE_STATUSES.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Ghi chú
-                </label>
-                <textarea
-                  rows={2}
-                  value={editNotes}
-                  onChange={(e) => setEditNotes(e.target.value)}
-                  placeholder="Ghi chú thêm về báo giá hoặc phản hồi khách hàng..."
-                  className="w-full p-2.5 rounded-lg border border-slate-300 bg-white text-slate-800 focus:outline-none focus:border-[#14539E]"
-                />
               </div>
             </div>
 
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={isSubmittingEdit}
-                onClick={() => setEditingQuote(null)}
-                className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmittingEdit}
-                data-testid="st-quotes-edit-submit"
-                className="h-8 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {isSubmittingEdit && (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                )}
-                <span>Lưu cập nhật</span>
-              </button>
+            {/* Footer */}
+            <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={
+                    isSubmittingEdit || isUploadingEditFile || isDeleting
+                  }
+                  onClick={() => {
+                    const existingIds = editBatchLines
+                      .map((l) => l.existingId)
+                      .filter((id): id is string => Boolean(id));
+                    setDeleteConfirmTarget({
+                      mode: 'batch',
+                      quoteIds: existingIds,
+                      quoteCode:
+                        editBatchQuoteCode.trim() ||
+                        editBatchTriggerQuote.quote_code ||
+                        'Đợt báo giá',
+                      customerName:
+                        editBatchCustomerName.trim() ||
+                        editBatchTriggerQuote.customer_short_name ||
+                        '—',
+                      totalLines: editBatchLines.length,
+                    });
+                  }}
+                  data-testid="st-quotes-edit-delete-batch-btn"
+                  className="h-9 px-3.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-xs font-bold text-rose-600 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Xóa báo giá</span>
+                </button>
+                <span className="text-xs text-slate-500">
+                  Tổng cộng{' '}
+                  <strong className="text-[#14539E]">
+                    {formatNumberVN(editBatchLines.length)} dòng mã hàng
+                  </strong>{' '}
+                  trong đợt{' '}
+                  <strong className="font-mono text-[#14539E]">
+                    {editBatchQuoteCode || '—'}
+                  </strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    isSubmittingEdit || isUploadingEditFile || isDeleting
+                  }
+                  onClick={() => setEditBatchTriggerQuote(null)}
+                  className="h-9 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    isSubmittingEdit || isUploadingEditFile || isDeleting
+                  }
+                  data-testid="st-quotes-edit-submit"
+                  className="h-9 px-4 rounded-lg bg-[#14539E] hover:bg-[#0F3E77] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {isSubmittingEdit && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>Lưu cập nhật</span>
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -1580,9 +2426,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       )}
 
       {/* =====================================================================
-          MODAL 4: XÁC NHẬN XÓA HỒ SƠ BÁO GIÁ
+          MODAL 4: XÁC NHẬN XÓA HỒ SƠ / ĐỢT BÁO GIÁ (HIỂN THỊ TRÊN MODAL SỬA)
       ===================================================================== */}
-      {deleteTargetQuote && (
+      {deleteConfirmTarget && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1590,40 +2436,67 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
           data-testid="st-quotes-delete-modal"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !isDeleting) {
-              setDeleteTargetQuote(null);
+              setDeleteConfirmTarget(null);
             }
           }}
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900">
-                Xác nhận xóa báo giá
-              </h3>
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 bg-rose-50/60 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  Xác nhận xóa báo giá
+                </h3>
+              </div>
               <button
                 type="button"
                 disabled={isDeleting}
-                onClick={() => setDeleteTargetQuote(null)}
+                onClick={() => setDeleteConfirmTarget(null)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 text-xs text-slate-600 space-y-2">
-              <p>
-                Bạn có chắc muốn xóa dòng báo giá{' '}
-                <strong className="text-slate-900">
-                  {deleteTargetQuote.product_query ||
-                    deleteTargetQuote.quote_code ||
-                    'này'}
-                </strong>{' '}
-                của khách hàng{' '}
-                <strong className="text-slate-900">
-                  {deleteTargetQuote.customer_short_name || '—'}
-                </strong>
-                ?
+            <div className="p-5 text-xs text-slate-700 space-y-2.5">
+              <p className="font-semibold text-slate-900 leading-relaxed">
+                Bạn có chắc chắn muốn xóa báo giá này không? Hành động này không
+                thể hoàn tác.
               </p>
-              <p className="text-slate-500">
+              {deleteConfirmTarget.mode === 'single_existing' ? (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 space-y-1">
+                  <div>
+                    Mã / Tên hàng:{' '}
+                    <strong className="text-slate-900">
+                      {deleteConfirmTarget.label}
+                    </strong>
+                  </div>
+                  <div>
+                    Khách hàng:{' '}
+                    <strong className="text-slate-900">
+                      {deleteConfirmTarget.customerName}
+                    </strong>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-rose-50/60 border border-rose-200 text-slate-700 space-y-1">
+                  <div>
+                    Xóa toàn bộ đợt báo giá:{' '}
+                    <strong className="font-mono text-rose-700">
+                      {deleteConfirmTarget.quoteCode}
+                    </strong>{' '}
+                    ({formatNumberVN(deleteConfirmTarget.totalLines)} dòng mã
+                    hàng)
+                  </div>
+                  <div>
+                    Khách hàng:{' '}
+                    <strong className="text-slate-900">
+                      {deleteConfirmTarget.customerName}
+                    </strong>
+                  </div>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">
                 Thao tác này không ảnh hưởng đến Danh mục sản phẩm (st_products).
               </p>
             </div>
@@ -1631,8 +2504,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               <button
                 type="button"
                 disabled={isDeleting}
-                onClick={() => setDeleteTargetQuote(null)}
-                className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
+                onClick={() => setDeleteConfirmTarget(null)}
+                data-testid="st-quotes-delete-cancel"
+                className="h-8 px-3.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
               >
                 Hủy
               </button>
@@ -1646,8 +2520,91 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                 {isDeleting && (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 )}
-                <span>Xóa báo giá</span>
+                <span>Xác nhận xóa</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 5: XEM TÀI LIỆU / FILE THÔNG SỐ (ẢNH -> LIGHTBOX, PDF/LINK -> PREVIEW)
+      ===================================================================== */}
+      {previewTarget && isImageUrlLikely(previewTarget.url) && (
+        <LightboxModal
+          imageUrl={previewTarget.url}
+          title={previewTarget.title}
+          subtitle={previewTarget.subtitle}
+          onClose={() => setPreviewTarget(null)}
+        />
+      )}
+
+      {previewTarget && !isImageUrlLikely(previewTarget.url) && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem trước file thông số PDF / Tài liệu"
+          data-testid="st-quotes-doc-preview-modal"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setPreviewTarget(null);
+            }
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex flex-col p-3 sm:p-5"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full h-full max-w-6xl mx-auto flex flex-col overflow-hidden">
+            <div className="px-4 py-3 bg-[#0F232E] text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0 flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-rose-500/20 text-rose-300 flex items-center justify-center shrink-0">
+                  <FileText className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold truncate">
+                    {previewTarget.title}
+                  </h3>
+                  {previewTarget.subtitle && (
+                    <p className="text-[11px] text-slate-300 truncate">
+                      {previewTarget.subtitle}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={previewTarget.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="st-quotes-doc-open-tab"
+                  className="h-8 px-3 rounded-lg bg-[#14539E] hover:bg-blue-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Mở trong tab mới</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewTarget(null)}
+                  aria-label="Đóng xem trước tài liệu"
+                  className="p-2 rounded-lg bg-slate-800 hover:bg-rose-600 text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 bg-slate-100 p-2">
+              <iframe
+                src={previewTarget.url}
+                title={previewTarget.title}
+                className="w-full h-full rounded-lg border border-slate-200 bg-white"
+              />
+            </div>
+
+            <div className="px-4 py-2 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-500 flex items-center justify-between gap-2 shrink-0">
+              <span>
+                Nếu trình duyệt hoặc liên kết bên thứ ba (Google Drive) chặn nhúng trực tiếp, vui lòng bấm{' '}
+                <strong>Mở trong tab mới</strong> ở góc trên bên phải.
+              </span>
             </div>
           </div>
         </div>

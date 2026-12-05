@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { CompanyDepartment, DepartmentGroup } from '../../types/hr';
+import {
+  CompanyDepartment,
+  DepartmentGroup,
+  Employee,
+  UserAccount,
+} from '../../types/hr';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
   mergeProductsWithStatus,
@@ -36,6 +41,8 @@ export interface StWorkQuickActionRequest {
 
 export interface StWorkWorkspaceProps {
   groups: DepartmentGroup[];
+  employees?: Employee[];
+  currentUser?: UserAccount | null;
   activeSubTab?: StWorkSubTab;
   onSubTabChange?: (tab: StWorkSubTab) => void;
   quickAction?: StWorkQuickActionRequest | null;
@@ -44,6 +51,8 @@ export interface StWorkWorkspaceProps {
 
 export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   groups,
+  employees = [],
+  currentUser = null,
   activeSubTab,
   onSubTabChange,
   quickAction = null,
@@ -275,6 +284,27 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     setCustomerQuotes((prev) => prev.filter((q) => q.id !== deletedId));
   }, []);
 
+  const handleQuotesDeleted = useCallback((deletedIds: string[]) => {
+    if (deletedIds.length === 0) return;
+    const deletedSet = new Set(deletedIds);
+    setCustomerQuotes((prev) => prev.filter((q) => !deletedSet.has(q.id)));
+  }, []);
+
+  const handleQuoteBatchSaved = useCallback(
+    (result: { updated: StCustomerQuote[]; created: StCustomerQuote[] }) => {
+      setCustomerQuotes((prev) => {
+        const updatedMap = new Map(result.updated.map((u) => [u.id, u]));
+        const nextExisting = prev.map((q) => updatedMap.get(q.id) || q);
+        const existingIds = new Set(nextExisting.map((q) => q.id));
+        const additions = result.created.filter((c) => !existingIds.has(c.id));
+        return additions.length > 0
+          ? [...additions, ...nextExisting]
+          : nextExisting;
+      });
+    },
+    []
+  );
+
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col bg-slate-50 overflow-hidden">
       {/* Main Sub-Tab Body */}
@@ -364,11 +394,16 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
           <StCustomerQuotesTab
             customerQuotes={customerQuotes}
             customers={customers}
+            companyDepartments={companyDepartments}
+            employees={employees}
+            currentUser={currentUser}
             isLoading={isLoading}
             onRefresh={() => loadSnapshot(true)}
             onQuotesCreated={handleQuotesCreated}
             onQuoteUpdated={handleQuoteUpdated}
+            onBatchSaved={handleQuoteBatchSaved}
             onQuoteDeleted={handleQuoteDeleted}
+            onQuotesDeleted={handleQuotesDeleted}
             onShowToast={onShowToast}
           />
         )}
