@@ -284,11 +284,54 @@ export interface StChangeRequest {
   updated_at: string;
 }
 
+export type StCustomerQuoteStatus =
+  | 'Chờ báo giá'
+  | 'Đã báo giá'
+  | 'Khách chốt đơn'
+  | 'Từ chối / Hủy';
+
+export const ST_CUSTOMER_QUOTE_STATUSES: readonly StCustomerQuoteStatus[] = [
+  'Chờ báo giá',
+  'Đã báo giá',
+  'Khách chốt đơn',
+  'Từ chối / Hủy',
+] as const;
+
+export const ST_CUSTOMER_QUOTE_STATUS_META: Record<
+  StCustomerQuoteStatus,
+  { bgClass: string; textClass: string; borderClass: string }
+> = {
+  'Chờ báo giá': {
+    bgClass: 'bg-amber-50',
+    textClass: 'text-amber-700',
+    borderClass: 'border-amber-200',
+  },
+  'Đã báo giá': {
+    bgClass: 'bg-blue-50',
+    textClass: 'text-[#14539E]',
+    borderClass: 'border-blue-200',
+  },
+  'Khách chốt đơn': {
+    bgClass: 'bg-emerald-50',
+    textClass: 'text-emerald-700',
+    borderClass: 'border-emerald-200',
+  },
+  'Từ chối / Hủy': {
+    bgClass: 'bg-slate-100',
+    textClass: 'text-rose-700',
+    borderClass: 'border-rose-200',
+  },
+};
+
 export interface StCustomerQuote {
   id: string;
   quote_code: string | null;
   customer_short_name: string | null;
-  status: string;
+  product_query?: string | null;
+  spec_info?: string | null;
+  received_at?: string | null;
+  due_date?: string | null;
+  status: StCustomerQuoteStatus | (string & {});
   quoted_at: string | null;
   notes: string | null;
   created_at: string;
@@ -702,16 +745,54 @@ export function isDateInRange(
   return iso >= startIso && iso <= endIso;
 }
 
-export function isQuoteCompleted(quote: StCustomerQuote): boolean {
-  if (quote.quoted_at && toIsoDateOnly(quote.quoted_at)) return true;
-  const st = (quote.status || '').trim().toLowerCase();
-  return (
+export function normalizeStCustomerQuoteStatus(
+  raw: unknown,
+  quotedAt?: string | null
+): StCustomerQuoteStatus {
+  const st = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (
+    st === 'khách chốt đơn' ||
+    st === 'khach chot don' ||
+    st === 'chốt đơn' ||
+    st === 'chot don' ||
+    st === 'won'
+  ) {
+    return 'Khách chốt đơn';
+  }
+  if (
+    st === 'từ chối / hủy' ||
+    st === 'tu choi / huy' ||
+    st === 'từ chối' ||
+    st === 'hủy' ||
+    st === 'rejected' ||
+    st === 'cancelled'
+  ) {
+    return 'Từ chối / Hủy';
+  }
+  if (
     st === 'đã báo giá' ||
     st === 'da bao gia' ||
     st === 'quoted' ||
     st === 'completed' ||
-    st === 'hoàn thành'
-  );
+    st === 'hoàn thành' ||
+    st === 'hoan thanh' ||
+    st === 'hoàn tất' ||
+    st === 'hoan tat'
+  ) {
+    return 'Đã báo giá';
+  }
+  if (quotedAt && toIsoDateOnly(quotedAt)) {
+    return 'Đã báo giá';
+  }
+  return 'Chờ báo giá';
+}
+
+export function isQuoteCompleted(quote: StCustomerQuote): boolean {
+  const normalized = normalizeStCustomerQuoteStatus(quote.status, quote.quoted_at);
+  if (normalized === 'Đã báo giá' || normalized === 'Khách chốt đơn') {
+    return true;
+  }
+  return Boolean(quote.quoted_at && toIsoDateOnly(quote.quoted_at));
 }
 
 export function computeStOverviewMetrics(params: {
@@ -1455,28 +1536,186 @@ export function normalizeStChangeRequestRow(
   };
 }
 
+interface StEncodedQuoteMetaPayload {
+  qc?: string | null;
+  pq?: string | null;
+  sp?: string | null;
+  ra?: string | null;
+  dd?: string | null;
+}
+
+const QUOTE_META_REGEX = /\[ST_QUOTE_META:(\{[\s\S]*?\})\]/;
+
+export function extractQuoteMetaFromNotes(rawNotes: string | null | undefined): {
+  cleanNotes: string | null;
+  meta: StEncodedQuoteMetaPayload | null;
+} {
+  if (!rawNotes || typeof rawNotes !== 'string') {
+    return { cleanNotes: null, meta: null };
+  }
+  const match = rawNotes.match(QUOTE_META_REGEX);
+  if (!match) {
+    const trimmed = rawNotes.trim();
+    return { cleanNotes: trimmed || null, meta: null };
+  }
+  const cleanText = rawNotes.replace(QUOTE_META_REGEX, '').trim();
+  try {
+    const parsed = JSON.parse(match[1]) as StEncodedQuoteMetaPayload;
+    return {
+      cleanNotes: cleanText || null,
+      meta: parsed && typeof parsed === 'object' ? parsed : null,
+    };
+  } catch {
+    return { cleanNotes: cleanText || null, meta: null };
+  }
+}
+
+export function encodeQuoteMetaIntoNotes(
+  userNotes: string | null | undefined,
+  meta: {
+    quote_code?: string | null;
+    product_query?: string | null;
+    spec_info?: string | null;
+    received_at?: string | null;
+    due_date?: string | null;
+  }
+): string | null {
+  const clean = (userNotes || '').replace(QUOTE_META_REGEX, '').trim();
+  const payload: StEncodedQuoteMetaPayload = {
+    ...(meta.quote_code?.trim() ? { qc: meta.quote_code.trim() } : {}),
+    ...(meta.product_query?.trim() ? { pq: meta.product_query.trim() } : {}),
+    ...(meta.spec_info?.trim() ? { sp: meta.spec_info.trim() } : {}),
+    ...(meta.received_at?.trim() ? { ra: meta.received_at.trim() } : {}),
+    ...(meta.due_date?.trim() ? { dd: meta.due_date.trim() } : {}),
+  };
+  if (Object.keys(payload).length === 0) {
+    return clean || null;
+  }
+  const marker = `[ST_QUOTE_META:${JSON.stringify(payload)}]`;
+  return clean ? `${clean}\n${marker}` : marker;
+}
+
+export function generateNextQuoteCode(
+  existingQuotes: ReadonlyArray<StCustomerQuote>,
+  receivedIsoDate: string = getLocalIsoDateToday()
+): string {
+  const iso = toIsoDateOnly(receivedIsoDate) || getLocalIsoDateToday();
+  const dd = iso.slice(8, 10);
+  const mm = iso.slice(5, 7);
+  const prefix = `BG-${dd}${mm}-`;
+  let maxSeq = 0;
+  for (const q of existingQuotes) {
+    const code = (q.quote_code || '').trim().toUpperCase();
+    if (code.startsWith(prefix)) {
+      const suffix = code.slice(prefix.length);
+      const parsed = Number(suffix);
+      if (Number.isInteger(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+  return `${prefix}${String(maxSeq + 1).padStart(2, '0')}`;
+}
+
+export function computeQuoteWaitDays(
+  quote: Pick<StCustomerQuote, 'received_at' | 'created_at' | 'quoted_at' | 'status'>,
+  todayIso: string = getLocalIsoDateToday()
+): {
+  days: number | null;
+  isQuoted: boolean;
+  isOverdueWarning: boolean;
+} {
+  const startIso =
+    toIsoDateOnly(quote.received_at) || toIsoDateOnly(quote.created_at);
+  const quotedIso = toIsoDateOnly(quote.quoted_at);
+  const normalizedStatus = normalizeStCustomerQuoteStatus(
+    quote.status,
+    quotedIso
+  );
+  if (!startIso) {
+    return {
+      days: null,
+      isQuoted: Boolean(quotedIso),
+      isOverdueWarning: false,
+    };
+  }
+  const endIso = quotedIso || todayIso;
+  const startMs = Date.parse(`${startIso}T00:00:00Z`);
+  const endMs = Date.parse(`${endIso}T00:00:00Z`);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+    return {
+      days: null,
+      isQuoted: Boolean(quotedIso),
+      isOverdueWarning: false,
+    };
+  }
+  const days = Math.max(0, Math.round((endMs - startMs) / 86400000));
+  const isOverdueWarning =
+    !quotedIso && normalizedStatus === 'Chờ báo giá' && days >= 3;
+  return {
+    days,
+    isQuoted: Boolean(quotedIso),
+    isOverdueWarning,
+  };
+}
+
 export function normalizeStCustomerQuoteRow(
   row: Record<string, unknown>
 ): StCustomerQuote {
   const nowIso = new Date().toISOString();
+  const { cleanNotes, meta } = extractQuoteMetaFromNotes(
+    typeof row.notes === 'string' ? row.notes : null
+  );
+  const quotedAt =
+    toIsoDateOnly(typeof row.quoted_at === 'string' ? row.quoted_at : null) ||
+    null;
+  const createdAt =
+    typeof row.created_at === 'string' && row.created_at ? row.created_at : nowIso;
+  const rawProductQuery =
+    typeof row.product_query === 'string' && row.product_query.trim()
+      ? row.product_query.trim()
+      : typeof row.product_name === 'string' && row.product_name.trim()
+        ? row.product_name.trim()
+        : typeof row.item_name === 'string' && row.item_name.trim()
+          ? row.item_name.trim()
+          : meta?.pq?.trim() || null;
+  const rawSpecInfo =
+    typeof row.spec_info === 'string' && row.spec_info.trim()
+      ? row.spec_info.trim()
+      : typeof row.specification === 'string' && row.specification.trim()
+        ? row.specification.trim()
+        : meta?.sp?.trim() || null;
+  const rawReceivedAt =
+    toIsoDateOnly(
+      typeof row.received_at === 'string' ? row.received_at : meta?.ra || null
+    ) ||
+    toIsoDateOnly(createdAt) ||
+    null;
+  const rawDueDate =
+    toIsoDateOnly(
+      typeof row.due_date === 'string' ? row.due_date : meta?.dd || null
+    ) || null;
+  const rawQuoteCode =
+    typeof row.quote_code === 'string' && row.quote_code.trim()
+      ? row.quote_code.trim()
+      : meta?.qc?.trim() || null;
+
   return {
     id: String(row.id || ''),
-    quote_code:
-      typeof row.quote_code === 'string' && row.quote_code.trim()
-        ? row.quote_code.trim()
-        : null,
+    quote_code: rawQuoteCode,
     customer_short_name:
       typeof row.customer_short_name === 'string' &&
       row.customer_short_name.trim()
         ? row.customer_short_name.trim()
         : null,
-    status: typeof row.status === 'string' ? row.status.trim() : 'Chờ báo giá',
-    quoted_at:
-      toIsoDateOnly(typeof row.quoted_at === 'string' ? row.quoted_at : null) ||
-      null,
-    notes: typeof row.notes === 'string' ? row.notes : null,
-    created_at:
-      typeof row.created_at === 'string' && row.created_at ? row.created_at : nowIso,
+    product_query: rawProductQuery,
+    spec_info: rawSpecInfo,
+    received_at: rawReceivedAt,
+    due_date: rawDueDate,
+    status: normalizeStCustomerQuoteStatus(row.status, quotedAt),
+    quoted_at: quotedAt,
+    notes: cleanNotes,
+    created_at: createdAt,
     updated_at:
       typeof row.updated_at === 'string' && row.updated_at ? row.updated_at : nowIso,
   };

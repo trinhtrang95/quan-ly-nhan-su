@@ -1,9 +1,13 @@
 import ExcelJS from 'exceljs';
 import {
+  computeQuoteWaitDays,
   countUniqueChangeRequestSheets,
+  formatNumberVN,
   formatStDateVN,
+  getLocalIsoDateToday,
   isDateInRange,
   isQuoteCompleted,
+  normalizeStCustomerQuoteStatus,
   StChangeRequest,
   StCustomerQuote,
   StProductWithStatus,
@@ -559,24 +563,30 @@ export function buildStReportWorkbook(
   });
   quotesSheet.columns = [
     { key: 'stt', width: 7 },
-    { key: 'quoteCode', width: 22 },
-    { key: 'customer', width: 22 },
-    { key: 'status', width: 20 },
-    { key: 'quotedAt', width: 18 },
-    { key: 'notes', width: 38 },
+    { key: 'quoteCode', width: 18 },
+    { key: 'customer', width: 20 },
+    { key: 'productQuery', width: 30 },
+    { key: 'specInfo', width: 26 },
+    { key: 'receivedAt', width: 14 },
+    { key: 'quotedAt', width: 16 },
+    { key: 'status', width: 18 },
+    { key: 'notes', width: 34 },
   ];
   styleTitleBanner(
     quotesSheet,
     'BÁO GIÁ KHÁCH HÀNG (ST)',
     subtitle,
-    6
+    9
   );
   styleHeaderRow(quotesSheet, 3, [
     'STT',
-    'Mã báo giá',
+    'Mã đợt / Email',
     'Khách hàng',
+    'Mã hàng / Tên hàng khách hỏi',
+    'Quy cách / Thông tin tạm',
+    'Ngày nhận',
+    'Ngày gửi báo giá',
     'Trạng thái',
-    'Ngày báo giá',
     'Ghi chú',
   ]);
 
@@ -586,10 +596,18 @@ export function buildStReportWorkbook(
     excelRow.getCell(1).value = index + 1;
     excelRow.getCell(2).value = quote.quote_code || '—';
     excelRow.getCell(3).value = quote.customer_short_name || '—';
-    excelRow.getCell(4).value = quote.status || 'Chờ báo giá';
-    excelRow.getCell(5).value = formatStDateVN(quote.quoted_at);
-    excelRow.getCell(6).value = quote.notes || '';
-    applyDataRowBorderAndFont(excelRow, 6, [1]);
+    excelRow.getCell(4).value = quote.product_query || '—';
+    excelRow.getCell(5).value = quote.spec_info || '—';
+    excelRow.getCell(6).value = formatStDateVN(
+      quote.received_at || toIsoDateOnly(quote.created_at)
+    );
+    excelRow.getCell(7).value = formatStDateVN(quote.quoted_at);
+    excelRow.getCell(8).value = normalizeStCustomerQuoteStatus(
+      quote.status,
+      quote.quoted_at
+    );
+    excelRow.getCell(9).value = quote.notes || '';
+    applyDataRowBorderAndFont(excelRow, 9, [1]);
     excelRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
     quoteRowIdx += 1;
   });
@@ -597,7 +615,7 @@ export function buildStReportWorkbook(
   const quoteLastDataRow = Math.max(3, quoteRowIdx - 1);
   quotesSheet.autoFilter = {
     from: { row: 3, column: 1 },
-    to: { row: quoteLastDataRow, column: 6 },
+    to: { row: quoteLastDataRow, column: 9 },
   };
 
   const quotedCount = customerQuotes.filter(isQuoteCompleted).length;
@@ -606,8 +624,8 @@ export function buildStReportWorkbook(
   quoteTotalRow.getCell(1).value = '';
   quoteTotalRow.getCell(2).value = 'Tổng cộng';
   quoteTotalRow.getCell(3).value = `${customerQuotes.length} hồ sơ`;
-  quoteTotalRow.getCell(4).value = `Đã báo giá: ${quotedCount} | Còn lại: ${quoteRemaining}`;
-  styleTotalRow(quoteTotalRow, 6, []);
+  quoteTotalRow.getCell(8).value = `Đã báo giá: ${quotedCount} | Còn lại: ${quoteRemaining}`;
+  styleTotalRow(quoteTotalRow, 9, []);
 
   // Tự động căn độ rộng cột cho toàn bộ 4 sheet
   autoFitWorksheetColumns(summarySheet, 8, 52);
@@ -618,21 +636,19 @@ export function buildStReportWorkbook(
   return workbook;
 }
 
-export async function exportStWorkReportExcel(
-  payload: StWorkExcelExportPayload
-): Promise<string> {
-  const workbook = buildStReportWorkbook(payload);
+async function downloadWorkbookBlob(
+  workbook: ExcelJS.Workbook,
+  filename: string
+): Promise<void> {
   const buffer = await workbook.xlsx.writeBuffer();
-  const safeLabel = payload.periodRange.currentLabel
-    .replace(/[^\p{L}\p{N}_-]+/gu, '_')
-    .replace(/^_+|_+$/g, '');
-  const filename = `Bao_cao_cong_viec_ST_${safeLabel || 'export'}.xlsx`;
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
   const mod = (await import('file-saver')) as {
     saveAs?: (data: Blob, name?: string) => void;
-    default?: ((data: Blob, name?: string) => void) | { saveAs?: (data: Blob, name?: string) => void };
+    default?:
+      | ((data: Blob, name?: string) => void)
+      | { saveAs?: (data: Blob, name?: string) => void };
   };
   const saveFn =
     mod.saveAs ||
@@ -649,5 +665,134 @@ export async function exportStWorkReportExcel(
     link.remove();
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+export function buildCustomerQuotesWorkbook(
+  quotes: ReadonlyArray<StCustomerQuote>,
+  subtitleNote?: string
+): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'HR Pro & ST Work System';
+  workbook.created = new Date();
+
+  const todayIso = getLocalIsoDateToday();
+  const sheet = workbook.addWorksheet('Báo giá khách hàng', {
+    views: [{ state: 'frozen', ySplit: 3 }],
+  });
+
+  sheet.columns = [
+    { key: 'stt', width: 7 },
+    { key: 'quoteCode', width: 18 },
+    { key: 'customer', width: 20 },
+    { key: 'productQuery', width: 32 },
+    { key: 'specInfo', width: 28 },
+    { key: 'receivedAt', width: 14 },
+    { key: 'dueDate', width: 14 },
+    { key: 'quotedAt', width: 16 },
+    { key: 'waitDays', width: 14 },
+    { key: 'status', width: 18 },
+    { key: 'notes', width: 32 },
+  ];
+
+  const subtitle =
+    subtitleNote?.trim() ||
+    `Ngày xuất: ${formatStDateVN(todayIso)} · Tổng số: ${formatNumberVN(
+      quotes.length
+    )} dòng báo giá`;
+
+  styleTitleBanner(sheet, 'THEO DÕI BÁO GIÁ KHÁCH HÀNG (ST)', subtitle, 11);
+  styleHeaderRow(sheet, 3, [
+    'STT',
+    'Mã đợt / Email',
+    'Khách hàng',
+    'Mã hàng / Tên hàng khách hỏi',
+    'Quy cách / Thông tin tạm',
+    'Ngày nhận',
+    'Hạn báo giá',
+    'Ngày gửi báo giá',
+    'Số ngày chờ',
+    'Trạng thái',
+    'Ghi chú',
+  ]);
+
+  let rowIdx = 4;
+  let pendingCount = 0;
+  let quotedCount = 0;
+  let wonCount = 0;
+  let cancelledCount = 0;
+
+  quotes.forEach((quote, idx) => {
+    const status = normalizeStCustomerQuoteStatus(quote.status, quote.quoted_at);
+    if (status === 'Chờ báo giá') pendingCount += 1;
+    else if (status === 'Đã báo giá') quotedCount += 1;
+    else if (status === 'Khách chốt đơn') wonCount += 1;
+    else cancelledCount += 1;
+
+    const waitInfo = computeQuoteWaitDays(quote, todayIso);
+    const excelRow = sheet.getRow(rowIdx);
+    excelRow.getCell(1).value = idx + 1;
+    excelRow.getCell(2).value = quote.quote_code || '—';
+    excelRow.getCell(3).value = quote.customer_short_name || '—';
+    excelRow.getCell(4).value = quote.product_query || '—';
+    excelRow.getCell(5).value = quote.spec_info || '—';
+    excelRow.getCell(6).value = formatStDateVN(
+      quote.received_at || toIsoDateOnly(quote.created_at)
+    );
+    excelRow.getCell(7).value = formatStDateVN(quote.due_date);
+    excelRow.getCell(8).value = formatStDateVN(quote.quoted_at);
+    excelRow.getCell(9).value =
+      waitInfo.days !== null ? `${formatNumberVN(waitInfo.days)} ngày` : '—';
+    excelRow.getCell(10).value = status;
+    excelRow.getCell(11).value = quote.notes || '';
+    applyDataRowBorderAndFont(excelRow, 11, [1]);
+    excelRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(6).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(7).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(9).alignment = { vertical: 'middle', horizontal: 'center' };
+    rowIdx += 1;
+  });
+
+  const lastDataRow = Math.max(3, rowIdx - 1);
+  sheet.autoFilter = {
+    from: { row: 3, column: 1 },
+    to: { row: lastDataRow, column: 11 },
+  };
+
+  const totalRow = sheet.getRow(rowIdx);
+  totalRow.getCell(1).value = '';
+  totalRow.getCell(2).value = 'Tổng hợp';
+  totalRow.getCell(3).value = `${formatNumberVN(quotes.length)} hồ sơ`;
+  totalRow.getCell(4).value = `Chờ báo giá: ${formatNumberVN(
+    pendingCount
+  )} | Đã báo giá: ${formatNumberVN(quotedCount)} | Chốt đơn: ${formatNumberVN(
+    wonCount
+  )} | Từ chối/Hủy: ${formatNumberVN(cancelledCount)}`;
+  styleTotalRow(totalRow, 11, []);
+
+  autoFitWorksheetColumns(sheet, 8, 46);
+  return workbook;
+}
+
+export async function exportCustomerQuotesExcel(
+  quotes: ReadonlyArray<StCustomerQuote>,
+  subtitleNote?: string
+): Promise<string> {
+  const workbook = buildCustomerQuotesWorkbook(quotes, subtitleNote);
+  const todayCompact = getLocalIsoDateToday().replace(/-/g, '');
+  const filename = `Bao_gia_khach_hang_ST_${todayCompact}.xlsx`;
+  await downloadWorkbookBlob(workbook, filename);
+  return filename;
+}
+
+export async function exportStWorkReportExcel(
+  payload: StWorkExcelExportPayload
+): Promise<string> {
+  const workbook = buildStReportWorkbook(payload);
+  const safeLabel = payload.periodRange.currentLabel
+    .replace(/[^\p{L}\p{N}_-]+/gu, '_')
+    .replace(/^_+|_+$/g, '');
+  const filename = `Bao_cao_cong_viec_ST_${safeLabel || 'export'}.xlsx`;
+  await downloadWorkbookBlob(workbook, filename);
   return filename;
 }

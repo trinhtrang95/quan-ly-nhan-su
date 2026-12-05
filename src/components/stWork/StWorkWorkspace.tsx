@@ -254,6 +254,27 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     []
   );
 
+  const handleQuotesCreated = useCallback((createdList: StCustomerQuote[]) => {
+    if (createdList.length === 0) return;
+    setCustomerQuotes((prev) => {
+      const seen = new Set(prev.map((q) => q.id));
+      const additions = createdList.filter((q) => !seen.has(q.id));
+      return additions.length > 0 ? [...additions, ...prev] : prev;
+    });
+  }, []);
+
+  const handleQuoteUpdated = useCallback((saved: StCustomerQuote) => {
+    setCustomerQuotes((prev) => {
+      const exists = prev.some((q) => q.id === saved.id);
+      if (!exists) return [saved, ...prev];
+      return prev.map((q) => (q.id === saved.id ? saved : q));
+    });
+  }, []);
+
+  const handleQuoteDeleted = useCallback((deletedId: string) => {
+    setCustomerQuotes((prev) => prev.filter((q) => q.id !== deletedId));
+  }, []);
+
   return (
     <div className="flex-1 h-full min-h-0 flex flex-col bg-slate-50 overflow-hidden">
       {/* Main Sub-Tab Body */}
@@ -343,9 +364,12 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
           <StCustomerQuotesTab
             customerQuotes={customerQuotes}
             customers={customers}
-            products={products}
             isLoading={isLoading}
             onRefresh={() => loadSnapshot(true)}
+            onQuotesCreated={handleQuotesCreated}
+            onQuoteUpdated={handleQuoteUpdated}
+            onQuoteDeleted={handleQuoteDeleted}
+            onShowToast={onShowToast}
           />
         )}
 

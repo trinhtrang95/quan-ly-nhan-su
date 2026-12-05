@@ -8,10 +8,12 @@ import {
   computeAutoVerificationStatus,
   computeChangeRequestStatusCounts,
   computeNewProductStatusCounts,
+  computeQuoteWaitDays,
   computeStOverviewMetrics,
   computeStReportComparison,
   computeVerificationStatusCounts,
   countUniqueChangeRequestSheets,
+  encodeQuoteMetaIntoNotes,
   encodeStepsIntoNotes,
   extractAvailableYearsFromChangeRequests,
   extractAvailableYearsFromNewProducts,
@@ -21,17 +23,21 @@ import {
   filterVerificationsList,
   formatKanbanColumn4Summary,
   formatShortDayMonthVN,
+  generateNextQuoteCode,
   generateNextRequestCode,
   getNewProductWaitingLabel,
   getPendingWorkflowStep,
   getStNewProductWeekOptions,
   groupNewProductsByKanbanColumn,
   isNewProductCompleted,
+  isQuoteCompleted,
   mergeProductsWithStatus,
   mergeVerificationsWithProducts,
   normalizeChangeRequestProcessStage,
   normalizeStChangeRequestRow,
   normalizeStChangeRequestStatus,
+  normalizeStCustomerQuoteRow,
+  normalizeStCustomerQuoteStatus,
   normalizeStLotResult,
   normalizeStNewProductStatusRow,
   normalizeStProductRow,
@@ -51,7 +57,10 @@ import {
   type StProductWithStatus,
   type StVerification,
 } from './stWorkLogic';
-import { buildStReportWorkbook } from './stWorkExportService';
+import {
+  buildCustomerQuotesWorkbook,
+  buildStReportWorkbook,
+} from './stWorkExportService';
 import {
   buildStVerificationWorkbook,
   mapLotResultToBilingual,
@@ -1557,4 +1566,125 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       ['K-001', 'K-002', 'K-003', 'K-004']
     );
   });
+
+  it('handles customer quote statuses, [ST_QUOTE_META] fallback, quote_code sequence, wait days, and Excel export cleanly', () => {
+    // 1. Status normalization & completion helper
+    assert.equal(normalizeStCustomerQuoteStatus(null), 'Chờ báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Đang chờ'), 'Chờ báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Đã báo giá'), 'Đã báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Hoàn tất'), 'Đã báo giá');
+    assert.equal(normalizeStCustomerQuoteStatus('Chốt đơn'), 'Khách chốt đơn');
+    assert.equal(normalizeStCustomerQuoteStatus('Khách chốt đơn'), 'Khách chốt đơn');
+    assert.equal(normalizeStCustomerQuoteStatus('Hủy'), 'Từ chối / Hủy');
+    assert.equal(normalizeStCustomerQuoteStatus('Từ chối / Hủy'), 'Từ chối / Hủy');
+    assert.equal(normalizeStCustomerQuoteStatus('Chờ báo giá', '2026-12-05'), 'Đã báo giá');
+
+    // 2. [ST_QUOTE_META] encoding & row normalization (both fallback and native precedence)
+    const encoded = encodeQuoteMetaIntoNotes('Khách cần gấp trong tuần', {
+      quote_code: 'BG-0512-01',
+      product_query: 'Motor Coil 48V (mẫu mới)',
+      spec_info: 'Dây đồng 0.4mm, lõi ferrite EE25',
+      received_at: '2026-12-01',
+      due_date: '2026-12-04',
+    });
+    assert.ok(encoded && encoded.includes('[ST_QUOTE_META:'));
+
+    const fallbackRow = normalizeStCustomerQuoteRow({
+      id: 'q-fb-1',
+      customer_short_name: 'SAMSUNG',
+      status: 'Chờ báo giá',
+      quoted_at: null,
+      notes: encoded,
+      created_at: '2026-12-01T03:00:00Z',
+    });
+    assert.equal(fallbackRow.quote_code, 'BG-0512-01');
+    assert.equal(fallbackRow.product_query, 'Motor Coil 48V (mẫu mới)');
+    assert.equal(fallbackRow.spec_info, 'Dây đồng 0.4mm, lõi ferrite EE25');
+    assert.equal(fallbackRow.received_at, '2026-12-01');
+    assert.equal(fallbackRow.due_date, '2026-12-04');
+    assert.equal(fallbackRow.notes, 'Khách cần gấp trong tuần');
+    assert.equal(isQuoteCompleted(fallbackRow), false);
+
+    const nativeRow = normalizeStCustomerQuoteRow({
+      id: 'q-nat-1',
+      quote_code: 'BG-0512-02',
+      customer_short_name: 'LG',
+      product_query: 'Sensor Housing V2',
+      spec_info: 'ABS chống cháy',
+      received_at: '2026-12-02',
+      due_date: '2026-12-05',
+      status: 'Khách chốt đơn',
+      quoted_at: '2026-12-04',
+      notes: encoded, // Native columns must take precedence over meta
+      created_at: '2026-12-02T03:00:00Z',
+    });
+    assert.equal(nativeRow.quote_code, 'BG-0512-02');
+    assert.equal(nativeRow.product_query, 'Sensor Housing V2');
+    assert.equal(nativeRow.spec_info, 'ABS chống cháy');
+    assert.equal(nativeRow.received_at, '2026-12-02');
+    assert.equal(nativeRow.due_date, '2026-12-05');
+    assert.equal(nativeRow.status, 'Khách chốt đơn');
+    assert.equal(isQuoteCompleted(nativeRow), true);
+
+    // 3. Quote code generator BG-DDMM-XX
+    assert.equal(
+      generateNextQuoteCode([fallbackRow, nativeRow], '2026-12-05'),
+      'BG-0512-03'
+    );
+    assert.equal(
+      generateNextQuoteCode([fallbackRow, nativeRow], '2026-12-06'),
+      'BG-0612-01'
+    );
+
+    // 4. Wait days calculation & >=3 days overdue warning
+    const overdueWait = computeQuoteWaitDays(fallbackRow, '2026-12-04');
+    assert.deepEqual(overdueWait, {
+      days: 3,
+      isQuoted: false,
+      isOverdueWarning: true,
+    });
+    const okWait = computeQuoteWaitDays(fallbackRow, '2026-12-03');
+    assert.deepEqual(okWait, {
+      days: 2,
+      isQuoted: false,
+      isOverdueWarning: false,
+    });
+    const quotedWait = computeQuoteWaitDays(nativeRow, '2026-12-10');
+    assert.deepEqual(quotedWait, {
+      days: 2,
+      isQuoted: true,
+      isOverdueWarning: false,
+    });
+
+    // 5. Excel export workbook for Báo giá khách hàng
+    const wb = buildCustomerQuotesWorkbook([fallbackRow, nativeRow], 'Dữ liệu kiểm thử');
+    assert.deepEqual(
+      wb.worksheets.map((ws) => ws.name),
+      ['Báo giá khách hàng']
+    );
+    const sheet = wb.getWorksheet('Báo giá khách hàng');
+    assert.ok(sheet);
+    assert.equal(sheet.columnCount, 11);
+    const headers = sheet.getRow(3).values as unknown[];
+    assert.equal(headers[1], 'STT');
+    assert.equal(headers[2], 'Mã đợt / Email');
+    assert.equal(headers[3], 'Khách hàng');
+    assert.equal(headers[4], 'Mã hàng / Tên hàng khách hỏi');
+    assert.equal(headers[5], 'Quy cách / Thông tin tạm');
+    assert.equal(headers[6], 'Ngày nhận');
+    assert.equal(headers[7], 'Hạn báo giá');
+    assert.equal(headers[8], 'Ngày gửi báo giá');
+    assert.equal(headers[9], 'Số ngày chờ');
+    assert.equal(headers[10], 'Trạng thái');
+    assert.equal(headers[11], 'Ghi chú');
+
+    assert.equal(sheet.getCell(4, 2).value, 'BG-0512-01');
+    assert.equal(sheet.getCell(4, 3).value, 'SAMSUNG');
+    assert.equal(sheet.getCell(4, 4).value, 'Motor Coil 48V (mẫu mới)');
+    assert.equal(sheet.getCell(4, 10).value, 'Chờ báo giá');
+    assert.equal(sheet.getCell(5, 2).value, 'BG-0512-02');
+    assert.equal(sheet.getCell(5, 9).value, '2 ngày');
+    assert.equal(sheet.getCell(5, 10).value, 'Khách chốt đơn');
+  });
 });
+
