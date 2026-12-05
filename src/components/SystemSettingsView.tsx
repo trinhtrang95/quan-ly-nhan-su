@@ -3,10 +3,10 @@ import {
   Activity,
   AlertTriangle,
   Building2,
+  Cloud,
   Database,
   Download,
   FileJson,
-  HardDrive,
   Loader2,
   Pencil,
   Plus,
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { CompanyOrgStructureTab } from './settings/CompanyOrgStructureTab';
 import { AiSettingsTab } from './settings/AiSettingsTab';
-import { R2StorageSettingsTab } from './settings/R2StorageSettingsTab';
+import { CloudServicesTab } from './settings/CloudServicesTab';
 import { SystemLogsTab } from './settings/SystemLogsTab';
 import { AppearanceSettingsTab } from './settings/AppearanceSettingsTab';
 import { AccountPermissionsTab } from './settings/AccountPermissionsTab';
@@ -109,8 +109,8 @@ const SECURITY_CONFIG_VIEWS: ViewModeSwitcherItem<SecurityConfigViewId>[] = [
   },
   {
     id: 'r2_storage',
-    label: 'Lưu trữ ảnh R2',
-    icon: <HardDrive className="w-3.5 h-3.5" />,
+    label: 'Dịch vụ & Lưu trữ',
+    icon: <Cloud className="w-3.5 h-3.5" />,
     testId: 'settings-security-view-r2',
   },
   {
@@ -970,7 +970,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
 
         {activeTab === 'security_config' &&
           securityConfigView === 'r2_storage' && (
-            <R2StorageSettingsTab onShowToast={onShowToast} />
+            <CloudServicesTab onShowToast={onShowToast} />
           )}
 
         {activeTab === 'security_config' &&

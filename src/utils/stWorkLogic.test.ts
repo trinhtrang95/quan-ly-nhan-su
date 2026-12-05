@@ -1788,14 +1788,28 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       ['q-fb-1']
     );
 
-    // 4. Quote code generator BG-DDMM-XX
+    // 4. Quote code generator BG-YYYYMMDD-XX
+    const ymdQuote1: StCustomerQuote = {
+      ...fallbackRow,
+      id: 'q-ymd-1',
+      quote_code: 'BG-20261205-01',
+    };
+    const ymdQuote2: StCustomerQuote = {
+      ...nativeRow,
+      id: 'q-ymd-2',
+      quote_code: 'BG-20261205-02',
+    };
     assert.equal(
       generateNextQuoteCode([fallbackRow, nativeRow], '2026-12-05'),
-      'BG-0512-03'
+      'BG-20261205-01'
     );
     assert.equal(
-      generateNextQuoteCode([fallbackRow, nativeRow], '2026-12-06'),
-      'BG-0612-01'
+      generateNextQuoteCode([ymdQuote1, ymdQuote2], '2026-12-05'),
+      'BG-20261205-03'
+    );
+    assert.equal(
+      generateNextQuoteCode([ymdQuote1, ymdQuote2], '2026-12-06'),
+      'BG-20261206-01'
     );
 
     // 5. Wait days calculation & >=3 days overdue warning

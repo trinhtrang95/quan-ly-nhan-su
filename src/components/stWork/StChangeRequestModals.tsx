@@ -57,8 +57,7 @@ export interface ProductCodeComboboxProps {
 
 interface PopoverPosition {
   left: number;
-  minWidth: number;
-  maxWidth: number;
+  width: number;
   top?: number;
   bottom?: number;
   maxHeight: number;
@@ -75,26 +74,50 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
   dataTestId,
 }) => {
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [popoverPos, setPopoverPos] = useState<PopoverPosition | null>(null);
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const blurTimer = useRef<number | null>(null);
   const isPointerInPopoverRef = useRef(false);
 
+  const indexedProducts = useMemo(
+    () =>
+      products.map((p) => ({
+        product: p,
+        searchText: `${p.product_code}\0${p.product_name}\0${p.specification}`.toLowerCase(),
+      })),
+    [products]
+  );
+
   const suggestions = useMemo(() => {
     const q = value.trim().toLowerCase();
-    const list =
-      q && q !== 'all model'
-        ? products.filter(
-            (p) =>
-              p.product_code.toLowerCase().includes(q) ||
-              p.product_name.toLowerCase().includes(q) ||
-              p.specification.toLowerCase().includes(q)
-          )
-        : products;
-    return list.slice(0, 12);
-  }, [value, products]);
+    if (!q || q === 'all model') {
+      return products.slice(0, 15);
+    }
+    const matched: StProduct[] = [];
+    for (let i = 0; i < indexedProducts.length; i++) {
+      if (indexedProducts[i].searchText.includes(q)) {
+        matched.push(indexedProducts[i].product);
+        if (matched.length >= 15) break;
+      }
+    }
+    return matched;
+  }, [value, products, indexedProducts]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [value, open]);
+
+  useEffect(() => {
+    if (!open || suggestions.length === 0) return;
+    const activeEl = itemRefs.current[activeIndex];
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, open, suggestions.length]);
 
   const updatePopoverPosition = useCallback(() => {
     if (!anchorRef.current || typeof window === 'undefined') return;
@@ -108,34 +131,29 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
       return;
     }
 
-    const edgePadding = 8;
-    const desiredMinWidth = Math.max(360, rect.width);
-    const maxAllowedWidth = Math.max(240, viewportW - edgePadding * 2);
-    const effectiveMinWidth = Math.min(desiredMinWidth, maxAllowedWidth);
+    const popoverWidth = Math.min(360, Math.max(240, viewportW - 16));
     const left = Math.max(
-      edgePadding,
-      Math.min(rect.left, viewportW - effectiveMinWidth - edgePadding)
+      8,
+      Math.min(rect.left, viewportW - Math.max(376, popoverWidth + 16))
     );
 
     const spaceBelow = viewportH - rect.bottom;
     const spaceAbove = rect.top;
-    const shouldFlipUp = spaceBelow < 240 && spaceAbove > spaceBelow;
+    const shouldFlipUp = spaceBelow < 220 && spaceAbove > spaceBelow;
 
     if (shouldFlipUp) {
       setPopoverPos({
         left,
-        minWidth: effectiveMinWidth,
-        maxWidth: maxAllowedWidth,
+        width: popoverWidth,
         bottom: viewportH - rect.top + 4,
-        maxHeight: Math.min(260, Math.max(120, spaceAbove - edgePadding - 4)),
+        maxHeight: Math.min(210, Math.max(100, spaceAbove - 12)),
       });
     } else {
       setPopoverPos({
         left,
-        minWidth: effectiveMinWidth,
-        maxWidth: maxAllowedWidth,
+        width: popoverWidth,
         top: rect.bottom + 4,
-        maxHeight: Math.min(260, Math.max(120, spaceBelow - edgePadding - 4)),
+        maxHeight: Math.min(210, Math.max(100, spaceBelow - 12)),
       });
     }
   }, []);
@@ -211,11 +229,54 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
     };
   }, []);
 
+  const handleSelectSuggestion = (prod: StProduct) => {
+    isPointerInPopoverRef.current = false;
+    onSelectProduct(prod);
+    setOpen(false);
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      if (suggestions.length === 0) return;
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(0);
+      } else {
+        setActiveIndex((prev) => (prev + 1) % suggestions.length);
+      }
+    } else if (e.key === 'ArrowUp') {
+      if (suggestions.length === 0) return;
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        setActiveIndex(Math.max(0, suggestions.length - 1));
+      } else {
+        setActiveIndex(
+          (prev) => (prev - 1 + suggestions.length) % suggestions.length
+        );
+      }
+    } else if (e.key === 'Enter') {
+      if (open && suggestions.length > 0) {
+        const chosen = suggestions[activeIndex] || suggestions[0];
+        if (chosen) {
+          e.preventDefault();
+          handleSelectSuggestion(chosen);
+        }
+      }
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    }
+  };
+
   const popoverNode =
     open && suggestions.length > 0 && popoverPos && typeof document !== 'undefined'
       ? createPortal(
           <div
             ref={popoverRef}
+            role="listbox"
             data-testid={dataTestId ? `${dataTestId}-popover` : undefined}
             onMouseDown={() => {
               isPointerInPopoverRef.current = true;
@@ -228,45 +289,47 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
                 popoverPos.bottom !== undefined
                   ? `${popoverPos.bottom}px`
                   : undefined,
-              minWidth: `${popoverPos.minWidth}px`,
-              maxWidth: `${popoverPos.maxWidth}px`,
+              width: `${popoverPos.width}px`,
               maxHeight: `${popoverPos.maxHeight}px`,
             }}
-            className="fixed z-[9999] min-w-[360px] bg-white border border-slate-200 rounded-xl shadow-2xl overflow-y-auto divide-y divide-slate-100"
+            className="fixed z-[9999] w-[360px] max-h-[210px] overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-2xl divide-y divide-slate-100"
           >
-            {suggestions.map((p) => {
-              const badgeParts = [p.line_name, p.customer_short_name]
-                .map((s) => (s || '').trim())
-                .filter(Boolean);
+            {suggestions.map((p, idx) => {
+              const isActive = idx === activeIndex;
+              const lineLabel = (p.line_name || '').trim();
               return (
                 <button
                   key={p.id}
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
                   type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  onMouseEnter={() => setActiveIndex(idx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    isPointerInPopoverRef.current = false;
-                    onSelectProduct(p);
-                    setOpen(false);
+                    handleSelectSuggestion(p);
                   }}
-                  className="w-full text-left px-3 py-2 hover:bg-blue-50/75 transition-colors cursor-pointer"
+                  className={`w-full overflow-hidden text-left px-3 py-1.5 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-50/90 ring-1 ring-inset ring-[#14539E]/25'
+                      : 'hover:bg-blue-50/75'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs font-bold text-[#14539E] truncate">
                       {p.product_code}
                     </span>
-                    {badgeParts.length > 0 && (
-                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-medium text-slate-600 shrink-0">
-                        {badgeParts.join(' · ')}
+                    {lineLabel && (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-semibold text-slate-600 shrink-0">
+                        {lineLabel}
                       </span>
                     )}
                   </div>
                   <div className="mt-0.5 text-[11px] text-slate-600 truncate">
-                    <span className="font-medium text-slate-700">
-                      {p.product_name || '—'}
-                    </span>
-                    {p.specification ? (
-                      <span className="text-slate-500"> · {p.specification}</span>
-                    ) : null}
+                    {p.product_name || '—'}
+                    {p.specification ? ` · ${p.specification}` : ''}
                   </div>
                 </button>
               );
@@ -307,8 +370,11 @@ export const ProductCodeCombobox: React.FC<ProductCodeComboboxProps> = ({
               onChangeValue(e.target.value);
               setOpen(true);
             }}
+            onKeyDown={handleInputKeyDown}
             placeholder={placeholder}
             aria-label={ariaLabel}
+            aria-expanded={open}
+            aria-autocomplete="list"
             className="w-full h-9 pl-2.5 pr-6 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
           />
           <button

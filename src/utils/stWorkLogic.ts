@@ -1791,9 +1791,8 @@ export function generateNextQuoteCode(
   receivedIsoDate: string = getLocalIsoDateToday()
 ): string {
   const iso = toIsoDateOnly(receivedIsoDate) || getLocalIsoDateToday();
-  const dd = iso.slice(8, 10);
-  const mm = iso.slice(5, 7);
-  const prefix = `BG-${dd}${mm}-`;
+  const compactDate = iso.replace(/-/g, '');
+  const prefix = `BG-${compactDate}-`;
   let maxSeq = 0;
   for (const q of existingQuotes) {
     const code = (q.quote_code || '').trim().toUpperCase();
