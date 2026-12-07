@@ -243,6 +243,8 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     (payload: {
       insertedProducts: StProduct[];
       updatedProducts: StProduct[];
+      savedStatuses?: StNewProductStatus[];
+      createdVerifications?: StVerification[];
     }) => {
       const updatedMap = new Map(
         payload.updatedProducts.map((item) => [item.id, item])
@@ -257,6 +259,39 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
           ? [...additions, ...nextExisting]
           : nextExisting;
       });
+
+      if (payload.savedStatuses && payload.savedStatuses.length > 0) {
+        setNewProductStatuses((prev) => {
+          const savedByProductId = new Map(
+            payload.savedStatuses!.map((s) => [s.product_id, s])
+          );
+          const nextExisting = prev.map(
+            (s) => savedByProductId.get(s.product_id) || s
+          );
+          const seenProductIds = new Set(
+            nextExisting.map((s) => s.product_id).filter(Boolean)
+          );
+          const additions = payload.savedStatuses!.filter(
+            (s) => s.product_id && !seenProductIds.has(s.product_id)
+          );
+          return additions.length > 0
+            ? [...additions, ...nextExisting]
+            : nextExisting;
+        });
+      }
+
+      if (
+        payload.createdVerifications &&
+        payload.createdVerifications.length > 0
+      ) {
+        setStVerifications((prev) => {
+          const seen = new Set(prev.map((v) => v.product_id));
+          const additions = payload.createdVerifications!.filter(
+            (v) => v.product_id && !seen.has(v.product_id)
+          );
+          return additions.length > 0 ? [...additions, ...prev] : prev;
+        });
+      }
     },
     []
   );

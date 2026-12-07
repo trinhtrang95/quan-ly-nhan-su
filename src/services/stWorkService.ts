@@ -6,6 +6,7 @@ import {
   extractEncodedStepsFromNotes,
   extractQuoteMetaFromNotes,
   getLocalIsoDateToday,
+  isNewProductCompleted,
   normalizeStChangeRequestRow,
   normalizeStCustomerQuoteRow,
   normalizeStCustomerQuoteStatus,
@@ -31,7 +32,10 @@ import {
   toIsoDateOnly,
 } from '../utils/stWorkLogic';
 import {
+  hasProgressFieldsInRow,
   normalizeProductCode,
+  resolveImportedProductCreatedAt,
+  resolveOverwriteProductFields,
   ST_PRODUCT_IMPORT_BATCH_SIZE,
   StImportDuplicateMode,
 } from '../utils/stProductImportLogic';
@@ -830,12 +834,19 @@ export interface StProductBatchImportItem {
   product_code: string;
   product_name: string;
   specification: string;
+  registration_date?: string | null;
+  process_erp_date?: string | null;
+  unit_price?: number | null;
+  price_applied_at?: string | null;
   notes: string;
 }
 
 export interface StProductBatchUpdateItem extends StProductBatchImportItem {
   existing_id: string;
   existing_product_code?: string;
+  existing_line_name?: string;
+  existing_customer_short_name?: string;
+  existing_specification?: string;
   existing_image_url: string | null;
   existing_created_at: string;
 }
@@ -843,8 +854,12 @@ export interface StProductBatchUpdateItem extends StProductBatchImportItem {
 export interface BatchImportStProductsResult {
   insertedCount: number;
   updatedCount: number;
+  syncedStatusCount: number;
+  createdVerificationCount: number;
   insertedProducts: StProduct[];
   updatedProducts: StProduct[];
+  savedStatuses: StNewProductStatus[];
+  createdVerifications: StVerification[];
   syncedLines: StLine[];
   syncedCustomers: StCustomer[];
 }
@@ -859,11 +874,16 @@ function chunkArray<T>(items: T[], chunkSize: number): T[][] {
 
 async function syncStNewProductStatusForImportedProducts(
   products: StProduct[],
-  notesByCode: Map<string, string>,
+  metaByCode: Map<string, StProductBatchImportItem>,
   nowIso: string,
   options: { onlyUpdateNotesForExisting: boolean }
-): Promise<void> {
-  if (products.length === 0) return;
+): Promise<{
+  savedStatuses: StNewProductStatus[];
+  createdVerifications: StVerification[];
+}> {
+  if (products.length === 0) {
+    return { savedStatuses: [], createdVerifications: [] };
+  }
 
   const productIds = products.map((p) => p.id).filter(Boolean);
   const existingStatusByProductId = new Map<string, Record<string, unknown>>();
@@ -885,11 +905,75 @@ async function syncStNewProductStatusForImportedProducts(
     }
   }
 
+  const progressUpsertInputs: UpsertStNewProductStatusInput[] = [];
   const missingStatusPayloads: Record<string, unknown>[] = [];
+
   for (const prod of products) {
     const codeKey = normalizeProductCode(prod.product_code);
-    const noteText = notesByCode.get(codeKey) || null;
+    const meta = metaByCode.get(codeKey);
+    const noteText = meta?.notes?.trim() || null;
     const existingRow = existingStatusByProductId.get(prod.id);
+    const hasProgress = Boolean(meta && hasProgressFieldsInRow(meta));
+
+    if (hasProgress && meta) {
+      const parsedExisting = existingRow
+        ? normalizeStNewProductStatusRow(existingRow)
+        : null;
+      const nextProcessDate =
+        meta.process_erp_date || parsedExisting?.process_erp_date || null;
+      const nextStDate =
+        meta.price_applied_at || parsedExisting?.st_date || null;
+      const nextHasSt = Boolean(
+        meta.price_applied_at || parsedExisting?.has_st
+      );
+      const nextHasProcessErp = Boolean(
+        meta.process_erp_date || parsedExisting?.has_process_erp || nextHasSt
+      );
+      const nextUnitPrice =
+        meta.unit_price !== null &&
+        meta.unit_price !== undefined &&
+        Number.isFinite(meta.unit_price)
+          ? meta.unit_price
+          : parsedExisting?.unit_price ?? null;
+
+      progressUpsertInputs.push({
+        id: parsedExisting?.id || null,
+        product_id: prod.id,
+        has_process_erp: nextHasProcessErp,
+        process_erp_date: nextProcessDate,
+        has_stage_win: Boolean(parsedExisting?.has_stage_win),
+        stage_win_date: parsedExisting?.stage_win_date || null,
+        has_stage_cut: Boolean(parsedExisting?.has_stage_cut),
+        stage_cut_date: parsedExisting?.stage_cut_date || null,
+        has_stage_sol: Boolean(parsedExisting?.has_stage_sol),
+        stage_sol_date: parsedExisting?.stage_sol_date || null,
+        has_stage_ass: Boolean(parsedExisting?.has_stage_ass),
+        stage_ass_date: parsedExisting?.stage_ass_date || null,
+        has_stage_imp: Boolean(parsedExisting?.has_stage_imp),
+        stage_imp_date: parsedExisting?.stage_imp_date || null,
+        has_stage_sol2: Boolean(parsedExisting?.has_stage_sol2),
+        stage_sol2_date: parsedExisting?.stage_sol2_date || null,
+        has_stage_fin: Boolean(parsedExisting?.has_stage_fin),
+        stage_fin_date: parsedExisting?.stage_fin_date || null,
+        has_signing: Boolean(parsedExisting?.has_signing),
+        signing_date: parsedExisting?.signing_date || null,
+        has_st: nextHasSt,
+        st_date: nextStDate,
+        has_kanban_verifying: parsedExisting?.has_kanban_verifying,
+        has_bom_erp: parsedExisting?.has_bom_erp,
+        bom_erp_date: parsedExisting?.bom_erp_date || null,
+        has_spec_erp: parsedExisting?.has_spec_erp,
+        spec_erp_date: parsedExisting?.spec_erp_date || null,
+        has_khsx: parsedExisting?.has_khsx,
+        khsx_date: parsedExisting?.khsx_date || null,
+        has_quote: Boolean(parsedExisting?.has_quote || nextHasSt),
+        quote_date: parsedExisting?.quote_date || null,
+        unit_price: nextUnitPrice,
+        currency: parsedExisting?.currency || 'VND',
+        notes: noteText || parsedExisting?.notes || null,
+      });
+      continue;
+    }
 
     if (!existingRow) {
       missingStatusPayloads.push({
@@ -936,6 +1020,11 @@ async function syncStNewProductStatusForImportedProducts(
     }
   }
 
+  let savedStatuses: StNewProductStatus[] = [];
+  if (progressUpsertInputs.length > 0) {
+    savedStatuses = await batchUpsertStNewProductStatuses(progressUpsertInputs);
+  }
+
   for (const payloadChunk of chunkArray(missingStatusPayloads, 50)) {
     if (payloadChunk.length === 0) continue;
     try {
@@ -974,6 +1063,18 @@ async function syncStNewProductStatusForImportedProducts(
       }
     }
   }
+
+  const completedProductIds = savedStatuses
+    .filter((s) => isNewProductCompleted(s))
+    .map((s) => s.product_id);
+  const createdVerifications =
+    completedProductIds.length > 0
+      ? await ensureStVerificationForProducts(completedProductIds).catch(
+          () => [] as StVerification[]
+        )
+      : [];
+
+  return { savedStatuses, createdVerifications };
 }
 
 export async function batchImportStProducts(input: {
@@ -984,26 +1085,45 @@ export async function batchImportStProducts(input: {
   const nowIso = new Date().toISOString();
   const insertedProducts: StProduct[] = [];
   const updatedProducts: StProduct[] = [];
+  const savedStatusesAll: StNewProductStatus[] = [];
+  const createdVerificationsAll: StVerification[] = [];
   const mode: StImportDuplicateMode =
     input.duplicateMode || (input.rowsToUpdate.length > 0 ? 'overwrite' : 'skip');
+
+  const resolvedUpdateItems: StProductBatchUpdateItem[] = input.rowsToUpdate.map(
+    (item) => {
+      const mergedFields = resolveOverwriteProductFields(item, {
+        line_name: item.existing_line_name,
+        customer_short_name: item.existing_customer_short_name,
+        specification: item.existing_specification,
+      });
+      return {
+        ...item,
+        line_name: mergedFields.line_name,
+        customer_short_name: mergedFields.customer_short_name,
+        product_name: mergedFields.product_name,
+        product_code: mergedFields.product_code,
+        specification: mergedFields.specification,
+      };
+    }
+  );
 
   // 0. Tự động đồng bộ các giá trị Line & Khách hàng duy nhất trước khi lưu st_products
   const { syncedLines, syncedCustomers } =
     await syncLinesAndCustomersFromProducts([
       ...input.rowsToInsert,
-      ...input.rowsToUpdate,
+      ...resolvedUpdateItems,
     ]);
 
-  const notesByCode = new Map<string, string>();
-  [...input.rowsToInsert, ...input.rowsToUpdate].forEach((item) => {
-    const cleanNote = item.notes.trim();
+  const metaByCode = new Map<string, StProductBatchImportItem>();
+  [...input.rowsToInsert, ...resolvedUpdateItems].forEach((item) => {
     const codeKey = normalizeProductCode(item.product_code);
-    if (cleanNote && codeKey) {
-      notesByCode.set(codeKey, cleanNote);
+    if (codeKey) {
+      metaByCode.set(codeKey, item);
     }
   });
 
-  if (mode === 'skip' || input.rowsToUpdate.length === 0) {
+  if (mode === 'skip' || resolvedUpdateItems.length === 0) {
     // 1. Chế độ lọc bỏ mã trùng -> Chỉ batch insert mã mới (200 dòng/lần)
     for (const chunk of chunkArray(
       input.rowsToInsert,
@@ -1017,7 +1137,11 @@ export async function batchImportStProducts(input: {
         product_code: normalizeProductCode(item.product_code),
         specification: item.specification.trim(),
         image_url: null,
-        created_at: nowIso,
+        created_at: resolveImportedProductCreatedAt({
+          registration_date: item.registration_date,
+          process_erp_date: item.process_erp_date,
+          nowIso,
+        }),
         updated_at: nowIso,
       }));
 
@@ -1035,24 +1159,27 @@ export async function batchImportStProducts(input: {
         : [];
       insertedProducts.push(...createdChunk);
 
-      await syncStNewProductStatusForImportedProducts(
+      const syncRes = await syncStNewProductStatusForImportedProducts(
         createdChunk,
-        notesByCode,
+        metaByCode,
         nowIso,
         { onlyUpdateNotesForExisting: true }
       );
+      savedStatusesAll.push(...syncRes.savedStatuses);
+      createdVerificationsAll.push(...syncRes.createdVerifications);
     }
   } else {
     // 2. Chế độ ghi đè cập nhật -> Batch Upsert (200 dòng/lần, onConflict: 'product_code')
-    // Không gửi `id`, `created_at`, `image_url` để giữ nguyên UUID `id` gốc và mọi liên kết bảng tiến độ.
+    // Không gửi `id`, `image_url` để giữ nguyên UUID `id` gốc và mọi liên kết bảng tiến độ.
+    // Chỉ cập nhật `created_at` khi có Ngày đăng ký hoặc Ngày tạo quy trình; nếu cả 2 trống giữ nguyên `existing_created_at`.
     const existingIdsSet = new Set(
-      input.rowsToUpdate.map((u) => u.existing_id).filter(Boolean)
+      resolvedUpdateItems.map((u) => u.existing_id).filter(Boolean)
     );
 
-    // Tách riêng các bản ghi DB cũ có product_code chưa viết hoa để cập nhật trực tiếp theo `id` (tránh tạo dòng trùng do phân biệt hoa/thường trên UNIQUE)
+    // Tách riêng các bản ghi DB cũ có product_code chưa viết hoa để cập nhật trực tiếp theo `id`
     const caseMismatchUpdates: StProductBatchUpdateItem[] = [];
     const exactMatchUpdates: StProductBatchUpdateItem[] = [];
-    for (const u of input.rowsToUpdate) {
+    for (const u of resolvedUpdateItems) {
       const targetUpperCode = normalizeProductCode(u.product_code);
       const rawExistingCode = (u.existing_product_code || '').trim();
       if (rawExistingCode && rawExistingCode !== targetUpperCode) {
@@ -1064,6 +1191,12 @@ export async function batchImportStProducts(input: {
 
     for (const item of caseMismatchUpdates) {
       const targetUpperCode = normalizeProductCode(item.product_code);
+      const resolvedCreatedAt = resolveImportedProductCreatedAt({
+        registration_date: item.registration_date,
+        process_erp_date: item.process_erp_date,
+        existing_created_at: item.existing_created_at,
+        nowIso,
+      });
       const patchedRows = await overtimeSupabase.request<
         Record<string, unknown>[]
       >(`st_products?id=eq.${encodeURIComponent(item.existing_id)}&select=*`, {
@@ -1075,6 +1208,7 @@ export async function batchImportStProducts(input: {
           product_name: item.product_name.trim(),
           product_code: targetUpperCode,
           specification: item.specification.trim(),
+          created_at: resolvedCreatedAt,
           updated_at: nowIso,
         }),
       });
@@ -1082,32 +1216,45 @@ export async function batchImportStProducts(input: {
         ? patchedRows.map(normalizeStProductRow)
         : [];
       updatedProducts.push(...updated);
-      await syncStNewProductStatusForImportedProducts(
+      const syncRes = await syncStNewProductStatusForImportedProducts(
         updated,
-        notesByCode,
+        metaByCode,
         nowIso,
         { onlyUpdateNotesForExisting: true }
       );
+      savedStatusesAll.push(...syncRes.savedStatuses);
+      createdVerificationsAll.push(...syncRes.createdVerifications);
     }
 
-    const upsertItems: Array<{
-      kind: 'insert' | 'update';
-      item: StProductBatchImportItem | StProductBatchUpdateItem;
-    }> = [
+    const upsertItems: Array<
+      | { kind: 'insert'; item: StProductBatchImportItem }
+      | { kind: 'update'; item: StProductBatchUpdateItem }
+    > = [
       ...input.rowsToInsert.map((item) => ({ kind: 'insert' as const, item })),
       ...exactMatchUpdates.map((item) => ({ kind: 'update' as const, item })),
     ];
 
     for (const chunk of chunkArray(upsertItems, ST_PRODUCT_IMPORT_BATCH_SIZE)) {
       if (chunk.length === 0) continue;
-      const upsertPayload = chunk.map(({ item }) => ({
-        line_name: item.line_name.trim(),
-        customer_short_name: item.customer_short_name.trim(),
-        product_name: item.product_name.trim(),
-        product_code: normalizeProductCode(item.product_code),
-        specification: item.specification.trim(),
-        updated_at: nowIso,
-      }));
+      const upsertPayload = chunk.map((entry) => {
+        const item = entry.item;
+        const resolvedCreatedAt = resolveImportedProductCreatedAt({
+          registration_date: item.registration_date,
+          process_erp_date: item.process_erp_date,
+          existing_created_at:
+            entry.kind === 'update' ? entry.item.existing_created_at : null,
+          nowIso,
+        });
+        return {
+          line_name: item.line_name.trim(),
+          customer_short_name: item.customer_short_name.trim(),
+          product_name: item.product_name.trim(),
+          product_code: normalizeProductCode(item.product_code),
+          specification: item.specification.trim(),
+          created_at: resolvedCreatedAt,
+          updated_at: nowIso,
+        };
+      });
 
       let savedChunk: StProduct[] = [];
       try {
@@ -1131,11 +1278,17 @@ export async function batchImportStProducts(input: {
         // Fallback nếu bảng st_products chưa khai báo UNIQUE(product_code):
         // insert các mã mới và upsert theo PK id cho các mã trùng
         const chunkInserts = chunk
-          .filter((entry) => entry.kind === 'insert')
+          .filter(
+            (entry): entry is { kind: 'insert'; item: StProductBatchImportItem } =>
+              entry.kind === 'insert'
+          )
           .map((entry) => entry.item);
         const chunkUpdates = chunk
-          .filter((entry) => entry.kind === 'update')
-          .map((entry) => entry.item as StProductBatchUpdateItem);
+          .filter(
+            (entry): entry is { kind: 'update'; item: StProductBatchUpdateItem } =>
+              entry.kind === 'update'
+          )
+          .map((entry) => entry.item);
 
         if (chunkInserts.length > 0) {
           const insRows = await overtimeSupabase.request<
@@ -1151,7 +1304,11 @@ export async function batchImportStProducts(input: {
                 product_code: normalizeProductCode(item.product_code),
                 specification: item.specification.trim(),
                 image_url: null,
-                created_at: nowIso,
+                created_at: resolveImportedProductCreatedAt({
+                  registration_date: item.registration_date,
+                  process_erp_date: item.process_erp_date,
+                  nowIso,
+                }),
                 updated_at: nowIso,
               }))
             ),
@@ -1178,7 +1335,12 @@ export async function batchImportStProducts(input: {
                 product_code: normalizeProductCode(item.product_code),
                 specification: item.specification.trim(),
                 image_url: item.existing_image_url,
-                created_at: item.existing_created_at,
+                created_at: resolveImportedProductCreatedAt({
+                  registration_date: item.registration_date,
+                  process_erp_date: item.process_erp_date,
+                  existing_created_at: item.existing_created_at,
+                  nowIso,
+                }),
                 updated_at: nowIso,
               }))
             ),
@@ -1197,20 +1359,26 @@ export async function batchImportStProducts(input: {
         }
       }
 
-      await syncStNewProductStatusForImportedProducts(
+      const syncRes = await syncStNewProductStatusForImportedProducts(
         savedChunk,
-        notesByCode,
+        metaByCode,
         nowIso,
         { onlyUpdateNotesForExisting: true }
       );
+      savedStatusesAll.push(...syncRes.savedStatuses);
+      createdVerificationsAll.push(...syncRes.createdVerifications);
     }
   }
 
   return {
     insertedCount: insertedProducts.length,
     updatedCount: updatedProducts.length,
+    syncedStatusCount: savedStatusesAll.length,
+    createdVerificationCount: createdVerificationsAll.length,
     insertedProducts,
     updatedProducts,
+    savedStatuses: savedStatusesAll,
+    createdVerifications: createdVerificationsAll,
     syncedLines,
     syncedCustomers,
   };

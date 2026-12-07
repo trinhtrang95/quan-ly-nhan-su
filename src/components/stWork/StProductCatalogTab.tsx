@@ -24,7 +24,9 @@ import {
   formatStDateVN,
   StCustomer,
   StLine,
+  StNewProductStatus,
   StProduct,
+  StVerification,
 } from '../../utils/stWorkLogic';
 import {
   createStCustomer,
@@ -57,6 +59,8 @@ export interface StProductCatalogTabProps {
   onProductsBatchSaved?: (payload: {
     insertedProducts: StProduct[];
     updatedProducts: StProduct[];
+    savedStatuses?: StNewProductStatus[];
+    createdVerifications?: StVerification[];
   }) => void;
   onRefresh: () => Promise<void>;
   onShowToast?: (message: string) => void;

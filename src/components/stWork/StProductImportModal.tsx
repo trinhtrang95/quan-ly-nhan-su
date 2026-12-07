@@ -15,9 +15,12 @@ import {
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import {
   formatNumberVN,
+  formatStDateVN,
   StCustomer,
   StLine,
+  StNewProductStatus,
   StProduct,
+  StVerification,
 } from '../../utils/stWorkLogic';
 import {
   buildSampleProductsExcelArrayBuffer,
@@ -47,6 +50,8 @@ export interface StProductImportModalProps {
   onProductsBatchSaved?: (payload: {
     insertedProducts: StProduct[];
     updatedProducts: StProduct[];
+    savedStatuses?: StNewProductStatus[];
+    createdVerifications?: StVerification[];
   }) => void;
   onImported: () => Promise<void>;
   onShowToast?: (message: string) => void;
@@ -129,7 +134,7 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
       saveAs(blob, 'Mau_Nhap_Danh_Muc_San_Pham_ST.xlsx');
-      onShowToast?.('Đã tải file Excel mẫu (6 cột chuẩn kèm 2 dòng ví dụ).');
+      onShowToast?.('Đã tải file Excel mẫu (9 cột chuẩn kèm 2 dòng ví dụ).');
     } catch (err) {
       onShowToast?.(getFriendlyErrorMessage(err));
     }
@@ -225,6 +230,10 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
           product_code: row.product_code,
           product_name: row.product_name,
           specification: row.specification,
+          registration_date: row.registration_date,
+          process_erp_date: row.process_erp_date,
+          unit_price: row.unit_price,
+          price_applied_at: row.price_applied_at,
           notes: row.notes,
         });
       } else if (
@@ -235,6 +244,9 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
         rowsToUpdate.push({
           existing_id: row.existingProduct.id,
           existing_product_code: row.existingProduct.product_code,
+          existing_line_name: row.existingProduct.line_name,
+          existing_customer_short_name: row.existingProduct.customer_short_name,
+          existing_specification: row.existingProduct.specification,
           existing_image_url: row.existingProduct.image_url,
           existing_created_at: row.existingProduct.created_at,
           line_name: row.line_name,
@@ -242,6 +254,10 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
           product_code: row.product_code,
           product_name: row.product_name,
           specification: row.specification,
+          registration_date: row.registration_date,
+          process_erp_date: row.process_erp_date,
+          unit_price: row.unit_price,
+          price_applied_at: row.price_applied_at,
           notes: row.notes,
         });
       }
@@ -263,30 +279,35 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
       onProductsBatchSaved?.({
         insertedProducts: result.insertedProducts,
         updatedProducts: result.updatedProducts,
+        savedStatuses: result.savedStatuses,
+        createdVerifications: result.createdVerifications,
       });
       await onImported();
       resetFileState();
       setDuplicateMode('skip');
       onClose();
-      const syncedParts: string[] = [];
-      if (result.syncedLines.length > 0) {
-        syncedParts.push(`${formatNumberVN(result.syncedLines.length)} Line`);
-      }
-      if (result.syncedCustomers.length > 0) {
-        syncedParts.push(
-          `${formatNumberVN(result.syncedCustomers.length)} Khách hàng`
+      const extraParts: string[] = [];
+      if (result.syncedStatusCount > 0) {
+        extraParts.push(
+          `đồng bộ Đơn giá mới ${formatNumberVN(result.syncedStatusCount)} mã`
         );
       }
-      const syncSuffix =
-        syncedParts.length > 0
-          ? ` (đồng bộ ${syncedParts.join(' & ')} mới)`
-          : '';
+      if (result.syncedLines.length > 0) {
+        extraParts.push(`${formatNumberVN(result.syncedLines.length)} Line mới`);
+      }
+      if (result.syncedCustomers.length > 0) {
+        extraParts.push(
+          `${formatNumberVN(result.syncedCustomers.length)} Khách hàng mới`
+        );
+      }
+      const extraSuffix =
+        extraParts.length > 0 ? ` (${extraParts.join(', ')})` : '';
       onShowToast?.(
         `Đã thêm mới ${formatNumberVN(
           result.insertedCount
         )} mã hàng, ghi đè cập nhật ${formatNumberVN(
           result.updatedCount
-        )} mã hàng${syncSuffix}.`
+        )} mã hàng${extraSuffix}.`
       );
     } catch (err) {
       onShowToast?.(getFriendlyErrorMessage(err));
@@ -312,7 +333,7 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
     >
       <div
         data-testid="st-product-import-modal"
-        className="w-full max-w-5xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        className="w-full max-w-6xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
       >
         {/* Modal Header */}
         <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3 shrink-0">
@@ -325,8 +346,8 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
                 Nhập danh mục sản phẩm từ file
               </h3>
               <p className="text-[11px] text-slate-500">
-                Tự động chuẩn hóa Mã hàng (viết hoa, bỏ khoảng trắng thừa) & lọc
-                trùng trước khi lưu
+                Chuẩn hóa Mã hàng (viết hoa, lọc trùng) & đồng bộ 2 tầng dữ liệu
+                Danh mục sản phẩm + Đơn giá mới
               </p>
             </div>
           </div>
@@ -344,16 +365,20 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
         <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1 min-h-0">
           {/* Phần 1: Tải file Excel mẫu */}
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1 min-w-0">
+            <div className="space-y-1.5 min-w-0 flex-1">
               <div className="font-bold text-slate-800">
-                1. File Excel mẫu chuẩn (6 cột)
+                1. File Excel mẫu chuẩn (9 cột)
               </div>
               <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5">
                 <span>Tiêu đề tự nhận diện:</span>
-                {ST_IMPORT_SAMPLE_HEADERS.map((col) => (
+                {ST_IMPORT_SAMPLE_HEADERS.map((col, idx) => (
                   <span
                     key={col}
-                    className="px-1.5 py-0.5 rounded bg-white border border-slate-200 font-medium text-slate-700"
+                    className={`px-1.5 py-0.5 rounded border font-medium ${
+                      idx >= 5
+                        ? 'bg-blue-50/70 border-blue-200/80 text-[#14539E]'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
                   >
                     {col}
                     {(col === 'Mã hàng' || col === 'Tên hàng') && (
@@ -361,6 +386,11 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
                     )}
                   </span>
                 ))}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Các cột tiến độ phía sau (Ngày đăng ký, Ngày tạo quy trình, Đơn
+                giá, Ngày áp dụng) là tùy chọn — hỗ trợ dd/mm/yyyy hoặc định dạng
+                ngày Excel, để trống vẫn nhập bình thường.
               </div>
             </div>
 
@@ -444,8 +474,9 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
                     Ghi đè cập nhật thông tin mới
                   </div>
                   <p className="text-[11px] text-slate-500 leading-relaxed">
-                    Cập nhật đè Line, Khách hàng, Tên hàng, Quy cách cho mã đã
-                    có (giữ nguyên ID & tiến độ) và thêm mã mới.
+                    Cập nhật đè thông tin có giá trị (giữ nguyên dữ liệu cũ nếu
+                    ô Excel trống), đồng bộ Ngày đăng ký / Đơn giá mới & giữ
+                    nguyên ID.
                   </p>
                 </div>
               </label>
@@ -609,76 +640,99 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
                   4. Bảng xem trước & Kiểm tra dữ liệu
                 </div>
 
-                {/* Summary Preview Bar */}
-                <div
-                  data-testid="st-import-summary-bar"
-                  className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold tabular-nums"
-                >
-                  <span
-                    data-testid="st-import-count-total"
-                    className="text-slate-700"
+                <div className="flex flex-wrap items-center gap-2">
+                  {summary.progressSyncCount > 0 && (
+                    <span
+                      data-testid="st-import-progress-sync-badge"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-[#14539E] text-[11px] font-semibold tabular-nums"
+                    >
+                      Đồng bộ ĐG mới: {formatNumberVN(summary.progressSyncCount)} mã
+                    </span>
+                  )}
+
+                  {/* Summary Preview Bar */}
+                  <div
+                    data-testid="st-import-summary-bar"
+                    className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold tabular-nums"
                   >
-                    Tổng dòng: {formatNumberVN(summary.total)}
-                  </span>
-                  <span className="text-slate-300">•</span>
-                  <span
-                    data-testid="st-import-count-valid"
-                    className="text-emerald-700"
-                  >
-                    Mã mới: {formatNumberVN(summary.validCount)}
-                  </span>
-                  <span className="text-slate-300">•</span>
-                  <span
-                    data-testid="st-import-count-duplicate"
-                    className={
-                      duplicateMode === 'overwrite'
-                        ? 'text-[#14539E]'
-                        : 'text-amber-700'
-                    }
-                  >
-                    Mã trùng ({duplicateModeActionLabel}):{' '}
-                    {formatNumberVN(summary.duplicateCount)}
-                  </span>
-                  <span className="text-slate-300">•</span>
-                  <span
-                    data-testid="st-import-count-error"
-                    className="text-rose-700"
-                  >
-                    Lỗi thiếu dữ liệu: {formatNumberVN(summary.errorCount)}
-                  </span>
+                    <span
+                      data-testid="st-import-count-total"
+                      className="text-slate-700"
+                    >
+                      Tổng dòng: {formatNumberVN(summary.total)}
+                    </span>
+                    <span className="text-slate-300">•</span>
+                    <span
+                      data-testid="st-import-count-valid"
+                      className="text-emerald-700"
+                    >
+                      Mã mới: {formatNumberVN(summary.validCount)}
+                    </span>
+                    <span className="text-slate-300">•</span>
+                    <span
+                      data-testid="st-import-count-duplicate"
+                      className={
+                        duplicateMode === 'overwrite'
+                          ? 'text-[#14539E]'
+                          : 'text-amber-700'
+                      }
+                    >
+                      Mã trùng ({duplicateModeActionLabel}):{' '}
+                      {formatNumberVN(summary.duplicateCount)}
+                    </span>
+                    <span className="text-slate-300">•</span>
+                    <span
+                      data-testid="st-import-count-error"
+                      className="text-rose-700"
+                    >
+                      Lỗi thiếu dữ liệu: {formatNumberVN(summary.errorCount)}
+                    </span>
+                  </div>
                 </div>
               </div>
 
-              {/* Preview Table */}
-              <div className="border border-slate-200 rounded-xl overflow-auto max-h-[300px]">
+              {/* Preview Table (9 cột + Dòng + Trạng thái kiểm tra) */}
+              <div
+                data-testid="st-import-preview-scroll"
+                className="border border-slate-200 rounded-xl overflow-auto max-h-[300px]"
+              >
                 <table
                   data-testid="st-import-preview-table"
-                  className="w-full min-w-[780px] border-collapse text-left"
+                  className="w-full min-w-[980px] border-collapse text-left"
                 >
                   <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase tracking-tight shadow-[0_1px_0_0_rgba(203,213,225,1)]">
                     <tr>
-                      <th className="px-2 py-2 w-12 text-center border-r border-b border-slate-200">
+                      <th className="px-1.5 py-2 w-10 text-center border-r border-b border-slate-200">
                         DÒNG
                       </th>
-                      <th className="px-2.5 py-2 w-20 border-r border-b border-slate-200">
+                      <th className="px-2 py-2 w-14 border-r border-b border-slate-200">
                         LINE
                       </th>
-                      <th className="px-2.5 py-2 w-28 border-r border-b border-slate-200">
+                      <th className="px-2 py-2 w-20 border-r border-b border-slate-200">
                         KHÁCH HÀNG
                       </th>
-                      <th className="px-2.5 py-2 w-32 border-r border-b border-slate-200">
+                      <th className="px-2 py-2 w-28 border-r border-b border-slate-200">
                         MÃ HÀNG
                       </th>
-                      <th className="px-2.5 py-2 min-w-[150px] border-r border-b border-slate-200">
+                      <th className="px-2 py-2 min-w-[120px] border-r border-b border-slate-200">
                         TÊN HÀNG
                       </th>
-                      <th className="px-2.5 py-2 w-28 border-r border-b border-slate-200">
+                      <th className="px-2 py-2 w-20 border-r border-b border-slate-200">
                         QUY CÁCH
                       </th>
-                      <th className="px-2.5 py-2 w-32 border-r border-b border-slate-200">
-                        GHI CHÚ
+                      <th className="px-2 py-2 w-24 border-r border-b border-slate-200 whitespace-nowrap">
+                        NGÀY ĐĂNG KÝ
                       </th>
-                      <th className="px-2.5 py-2 min-w-[190px] border-b border-slate-200">
+                      <th className="px-2 py-2 w-24 border-r border-b border-slate-200 whitespace-nowrap">
+                        NGÀY TẠO QT
+                      </th>
+                      <th className="px-2 py-2 w-20 text-right border-r border-b border-slate-200 whitespace-nowrap">
+                        ĐƠN GIÁ
+                      </th>
+                      <th className="px-2 py-2 w-24 border-r border-b border-slate-200 whitespace-nowrap">
+                        NGÀY ÁP DỤNG
+                      </th>
+                      <th className="px-2 py-2 min-w-[165px] border-b border-slate-200">
                         TRẠNG THÁI KIỂM TRA
                       </th>
                     </tr>
@@ -694,41 +748,139 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
                             : 'bg-amber-50/45'
                           : 'bg-rose-50/55';
 
+                      const isOverwriteRow =
+                        row.status === 'duplicate' &&
+                        duplicateMode === 'overwrite' &&
+                        Boolean(row.existingProduct);
+
+                      const syncedFromProcessDate =
+                        !row.registration_date &&
+                        Boolean(row.effective_registration_date);
+
                       return (
                         <tr
                           key={`${row.rowNumber}-${row.product_code}`}
                           className={rowBg}
                         >
-                          <td className="px-2 py-2 text-center font-mono text-[11px] text-slate-500 border-r border-slate-200/70 tabular-nums">
+                          <td className="px-1.5 py-2 text-center font-mono text-[11px] text-slate-500 border-r border-slate-200/70 tabular-nums">
                             {row.rowNumber}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200/70 font-medium text-slate-700 whitespace-nowrap">
-                            {row.line_name || '—'}
+                          <td className="px-2 py-2 border-r border-slate-200/70 font-medium text-slate-700 whitespace-nowrap">
+                            {row.line_name ? (
+                              row.line_name
+                            ) : isOverwriteRow &&
+                              row.existingProduct?.line_name ? (
+                              <span className="text-[11px] text-slate-400 italic">
+                                Giữ: {row.existingProduct.line_name}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200/70 font-medium text-slate-700 whitespace-nowrap">
-                            {row.customer_short_name || '—'}
+                          <td className="px-2 py-2 border-r border-slate-200/70 font-medium text-slate-700 whitespace-nowrap">
+                            {row.customer_short_name ? (
+                              row.customer_short_name
+                            ) : isOverwriteRow &&
+                              row.existingProduct?.customer_short_name ? (
+                              <span className="text-[11px] text-slate-400 italic">
+                                Giữ: {row.existingProduct.customer_short_name}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200/70 font-mono font-bold text-slate-900 whitespace-nowrap">
+                          <td className="px-2 py-2 border-r border-slate-200/70 font-mono font-bold text-slate-900 whitespace-nowrap">
                             {row.product_code || (
                               <span className="text-rose-500 italic font-sans font-normal">
                                 (Trống)
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200/70 text-slate-800">
+                          <td className="px-2 py-2 border-r border-slate-200/70 text-slate-800">
                             {row.product_name || (
                               <span className="text-rose-500 italic">
                                 (Trống)
                               </span>
                             )}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200/70 text-slate-600">
-                            {row.specification || '—'}
+                          <td className="px-2 py-2 border-r border-slate-200/70 text-slate-600">
+                            {row.specification ? (
+                              row.specification
+                            ) : isOverwriteRow &&
+                              row.existingProduct?.specification ? (
+                              <span className="text-[11px] text-slate-400 italic">
+                                Giữ: {row.existingProduct.specification}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
                           </td>
-                          <td className="px-2.5 py-2 border-r border-slate-200/70 text-slate-600">
-                            {row.notes || '—'}
+                          <td className="px-2 py-2 border-r border-slate-200/70 whitespace-nowrap tabular-nums">
+                            {row.registration_date_invalid ? (
+                              <span className="text-rose-600 font-medium">
+                                Sai định dạng
+                              </span>
+                            ) : row.effective_registration_date ? (
+                              <span className="inline-flex items-center gap-1 text-slate-700">
+                                <span>
+                                  {formatStDateVN(
+                                    row.effective_registration_date
+                                  )}
+                                </span>
+                                {syncedFromProcessDate && (
+                                  <span
+                                    title="Tự động đồng bộ từ Ngày tạo quy trình"
+                                    className="px-1 py-0.2 rounded bg-blue-50 border border-blue-200 text-[#14539E] text-[9.5px] font-semibold"
+                                  >
+                                    = QT
+                                  </span>
+                                )}
+                              </span>
+                            ) : isOverwriteRow &&
+                              row.existingProduct?.created_at ? (
+                              <span className="text-[11px] text-slate-400 italic">
+                                Giữ: {formatStDateVN(row.existingProduct.created_at)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
                           </td>
-                          <td className="px-2.5 py-2">
+                          <td className="px-2 py-2 border-r border-slate-200/70 whitespace-nowrap tabular-nums text-slate-700">
+                            {row.process_erp_date_invalid ? (
+                              <span className="text-rose-600 font-medium">
+                                Sai định dạng
+                              </span>
+                            ) : row.process_erp_date ? (
+                              formatStDateVN(row.process_erp_date)
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 border-r border-slate-200/70 text-right whitespace-nowrap tabular-nums text-slate-700 font-medium">
+                            {row.unit_price_invalid ? (
+                              <span className="text-rose-600 font-medium">
+                                Không hợp lệ
+                              </span>
+                            ) : row.unit_price !== null ? (
+                              formatNumberVN(row.unit_price)
+                            ) : (
+                              <span className="text-slate-400 font-normal">—</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 border-r border-slate-200/70 whitespace-nowrap tabular-nums text-slate-700">
+                            {row.price_applied_at_invalid ? (
+                              <span className="text-rose-600 font-medium">
+                                Sai định dạng
+                              </span>
+                            ) : row.price_applied_at ? (
+                              <span className="text-emerald-700 font-semibold">
+                                {formatStDateVN(row.price_applied_at)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="px-2 py-2 align-middle">
                             {row.status === 'valid' ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100/80 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
                                 <CheckCircle2 className="w-3 h-3 shrink-0" />
@@ -747,8 +899,8 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
                                 </span>
                               )
                             ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-100/80 border border-rose-200 text-rose-700 text-[11px] font-semibold">
-                                <AlertCircle className="w-3 h-3 shrink-0" />
+                              <span className="inline-flex items-start gap-1 px-2 py-0.5 rounded-md bg-rose-100/80 border border-rose-200 text-rose-700 text-[11px] font-semibold max-w-full whitespace-normal text-left leading-snug">
+                                <AlertCircle className="w-3 h-3 shrink-0 mt-0.5" />
                                 <span>
                                   {row.errorReason || 'Lỗi thiếu dữ liệu'}
                                 </span>
@@ -779,6 +931,16 @@ export const StProductImportModal: React.FC<StProductImportModalProps> = ({
                   {formatNumberVN(summary.willUpdateCount)}
                 </strong>{' '}
                 mã
+                {summary.progressSyncCount > 0 && (
+                  <>
+                    {' '}
+                    · Đồng bộ ĐG mới{' '}
+                    <strong className="text-[#14539E]">
+                      {formatNumberVN(summary.progressSyncCount)}
+                    </strong>{' '}
+                    mã
+                  </>
+                )}
               </span>
             ) : (
               <span>Vui lòng chọn file Excel/CSV để kiểm tra dữ liệu.</span>

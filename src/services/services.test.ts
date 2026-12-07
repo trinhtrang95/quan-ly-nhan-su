@@ -418,24 +418,52 @@ test('batchImportStProducts syncs lines & customers first, inserts in skip mode,
             id: 'p-existing',
             ...row,
             image_url: 'https://cdn.example.com/p2.png',
-            created_at: '2026-11-01T00:00:00Z',
           };
         }
         return {
           id: 'p-new-1',
           ...row,
           image_url: null,
-          created_at: '2026-12-06T00:00:00Z',
         };
       }) as unknown as T;
     }
     if (path.startsWith('st_new_product_status?product_id=in.')) {
-      return [{ id: 'st-existing-p2', product_id: 'p-existing' }] as unknown as T;
+      return [
+        {
+          id: 'st-existing-p2',
+          product_id: 'p-existing',
+          has_process: false,
+          has_unit_price: false,
+          notes: '[ST_STEPS_JSON:{"sw":true,"swd":"2026-10-10"}]',
+        },
+      ] as unknown as T;
+    }
+    if (path.startsWith('st_new_product_status')) {
+      const arr = Array.isArray(body) ? body : [body];
+      return arr.map((item, idx) => ({
+        id: item.id || `st-saved-${idx + 1}`,
+        ...item,
+        updated_at: '2026-12-06T00:00:00Z',
+      })) as unknown as T;
+    }
+    if (path.startsWith('st_verification?product_id=in.')) {
+      return [] as unknown as T;
+    }
+    if (path.startsWith('st_verification?on_conflict=product_id')) {
+      const arr = Array.isArray(body) ? body : [];
+      return arr.map((item, idx) => ({
+        id: `ver-init-${idx + 1}`,
+        ...item,
+        created_at: '2026-12-06T00:00:00Z',
+      })) as unknown as T;
     }
     return [] as unknown as T;
   }) as typeof originalRequest;
 
-  // 1. Overwrite mode: syncs lines/customers then upserts on product_code WITHOUT sending id
+  // 1. Overwrite mode:
+  // - P-1 (new) has registration_date=null & process_erp_date='2026-12-02' -> syncs created_at + completed ST progress
+  // - P-2 (existing) has blank line_name/customer_short_name/specification & blank registration_date/process_erp_date
+  //   -> preserves existing Line/Customer/Spec & existing_created_at while updating unit_price + price_applied_at
   const overwriteRes = await stWorkService.batchImportStProducts({
     duplicateMode: 'overwrite',
     rowsToInsert: [
@@ -445,6 +473,10 @@ test('batchImportStProducts syncs lines & customers first, inserts in skip mode,
         product_code: ' p-1 ',
         product_name: 'Prod 1',
         specification: 'Spec 1',
+        registration_date: null,
+        process_erp_date: '2026-12-02',
+        unit_price: 15500.5,
+        price_applied_at: '2026-12-05',
         notes: '',
       },
     ],
@@ -452,13 +484,20 @@ test('batchImportStProducts syncs lines & customers first, inserts in skip mode,
       {
         existing_id: 'p-existing',
         existing_product_code: 'P-2',
+        existing_line_name: 'LINE_B',
+        existing_customer_short_name: 'CUST_Y',
+        existing_specification: 'Spec Old',
         existing_image_url: 'https://cdn.example.com/p2.png',
         existing_created_at: '2026-11-01T00:00:00Z',
-        line_name: ' LINE_B ',
-        customer_short_name: ' CUST_Y ',
+        line_name: '',
+        customer_short_name: '',
         product_code: ' p-2 ',
         product_name: 'Prod 2 Updated',
-        specification: 'Spec 2 Updated',
+        specification: '',
+        registration_date: null,
+        process_erp_date: null,
+        unit_price: 22000,
+        price_applied_at: '2026-12-06',
         notes: '',
       },
     ],
@@ -481,28 +520,51 @@ test('batchImportStProducts syncs lines & customers first, inserts in skip mode,
   const upsertSent = calls[2].body as Record<string, unknown>[];
   assert.equal(upsertSent.length, 2);
   assert.equal(upsertSent[0].product_code, 'P-1');
+  assert.equal(upsertSent[0].created_at, '2026-12-02T12:00:00.000Z');
   assert.equal(upsertSent[1].product_code, 'P-2');
+  // Blank optional fields in Excel preserved existing DB values!
+  assert.equal(upsertSent[1].line_name, 'LINE_B');
+  assert.equal(upsertSent[1].customer_short_name, 'CUST_Y');
+  assert.equal(upsertSent[1].specification, 'Spec Old');
+  // Both date columns empty -> preserved existing_created_at
+  assert.equal(upsertSent[1].created_at, '2026-11-01T00:00:00Z');
   assert.equal('id' in upsertSent[0], false);
   assert.equal('id' in upsertSent[1], false);
-  assert.equal('created_at' in upsertSent[1], false);
 
   assert.equal(overwriteRes.insertedCount, 1);
   assert.equal(overwriteRes.updatedCount, 1);
+  assert.equal(overwriteRes.syncedStatusCount, 2);
+  assert.equal(overwriteRes.createdVerificationCount, 2);
   assert.equal(overwriteRes.updatedProducts[0].id, 'p-existing');
   assert.equal(overwriteRes.updatedProducts[0].image_url, 'https://cdn.example.com/p2.png');
-  assert.equal(overwriteRes.syncedLines.length, 2);
-  assert.equal(overwriteRes.syncedCustomers.length, 2);
 
-  // Only p-new-1 should receive a newly initialized st_new_product_status row
+  // Verify st_new_product_status updated existing P-2 (keeping existing stage WIN) & inserted P-1
+  const statusUpdateCall = calls.find(
+    (c) => c.path === 'st_new_product_status?on_conflict=id&select=*'
+  );
+  assert.ok(statusUpdateCall);
+  const updStatusBody = statusUpdateCall.body as Record<string, unknown>[];
+  assert.equal(updStatusBody[0].id, 'st-existing-p2');
+  assert.equal(updStatusBody[0].unit_price, 22000);
+  assert.equal(updStatusBody[0].has_unit_price, true);
+  assert.equal(updStatusBody[0].price_applied_at, '2026-12-06');
+
   const statusInsertCall = calls.find(
-    (c) => c.path === 'st_new_product_status' && c.method === 'POST'
+    (c) => c.path === 'st_new_product_status?select=*' && c.method === 'POST'
   );
   assert.ok(statusInsertCall);
-  assert.equal((statusInsertCall.body as Record<string, unknown>[]).length, 1);
-  assert.equal(
-    (statusInsertCall.body as Record<string, unknown>[])[0].product_id,
-    'p-new-1'
-  );
+  const insStatusBody = statusInsertCall.body as Record<string, unknown>[];
+  assert.equal(insStatusBody[0].product_id, 'p-new-1');
+  assert.equal(insStatusBody[0].has_process, true);
+  assert.equal(insStatusBody[0].process_created_at, '2026-12-02');
+  assert.equal(insStatusBody[0].unit_price, 15500.5);
+  assert.equal(insStatusBody[0].has_unit_price, true);
+  assert.equal(insStatusBody[0].price_applied_at, '2026-12-05');
+
+  // Completed items triggered Chưa kiểm tra verification auto-init
+  const verCall = calls.find((c) => c.path.startsWith('st_verification?on_conflict=product_id'));
+  assert.ok(verCall);
+  assert.equal((verCall.body as Record<string, unknown>[]).length, 2);
 
   // 2. Skip mode: splits 250 new rows into batches of 200 + 50 via POST st_products?select=*
   calls.length = 0;

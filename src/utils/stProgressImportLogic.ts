@@ -8,7 +8,10 @@ import {
 import {
   normalizeCellText,
   normalizeImportHeaderKey,
+  parseSpreadsheetDateCell,
 } from './stProductImportLogic';
+
+export { parseSpreadsheetDateCell };
 
 export const ST_PROGRESS_IMPORT_HEADERS = [
   'Mã hàng',
@@ -46,119 +49,6 @@ export function mapProgressHeaderToColumn(
   const key = normalizeImportHeaderKey(rawHeader);
   if (!key) return null;
   return PROGRESS_HEADER_ALIAS_MAP[key] || null;
-}
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-function isValidCalendarDate(year: number, month: number, day: number): boolean {
-  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
-    return false;
-  }
-  const dt = new Date(Date.UTC(year, month - 1, day));
-  return (
-    dt.getUTCFullYear() === year &&
-    dt.getUTCMonth() + 1 === month &&
-    dt.getUTCDate() === day
-  );
-}
-
-function excelSerialToYmd(serial: number): { y: number; m: number; d: number } | null {
-  if (!Number.isFinite(serial) || serial <= 0 || serial >= 100000) return null;
-  const wholeDays = Math.floor(serial);
-  // Excel epoch 1899-12-30 (accounts for 1900 leap-year bug for serials > 59)
-  const adjustedDays = wholeDays > 59 ? wholeDays - 25569 : wholeDays - 25568;
-  const dt = new Date(adjustedDays * 86400000);
-  if (Number.isNaN(dt.getTime())) return null;
-  return {
-    y: dt.getUTCFullYear(),
-    m: dt.getUTCMonth() + 1,
-    d: dt.getUTCDate(),
-  };
-}
-
-/**
- * Parses Excel serial number, dd/mm/yyyy, dd-mm-yyyy, or yyyy-mm-dd into YYYY-MM-DD.
- * Returns:
- *  - `{ iso: null, invalid: false }` when cell is empty/dash
- *  - `{ iso: 'YYYY-MM-DD', invalid: false }` when valid date
- *  - `{ iso: null, invalid: true }` when non-empty unparseable text
- */
-export function parseSpreadsheetDateCell(raw: unknown): {
-  iso: string | null;
-  invalid: boolean;
-} {
-  if (raw === null || raw === undefined) {
-    return { iso: null, invalid: false };
-  }
-
-  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
-    const y = raw.getFullYear();
-    const m = raw.getMonth() + 1;
-    const d = raw.getDate();
-    if (isValidCalendarDate(y, m, d)) {
-      return { iso: `${y}-${pad2(m)}-${pad2(d)}`, invalid: false };
-    }
-    return { iso: null, invalid: true };
-  }
-
-  if (typeof raw === 'number' && Number.isFinite(raw)) {
-    if (raw > 1000 && raw < 100000) {
-      const parsed = excelSerialToYmd(raw);
-      if (parsed && isValidCalendarDate(parsed.y, parsed.m, parsed.d)) {
-        return {
-          iso: `${parsed.y}-${pad2(parsed.m)}-${pad2(parsed.d)}`,
-          invalid: false,
-        };
-      }
-    }
-    return { iso: null, invalid: true };
-  }
-
-  const text = normalizeCellText(raw);
-  if (!text || text === '—' || text === '-') {
-    return { iso: null, invalid: false };
-  }
-
-  // Numeric Excel serial passed as string (e.g. "46351")
-  if (/^\d{5}(\.\d+)?$/.test(text)) {
-    const serial = Number(text);
-    const parsed = excelSerialToYmd(serial);
-    if (parsed && isValidCalendarDate(parsed.y, parsed.m, parsed.d)) {
-      return {
-        iso: `${parsed.y}-${pad2(parsed.m)}-${pad2(parsed.d)}`,
-        invalid: false,
-      };
-    }
-  }
-
-  // ISO yyyy-mm-dd or yyyy/mm/dd
-  const isoMatch = text.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ].*)?$/);
-  if (isoMatch) {
-    const y = Number(isoMatch[1]);
-    const m = Number(isoMatch[2]);
-    const d = Number(isoMatch[3]);
-    if (isValidCalendarDate(y, m, d)) {
-      return { iso: `${y}-${pad2(m)}-${pad2(d)}`, invalid: false };
-    }
-    return { iso: null, invalid: true };
-  }
-
-  // Vietnamese dd/mm/yyyy or dd-mm-yyyy (also supports 2-digit year)
-  const dmyMatch = text.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
-  if (dmyMatch) {
-    const d = Number(dmyMatch[1]);
-    const m = Number(dmyMatch[2]);
-    let y = Number(dmyMatch[3]);
-    if (y < 100) y += 2000;
-    if (isValidCalendarDate(y, m, d)) {
-      return { iso: `${y}-${pad2(m)}-${pad2(d)}`, invalid: false };
-    }
-    return { iso: null, invalid: true };
-  }
-
-  return { iso: null, invalid: true };
 }
 
 export interface RawImportedProgressRow {
