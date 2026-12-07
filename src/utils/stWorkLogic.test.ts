@@ -27,7 +27,9 @@ import {
   filterNewProductsList,
   filterVerificationsList,
   formatChangeRequestProcessedDateVN,
+  formatCompactQuoteStatusLabel,
   formatKanbanColumn4Summary,
+  formatShortAssigneeName,
   formatShortDayMonthVN,
   formatStDateVN,
   generateNextQuoteCode,
@@ -2069,6 +2071,39 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       processed_at: '0001-01-01',
     });
     assert.equal(changedWithGarbageDate.processed_at, null);
+  });
+
+  it('extracts given name via formatShortAssigneeName and compacts quote status badge labels', () => {
+    assert.equal(formatShortAssigneeName('Trịnh Văn Tráng'), 'Tráng');
+    assert.equal(formatShortAssigneeName('Nguyễn Thị Lan'), 'Lan');
+    assert.equal(formatShortAssigneeName('  Trần   An  '), 'An');
+    assert.equal(formatShortAssigneeName('Minh'), 'Minh');
+    assert.equal(formatShortAssigneeName('   '), '');
+    assert.equal(formatShortAssigneeName(null), '');
+    assert.equal(formatShortAssigneeName(undefined), '');
+
+    assert.equal(formatCompactQuoteStatusLabel('Chờ báo giá'), 'Chờ BG');
+    assert.equal(
+      formatCompactQuoteStatusLabel('Chờ báo giá • Hôm nay'),
+      'Chờ BG · Hôm nay'
+    );
+    assert.equal(
+      formatCompactQuoteStatusLabel('Chờ báo giá • Còn 3 ngày'),
+      'Chờ BG · Còn 3 ngày'
+    );
+    assert.equal(
+      formatCompactQuoteStatusLabel('Chờ báo giá • Quá hạn 2 ngày'),
+      'Chờ BG · Quá hạn 2 ngày'
+    );
+    assert.equal(formatCompactQuoteStatusLabel('Đã báo giá'), 'Đã BG');
+    assert.equal(
+      formatCompactQuoteStatusLabel('Đã báo giá • Đúng hạn'),
+      'Đã BG · Đúng hạn'
+    );
+    assert.equal(
+      formatCompactQuoteStatusLabel('Đã báo giá • Quá hạn'),
+      'Đã BG · Quá hạn'
+    );
   });
 });
 

@@ -2054,6 +2054,30 @@ export function computeCustomerQuoteStatusBadge(
   };
 }
 
+/**
+ * Extracts only the given name (last whitespace-delimited token) for compact table display.
+ * Example: "Trịnh Văn Tráng" -> "Tráng", "Nguyễn Thị Lan" -> "Lan".
+ */
+export function formatShortAssigneeName(
+  fullName: string | null | undefined
+): string {
+  const trimmed = (fullName || '').trim();
+  if (!trimmed) return '';
+  const tokens = trimmed.split(/\s+/);
+  return tokens[tokens.length - 1] || '';
+}
+
+/**
+ * Shortens quote status badge labels for single-line compact table cells
+ * (e.g., "Chờ báo giá • Hôm nay" -> "Chờ BG · Hôm nay").
+ */
+export function formatCompactQuoteStatusLabel(label: string): string {
+  return label
+    .replace(/^Chờ báo giá(?=\s|$)/, 'Chờ BG')
+    .replace(/^Đã báo giá(?=\s|$)/, 'Đã BG')
+    .replace(/\s*•\s*/g, ' · ');
+}
+
 export function normalizeStCustomerQuoteRow(
   row: Record<string, unknown>
 ): StCustomerQuote {

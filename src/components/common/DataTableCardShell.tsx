@@ -22,6 +22,8 @@ export interface DataTableCardShellProps {
   bodyClassName?: string;
   cardClassName?: string;
   toolbarClassName?: string;
+  leftControlsClassName?: string;
+  rightActionsClassName?: string;
   toolbarTestId?: string;
   bodyTestId?: string;
   dataTestId?: string;
@@ -39,6 +41,8 @@ export const DataTableCardShell: React.FC<DataTableCardShellProps> = ({
   bodyClassName = 'flex-1 min-h-0 overflow-auto',
   cardClassName = '',
   toolbarClassName = '',
+  leftControlsClassName,
+  rightActionsClassName,
   toolbarTestId,
   bodyTestId,
   dataTestId,
@@ -56,7 +60,12 @@ export const DataTableCardShell: React.FC<DataTableCardShellProps> = ({
           className={`px-3 py-2 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0 ${toolbarClassName}`}
         >
           {leftControls ? (
-            <div className="flex items-center gap-2 flex-wrap min-w-0 flex-1 basis-full sm:basis-auto">
+            <div
+              className={
+                leftControlsClassName ||
+                'flex items-center gap-2 flex-wrap min-w-0 flex-1 basis-full sm:basis-auto'
+              }
+            >
               {leftControls}
             </div>
           ) : (
@@ -64,7 +73,12 @@ export const DataTableCardShell: React.FC<DataTableCardShellProps> = ({
           )}
 
           {rightActions && (
-            <div className="flex items-center flex-wrap gap-1.5 shrink-0 max-w-full">
+            <div
+              className={
+                rightActionsClassName ||
+                'flex items-center flex-wrap gap-1.5 shrink-0 max-w-full'
+              }
+            >
               {rightActions}
             </div>
           )}

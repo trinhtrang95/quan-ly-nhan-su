@@ -14,7 +14,6 @@ import {
   Loader2,
   Lock,
   MailPlus,
-  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -46,7 +45,9 @@ import {
   computeCustomerQuoteStatusBadge,
   extractAvailableYearsFromCustomerQuotes,
   filterCustomerQuotesBase,
+  formatCompactQuoteStatusLabel,
   formatNumberVN,
+  formatShortAssigneeName,
   formatStDateVN,
   generateNextQuoteCode,
   getLocalIsoDateToday,
@@ -1312,25 +1313,29 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
       <DataTableCardShell
         dataTestId="st-customer-quotes-card"
         toolbarTestId="st-customer-quotes-toolbar"
+        bodyTestId="st-customer-quotes-table-wrapper"
+        toolbarClassName="!flex-nowrap !gap-1.5 !px-2.5 !py-2"
+        leftControlsClassName="flex items-center gap-1 flex-nowrap min-w-0 flex-1 overflow-x-auto"
+        rightActionsClassName="ml-auto shrink-0 flex items-center gap-1.5 flex-nowrap"
         leftControls={
           <>
-            <div className="relative w-full sm:w-48">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="relative flex-1 min-w-[128px] max-w-[176px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã đợt, nguồn, khách, mã..."
+                placeholder="Tìm mã đợt, tên hàng..."
                 aria-label="Tìm kiếm báo giá khách hàng"
                 data-testid="st-quotes-search-input"
-                className="w-full h-8 pl-8 pr-7 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                className="w-full h-8 pl-7 pr-6 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Xóa từ khóa tìm kiếm"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -1342,7 +1347,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               onChange={(e) => setYearFilter(Number(e.target.value))}
               aria-label="Lọc báo giá theo Năm"
               data-testid="st-quotes-year-filter"
-              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 w-auto pl-1.5 pr-0.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
               <option value={0}>Tất cả Năm</option>
               {availableYears.map((yr) => (
@@ -1357,7 +1362,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               onChange={(e) => setMonthFilter(Number(e.target.value))}
               aria-label="Lọc báo giá theo Tháng"
               data-testid="st-quotes-month-filter"
-              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 w-auto pl-1.5 pr-0.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
               <option value={0}>Tất cả Tháng</option>
               {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
@@ -1374,9 +1379,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               aria-label="Lọc báo giá theo Tuần (Thứ 7 – Thứ 6)"
               title="Lọc theo Tuần (chu kỳ Thứ 7 – Thứ 6)"
               data-testid="st-quotes-week-filter"
-              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed max-w-[165px] shrink-0"
+              className="h-8 w-auto max-w-[84px] pl-1.5 pr-0.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed shrink-0"
             >
-              <option value="0">Tất cả Tuần</option>
+              <option value="0">Tuần</option>
               {weekOptions.map((wk) => (
                 <option key={wk.key} value={wk.key}>
                   {wk.label}
@@ -1389,9 +1394,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               onChange={(e) => setCustomerFilter(e.target.value)}
               aria-label="Lọc báo giá theo Khách hàng"
               data-testid="st-quotes-customer-filter"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 w-auto max-w-[108px] pl-1.5 pr-0.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              <option value="ALL">Tất cả Khách hàng</option>
+              <option value="ALL">Khách hàng</option>
               {customerNames.map((name) => (
                 <option key={name} value={name}>
                   {name}
@@ -1404,9 +1409,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               onChange={(e) => setSourceDeptFilter(e.target.value)}
               aria-label="Lọc báo giá theo Nguồn / Bộ phận gửi"
               data-testid="st-quotes-source-dept-filter"
-              className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0 max-w-[175px]"
+              className="h-8 w-auto max-w-[102px] pl-1.5 pr-0.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              <option value="ALL">Tất cả Nguồn / Bộ phận</option>
+              <option value="ALL">Nguồn / BP</option>
               {sourceDepartmentOptions.map((dept) => (
                 <option key={dept} value={dept}>
                   {dept}
@@ -1414,12 +1419,12 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
               ))}
             </select>
 
-            <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg shrink-0 overflow-x-auto max-w-full">
+            <div className="h-8 inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg shrink-0">
               <button
                 type="button"
                 data-testid="st-quotes-filter-all"
                 onClick={() => setStatusFilter('ALL')}
-                className={`h-full px-2 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   statusFilter === 'ALL'
                     ? 'bg-[#14539E] text-white'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1431,25 +1436,25 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                 type="button"
                 data-testid="st-quotes-filter-pending"
                 onClick={() => setStatusFilter('Chờ báo giá')}
-                className={`h-full px-2 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   statusFilter === 'Chờ báo giá'
                     ? 'bg-amber-600 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Chờ báo giá ({formatNumberVN(statusCounts['Chờ báo giá'])})
+                Chờ BG ({formatNumberVN(statusCounts['Chờ báo giá'])})
               </button>
               <button
                 type="button"
                 data-testid="st-quotes-filter-quoted"
                 onClick={() => setStatusFilter('Đã báo giá')}
-                className={`h-full px-2 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`h-full px-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   statusFilter === 'Đã báo giá'
                     ? 'bg-[#14539E] text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Đã báo giá ({formatNumberVN(statusCounts['Đã báo giá'])})
+                Đã BG ({formatNumberVN(statusCounts['Đã báo giá'])})
               </button>
             </div>
 
@@ -1460,10 +1465,9 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                 data-testid="st-quotes-reset-filters-btn"
                 title="Xóa lọc"
                 aria-label="Xóa lọc"
-                className="h-8 px-2 inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold transition-colors shrink-0 cursor-pointer whitespace-nowrap"
+                className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 transition-colors shrink-0 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span>Xóa lọc</span>
               </button>
             )}
           </>
@@ -1575,50 +1579,67 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
             </div>
           </div>
         ) : (
-          <table className="w-full min-w-[1360px] border-collapse text-left">
-            <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase tracking-tight shadow-[0_1px_0_0_rgba(203,213,225,1)]">
+          <table
+            data-testid="st-customer-quotes-table"
+            className="w-full table-fixed border-collapse text-left compact-matrix-table"
+          >
+            <colgroup>
+              <col className="w-[3.5%]" />
+              <col className="w-[10.5%]" />
+              <col className="w-[7.5%]" />
+              <col className="w-[8%]" />
+              <col className="w-[7%]" />
+              <col className="w-[14.5%]" />
+              <col className="w-[12.5%]" />
+              <col className="w-[8%]" />
+              <col className="w-[7.5%]" />
+              <col className="w-[7.5%]" />
+              <col className="w-[13.5%]" />
+            </colgroup>
+            <thead className="sticky top-0 z-10 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase tracking-tight leading-tight shadow-[0_1px_0_0_rgba(203,213,225,1)]">
               <tr>
-                <th className="px-2 py-2.5 w-11 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap">
                   STT
                 </th>
-                <th className="px-2.5 py-2.5 min-w-[144px] border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1.5 py-2 border-r border-b border-slate-200">
                   MÃ ĐỢT / EMAIL
                 </th>
-                <th className="px-2.5 py-2.5 w-36 border-r border-b border-slate-200 whitespace-nowrap">
-                  NGUỒN / BỘ PHẬN
-                </th>
-                <th className="px-2.5 py-2.5 w-28 border-r border-b border-slate-200 whitespace-nowrap">
-                  KHÁCH HÀNG
-                </th>
-                <th className="px-2.5 py-2.5 min-w-[190px] border-r border-b border-slate-200 whitespace-nowrap">
-                  MÃ / TÊN HÀNG KHÁCH HỎI
-                </th>
-                <th className="px-2.5 py-2.5 min-w-[160px] border-r border-b border-slate-200 whitespace-nowrap">
-                  QUY CÁCH / THÔNG TIN TẠM
-                </th>
-                <th className="px-2.5 py-2.5 w-36 border-r border-b border-slate-200 whitespace-nowrap">
-                  NGƯỜI PHỤ TRÁCH
-                </th>
-                <th className="px-2.5 py-2.5 w-24 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200">
                   NGÀY NHẬN
                 </th>
-                <th className="px-2.5 py-2.5 w-24 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1.5 py-2 border-r border-b border-slate-200">
+                  NGUỒN / BỘ PHẬN
+                </th>
+                <th className="px-1.5 py-2 border-r border-b border-slate-200">
+                  KHÁCH HÀNG
+                </th>
+                <th className="px-2 py-2 border-r border-b border-slate-200">
+                  TÊN HÀNG
+                </th>
+                <th className="px-2 py-2 border-r border-b border-slate-200">
+                  QUY CÁCH
+                </th>
+                <th className="px-1.5 py-2 border-r border-b border-slate-200">
+                  NGƯỜI PHỤ TRÁCH
+                </th>
+                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap">
                   DEADLINE
                 </th>
-                <th className="px-2.5 py-2.5 w-24 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1.5 py-2 text-center border-r border-b border-slate-200">
                   NGÀY GỬI BG
                 </th>
-                <th className="px-2.5 py-2.5 w-44 text-center border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1.5 py-2 text-center border-b border-slate-200 whitespace-nowrap">
                   TRẠNG THÁI
-                </th>
-                <th className="px-2.5 py-2.5 w-20 text-center border-b border-slate-200 whitespace-nowrap">
-                  THAO TÁC
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-xs">
               {paginatedQuotes.map((q, idx) => {
                 const statusBadge = computeCustomerQuoteStatusBadge(q, todayIso);
+                const compactStatusLabel = formatCompactQuoteStatusLabel(
+                  statusBadge.label
+                );
+                const shortAssignee = formatShortAssigneeName(q.assignee_name);
                 const receivedIso =
                   toIsoDateOnly(q.received_at) || toIsoDateOnly(q.created_at);
                 const safeAttachmentUrl = sanitizePublicImageUrl(
@@ -1634,24 +1655,41 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                     data-testid={`st-quote-row-${q.id}`}
                     className="hover:bg-[#F3F8FF] transition-colors"
                   >
-                    <td className="px-2 py-2.5 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-100">
+                    {/* 1. STT */}
+                    <td className="px-1.5 py-2 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-100 whitespace-nowrap">
                       {formatNumberVN(paginationMeta.startIndex + idx + 1)}
                     </td>
 
-                    <td className="px-2.5 py-2.5 border-r border-slate-100 whitespace-nowrap">
-                      {q.quote_code ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-[#14539E] font-mono text-[11px] font-bold whitespace-nowrap">
-                          {q.quote_code}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">—</span>
-                      )}
+                    {/* 2. MÃ ĐỢT / EMAIL (bấm để mở modal cập nhật đợt báo giá) */}
+                    <td className="px-1.5 py-2 border-r border-slate-100 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => openEditBatchModal(q)}
+                        title="Bấm để sửa đợt báo giá / thêm mã hàng / xóa báo giá"
+                        aria-label={`Sửa đợt báo giá ${
+                          q.quote_code || q.product_query || ''
+                        }`}
+                        data-testid={`st-quote-edit-${q.id}`}
+                        className={
+                          q.quote_code
+                            ? 'inline-flex items-center px-1.5 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 border border-blue-200 hover:border-[#14539E]/40 text-[#14539E] font-mono text-[11px] font-bold whitespace-nowrap cursor-pointer transition-colors max-w-full'
+                            : 'inline-flex items-center px-1.5 py-0.5 rounded-md text-slate-400 hover:text-[#14539E] hover:bg-slate-100 text-[11px] cursor-pointer transition-colors'
+                        }
+                      >
+                        {q.quote_code || '—'}
+                      </button>
                     </td>
 
-                    <td className="px-2.5 py-2.5 border-r border-slate-100">
+                    {/* 3. NGÀY NHẬN */}
+                    <td className="px-1.5 py-2 text-center font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-100 whitespace-nowrap">
+                      {formatStDateVN(receivedIso)}
+                    </td>
+
+                    {/* 4. NGUỒN / BỘ PHẬN */}
+                    <td className="px-1.5 py-2 border-r border-slate-100">
                       {q.source_department ? (
                         <span
-                          className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium max-w-[165px] truncate"
+                          className="inline-block px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-medium break-words leading-snug max-w-full"
                           title={q.source_department}
                         >
                           {q.source_department}
@@ -1661,15 +1699,17 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                       )}
                     </td>
 
-                    <td className="px-2.5 py-2.5 text-slate-800 font-semibold border-r border-slate-100 whitespace-nowrap">
+                    {/* 5. KHÁCH HÀNG */}
+                    <td className="px-1.5 py-2 text-slate-800 font-semibold border-r border-slate-100 break-words leading-snug">
                       {q.customer_short_name || (
                         <span className="text-slate-400 font-normal">—</span>
                       )}
                     </td>
 
-                    <td className="px-2.5 py-2.5 border-r border-slate-100">
-                      <div className="flex items-start gap-1.5">
-                        <span className="font-semibold text-slate-900">
+                    {/* 6. TÊN HÀNG (+ icon file đính kèm) */}
+                    <td className="px-2 py-2 border-r border-slate-100">
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        <span className="font-semibold text-slate-900 break-words leading-snug min-w-0 flex-1">
                           {q.product_query || '—'}
                         </span>
                         {safeAttachmentUrl && (
@@ -1688,6 +1728,7 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                             }
                             title="Xem file thông số PDF / Bản vẽ"
                             aria-label={`Xem tài liệu ${q.product_query || ''}`}
+                            data-testid={`st-quote-view-doc-${q.id}`}
                             className="mt-0.5 shrink-0 text-rose-600 hover:text-[#14539E] cursor-pointer"
                           >
                             <FileText className="w-3.5 h-3.5" />
@@ -1695,37 +1736,43 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                         )}
                       </div>
                       {q.notes && (
-                        <div className="text-[11px] text-slate-500 mt-0.5 line-clamp-1">
+                        <div className="text-[11px] text-slate-500 mt-0.5 break-words line-clamp-2 leading-snug">
                           {q.notes}
                         </div>
                       )}
                     </td>
 
-                    <td className="px-2.5 py-2.5 text-slate-600 border-r border-slate-100">
+                    {/* 7. QUY CÁCH */}
+                    <td className="px-2 py-2 text-slate-600 border-r border-slate-100 break-words leading-snug">
                       {q.spec_info || (
                         <span className="text-slate-400">—</span>
                       )}
                     </td>
 
-                    <td className="px-2 py-2 border-r border-slate-100 whitespace-nowrap">
+                    {/* 8. NGƯỜI PHỤ TRÁCH (hiển thị Tên chính, giữ popover chọn nhanh đầy đủ) */}
+                    <td className="px-1.5 py-2 border-r border-slate-100 whitespace-nowrap">
                       <button
                         type="button"
                         data-st-assignee-trigger={q.id}
                         data-testid={`st-quote-assignee-btn-${q.id}`}
                         disabled={isAssigneeSaving}
                         onClick={(e) => handleToggleAssigneePopover(e, q)}
-                        title="Bấm để chọn / đổi nhanh nhân sự ST phụ trách"
+                        title={
+                          q.assignee_name
+                            ? `${q.assignee_name} — Bấm để chọn / đổi nhanh nhân sự ST phụ trách`
+                            : 'Bấm để chọn / đổi nhanh nhân sự ST phụ trách'
+                        }
                         aria-label={`Phân công người phụ trách ${
                           q.product_query || q.quote_code || ''
                         }`}
-                        className={`w-full px-1.5 py-1 rounded-md inline-flex items-center justify-between gap-1 text-left transition-colors cursor-pointer disabled:opacity-60 ${
+                        className={`w-full px-1 py-1 rounded-md inline-flex items-center justify-between gap-1 text-left transition-colors cursor-pointer disabled:opacity-60 ${
                           isPopoverOpenForRow
                             ? 'bg-blue-50 text-[#14539E] ring-1 ring-[#14539E]/30'
                             : 'hover:bg-slate-100/90 text-slate-700'
                         }`}
                       >
                         <span className="truncate font-medium">
-                          {q.assignee_name || (
+                          {shortAssignee || (
                             <span className="text-slate-400 font-normal">—</span>
                           )}
                         </span>
@@ -1737,11 +1784,8 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                       </button>
                     </td>
 
-                    <td className="px-2.5 py-2.5 text-center font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-100 whitespace-nowrap">
-                      {formatStDateVN(receivedIso)}
-                    </td>
-
-                    <td className="px-2.5 py-2.5 text-center font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-100 whitespace-nowrap">
+                    {/* 9. DEADLINE */}
+                    <td className="px-1.5 py-2 text-center font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-100 whitespace-nowrap">
                       {q.due_date ? (
                         formatStDateVN(q.due_date)
                       ) : (
@@ -1749,7 +1793,8 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                       )}
                     </td>
 
-                    <td className="px-2.5 py-2.5 text-center font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-100 whitespace-nowrap">
+                    {/* 10. NGÀY GỬI BG */}
+                    <td className="px-1.5 py-2 text-center font-mono text-[11px] text-slate-700 tabular-nums border-r border-slate-100 whitespace-nowrap">
                       {q.quoted_at ? (
                         formatStDateVN(q.quoted_at)
                       ) : (
@@ -1757,61 +1802,20 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
                       )}
                     </td>
 
-                    <td className="px-2.5 py-2.5 text-center border-r border-slate-100 whitespace-nowrap">
+                    {/* 11. TRẠNG THÁI */}
+                    <td className="px-1.5 py-2 text-center whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => openQuickStatusModal(q)}
-                        title="Bấm để cập nhật trạng thái & ngày gửi báo giá"
+                        title={`${statusBadge.label} — Bấm để cập nhật trạng thái & ngày gửi báo giá`}
                         aria-label={`Bấm để cập nhật trạng thái ${
                           q.product_query || q.quote_code || ''
-                        }: ${statusBadge.label}`}
+                        }: ${compactStatusLabel}`}
                         data-testid={`st-quote-status-btn-${q.id}`}
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-all hover:shadow-sm hover:-translate-y-px hover:brightness-95 active:translate-y-0 ${statusBadge.bgClass} ${statusBadge.textClass} ${statusBadge.borderClass}`}
+                        className={`inline-flex items-center px-1.5 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-all hover:shadow-sm hover:-translate-y-px hover:brightness-95 active:translate-y-0 ${statusBadge.bgClass} ${statusBadge.textClass} ${statusBadge.borderClass}`}
                       >
-                        {statusBadge.label}
+                        {compactStatusLabel}
                       </button>
-                    </td>
-
-                    <td className="px-2 py-2.5 text-center whitespace-nowrap">
-                      <div className="inline-flex items-center justify-center gap-1">
-                        {safeAttachmentUrl && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openAttachmentPreview(
-                                safeAttachmentUrl,
-                                q.product_query || q.quote_code || 'Tài liệu báo giá',
-                                `${q.quote_code || ''}${
-                                  q.customer_short_name
-                                    ? ` · ${q.customer_short_name}`
-                                    : ''
-                                }`
-                              )
-                            }
-                            title="Xem PDF / Tài liệu đính kèm"
-                            aria-label={`Xem PDF / Tài liệu ${
-                              q.product_query || q.quote_code || ''
-                            }`}
-                            data-testid={`st-quote-view-doc-${q.id}`}
-                            className="p-1.5 rounded-md text-rose-600 bg-rose-50/70 hover:bg-rose-100 transition-colors cursor-pointer"
-                          >
-                            <FileText className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => openEditBatchModal(q)}
-                          title="Sửa đợt báo giá / Thêm mã hàng vào đợt"
-                          aria-label={`Sửa đợt báo giá ${
-                            q.quote_code || q.product_query || ''
-                          }`}
-                          data-testid={`st-quote-edit-${q.id}`}
-                          className="p-1.5 rounded-md text-slate-600 hover:text-[#14539E] hover:bg-slate-100 transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
                     </td>
                   </tr>
                 );
