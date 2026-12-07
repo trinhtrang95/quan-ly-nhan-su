@@ -239,6 +239,28 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     );
   }, []);
 
+  const handleProductsBatchSaved = useCallback(
+    (payload: {
+      insertedProducts: StProduct[];
+      updatedProducts: StProduct[];
+    }) => {
+      const updatedMap = new Map(
+        payload.updatedProducts.map((item) => [item.id, item])
+      );
+      setProducts((prev) => {
+        const nextExisting = prev.map((p) => updatedMap.get(p.id) || p);
+        const existingIds = new Set(nextExisting.map((p) => p.id));
+        const additions = payload.insertedProducts.filter(
+          (p) => p.id && !existingIds.has(p.id)
+        );
+        return additions.length > 0
+          ? [...additions, ...nextExisting]
+          : nextExisting;
+      });
+    },
+    []
+  );
+
   const handleVerificationUpdated = useCallback((saved: StVerification) => {
     setStVerifications((prev) => {
       const exists = prev.some(
@@ -347,6 +369,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             products={products}
             isLoading={isLoading}
             onLinesAndCustomersSynced={handleLinesAndCustomersSynced}
+            onProductsBatchSaved={handleProductsBatchSaved}
             onRefresh={() => loadSnapshot(true)}
             onShowToast={onShowToast}
           />

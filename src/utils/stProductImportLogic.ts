@@ -15,6 +15,8 @@ export const ST_IMPORT_SAMPLE_ROWS: readonly (readonly string[])[] = [
   ['M', 'DONGYANG', 'DY-2045-B02', 'DY24_CHOKE_220UH', 'PQ2620', 'Ưu tiên kiểm tra spec'],
 ];
 
+export const ST_PRODUCT_IMPORT_BATCH_SIZE = 200;
+
 export type StImportDuplicateMode = 'skip' | 'overwrite';
 
 export type StImportRowStatus = 'valid' | 'duplicate' | 'error';
@@ -29,8 +31,18 @@ export interface RawImportedProductRow {
   notes: string;
 }
 
+export interface InFileDuplicateDeduplicationResult {
+  rows: RawImportedProductRow[];
+  totalReadRows: number;
+  inFileDuplicateCount: number;
+  inFileDuplicateCodes: string[];
+}
+
 export interface ParsedProductWorkbookResult {
   rows: RawImportedProductRow[];
+  totalReadRows: number;
+  inFileDuplicateCount: number;
+  inFileDuplicateCodes: string[];
   detectedColumns: string[];
   missingRequiredColumns: string[];
 }
@@ -124,6 +136,10 @@ export function normalizeCellText(raw: unknown): string {
   return String(raw).replace(/\s+/g, ' ').trim();
 }
 
+export function normalizeProductCode(raw: unknown): string {
+  return normalizeCellText(raw).toUpperCase();
+}
+
 export function normalizeCatalogToken(
   raw: unknown,
   canonicalValues: readonly string[]
@@ -135,6 +151,64 @@ export function normalizeCatalogToken(
     (item) => item.trim().toLowerCase() === lower
   );
   return matched ? matched.trim() : cleaned;
+}
+
+export function chunkImportBatches<T>(
+  items: ReadonlyArray<T>,
+  batchSize: number = ST_PRODUCT_IMPORT_BATCH_SIZE
+): T[][] {
+  const size = Math.max(1, Math.floor(batchSize));
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Chuẩn hóa `product_code` bằng `trim().toUpperCase()` cho mọi dòng
+ * và lọc trùng nội bộ ngay khi đọc file (giữ lại dòng cuối cùng cho mỗi mã trùng).
+ * Các dòng thiếu `product_code` được giữ nguyên để báo lỗi thiếu dữ liệu.
+ */
+export function deduplicateImportedProductRows(
+  rawRows: ReadonlyArray<RawImportedProductRow>
+): InFileDuplicateDeduplicationResult {
+  const normalizedRows = rawRows.map((row) => ({
+    ...row,
+    product_code: normalizeProductCode(row.product_code),
+  }));
+
+  const lastIndexByCode = new Map<string, number>();
+  normalizedRows.forEach((row, idx) => {
+    if (row.product_code) {
+      lastIndexByCode.set(row.product_code, idx);
+    }
+  });
+
+  const dedupedRows: RawImportedProductRow[] = [];
+  const duplicateCodeSet = new Set<string>();
+  const duplicateCodes: string[] = [];
+
+  normalizedRows.forEach((row, idx) => {
+    if (!row.product_code) {
+      dedupedRows.push(row);
+      return;
+    }
+    const lastIdx = lastIndexByCode.get(row.product_code);
+    if (lastIdx === idx) {
+      dedupedRows.push(row);
+    } else if (!duplicateCodeSet.has(row.product_code)) {
+      duplicateCodeSet.add(row.product_code);
+      duplicateCodes.push(row.product_code);
+    }
+  });
+
+  return {
+    rows: dedupedRows,
+    totalReadRows: normalizedRows.length,
+    inFileDuplicateCount: normalizedRows.length - dedupedRows.length,
+    inFileDuplicateCodes: duplicateCodes,
+  };
 }
 
 export function buildSampleProductsExcelArrayBuffer(): ArrayBuffer {
@@ -224,6 +298,9 @@ export function parseProductsSpreadsheetBuffer(
   if (!firstSheetName) {
     return {
       rows: [],
+      totalReadRows: 0,
+      inFileDuplicateCount: 0,
+      inFileDuplicateCodes: [],
       detectedColumns: [],
       missingRequiredColumns: ['Mã hàng', 'Tên hàng'],
     };
@@ -239,6 +316,9 @@ export function parseProductsSpreadsheetBuffer(
   if (!Array.isArray(matrix) || matrix.length === 0) {
     return {
       rows: [],
+      totalReadRows: 0,
+      inFileDuplicateCount: 0,
+      inFileDuplicateCodes: [],
       detectedColumns: [],
       missingRequiredColumns: ['Mã hàng', 'Tên hàng'],
     };
@@ -261,12 +341,12 @@ export function parseProductsSpreadsheetBuffer(
     return normalizeCellText(row[colIdx]);
   };
 
-  const rows: RawImportedProductRow[] = [];
+  const rawRows: RawImportedProductRow[] = [];
   for (let r = headerRowIndex + 1; r < matrix.length; r++) {
     const rowArr = Array.isArray(matrix[r]) ? matrix[r] : [];
     const line_name = readCell(rowArr, 'line_name');
     const customer_short_name = readCell(rowArr, 'customer_short_name');
-    const product_code = readCell(rowArr, 'product_code');
+    const product_code = normalizeProductCode(readCell(rowArr, 'product_code'));
     const product_name = readCell(rowArr, 'product_name');
     const specification = readCell(rowArr, 'specification');
     const notes = readCell(rowArr, 'notes');
@@ -281,7 +361,7 @@ export function parseProductsSpreadsheetBuffer(
     );
     if (!hasAnyValue) continue;
 
-    rows.push({
+    rawRows.push({
       rowNumber: r + 1,
       line_name,
       customer_short_name,
@@ -292,8 +372,13 @@ export function parseProductsSpreadsheetBuffer(
     });
   }
 
+  const deduped = deduplicateImportedProductRows(rawRows);
+
   return {
-    rows,
+    rows: deduped.rows,
+    totalReadRows: deduped.totalReadRows,
+    inFileDuplicateCount: deduped.inFileDuplicateCount,
+    inFileDuplicateCodes: deduped.inFileDuplicateCodes,
     detectedColumns,
     missingRequiredColumns,
   };
@@ -312,13 +397,11 @@ export function validateImportedProductRows(
 
   const existingByCode = new Map<string, StProduct>();
   for (const p of context.existingProducts) {
-    const codeKey = p.product_code.trim().toLowerCase();
+    const codeKey = normalizeProductCode(p.product_code);
     if (codeKey && !existingByCode.has(codeKey)) {
       existingByCode.set(codeKey, p);
     }
   }
-
-  const seenInFile = new Map<string, number>();
 
   return rawRows.map((row) => {
     const line_name = normalizeCatalogToken(row.line_name, canonicalLines);
@@ -326,7 +409,7 @@ export function validateImportedProductRows(
       row.customer_short_name,
       canonicalCustomers
     );
-    const product_code = normalizeCellText(row.product_code);
+    const product_code = normalizeProductCode(row.product_code);
     const product_name = normalizeCellText(row.product_name);
     const specification = normalizeCellText(row.specification);
     const notes = normalizeCellText(row.notes);
@@ -356,7 +439,7 @@ export function validateImportedProductRows(
         specification,
         notes,
         status: 'error',
-        errorReason: 'Thiếu Mã hàng (khóa chính)',
+        errorReason: 'Thiếu Mã hàng',
         existingProduct: null,
       };
     }
@@ -376,25 +459,7 @@ export function validateImportedProductRows(
       };
     }
 
-    const codeKey = product_code.toLowerCase();
-    const firstRowNum = seenInFile.get(codeKey);
-    if (firstRowNum !== undefined) {
-      return {
-        ...row,
-        line_name,
-        customer_short_name,
-        product_code,
-        product_name,
-        specification,
-        notes,
-        status: 'error',
-        errorReason: `Trùng Mã hàng với dòng ${firstRowNum} trong cùng file`,
-        existingProduct: null,
-      };
-    }
-    seenInFile.set(codeKey, row.rowNumber);
-
-    const existing = existingByCode.get(codeKey) || null;
+    const existing = existingByCode.get(product_code) || null;
     if (existing) {
       return {
         ...row,

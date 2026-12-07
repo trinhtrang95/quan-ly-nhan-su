@@ -362,10 +362,11 @@ test('createStProduct upserts st_lines and st_customers before inserting st_prod
   assert.equal(result.syncedCustomers[0].short_name, 'NEW_CUST');
 });
 
-test('batchImportStProducts upserts unique lines & customers across inserts and updates first', async (t) => {
+test('batchImportStProducts syncs lines & customers first, inserts in skip mode, and upserts on product_code preserving UUID in overwrite mode', async (t) => {
   const originalRequest = stWorkService.overtimeSupabase.request;
   const calls: Array<{
     path: string;
+    method: string;
     prefer?: string;
     body: unknown;
   }> = [];
@@ -381,7 +382,12 @@ test('batchImportStProducts upserts unique lines & customers across inserts and 
     const headers = (options.headers || {}) as Record<string, string>;
     const body =
       typeof options.body === 'string' ? JSON.parse(options.body) : null;
-    calls.push({ path, prefer: headers.Prefer, body });
+    calls.push({
+      path,
+      method: (options.method || 'GET').toUpperCase(),
+      prefer: headers.Prefer,
+      body,
+    });
 
     if (path.startsWith('st_lines?on_conflict=name')) {
       return [
@@ -396,67 +402,63 @@ test('batchImportStProducts upserts unique lines & customers across inserts and 
       ] as unknown as T;
     }
     if (path === 'st_products?select=*') {
-      return [
-        {
-          id: 'p-1',
-          line_name: 'LINE_A',
-          customer_short_name: 'CUST_X',
-          product_name: 'Prod 1',
-          product_code: 'P-1',
-          specification: '',
-          image_url: null,
-          created_at: '2026-12-04T00:00:00Z',
-          updated_at: '2026-12-04T00:00:00Z',
-        },
-      ] as unknown as T;
+      const arr = Array.isArray(body) ? body : [];
+      return arr.map((row, idx) => ({
+        id: `p-skip-${idx + 1}`,
+        ...row,
+        image_url: null,
+        created_at: '2026-12-06T00:00:00Z',
+      })) as unknown as T;
     }
-    if (path === 'st_products?on_conflict=id&select=*') {
-      return [
-        {
-          id: 'p-existing',
-          line_name: 'LINE_B',
-          customer_short_name: 'CUST_Y',
-          product_name: 'Prod 2',
-          product_code: 'P-2',
-          specification: '',
+    if (path === 'st_products?on_conflict=product_code&select=*') {
+      const arr = Array.isArray(body) ? body : [];
+      return arr.map((row) => {
+        if (row.product_code === 'P-2') {
+          return {
+            id: 'p-existing',
+            ...row,
+            image_url: 'https://cdn.example.com/p2.png',
+            created_at: '2026-11-01T00:00:00Z',
+          };
+        }
+        return {
+          id: 'p-new-1',
+          ...row,
           image_url: null,
-          created_at: '2026-12-01T00:00:00Z',
-          updated_at: '2026-12-04T00:00:00Z',
-        },
-      ] as unknown as T;
+          created_at: '2026-12-06T00:00:00Z',
+        };
+      }) as unknown as T;
+    }
+    if (path.startsWith('st_new_product_status?product_id=in.')) {
+      return [{ id: 'st-existing-p2', product_id: 'p-existing' }] as unknown as T;
     }
     return [] as unknown as T;
   }) as typeof originalRequest;
 
-  const result = await stWorkService.batchImportStProducts({
+  // 1. Overwrite mode: syncs lines/customers then upserts on product_code WITHOUT sending id
+  const overwriteRes = await stWorkService.batchImportStProducts({
+    duplicateMode: 'overwrite',
     rowsToInsert: [
       {
         line_name: ' LINE_A ',
         customer_short_name: ' CUST_X ',
-        product_code: 'P-1',
+        product_code: ' p-1 ',
         product_name: 'Prod 1',
-        specification: '',
-        notes: '',
-      },
-      {
-        line_name: 'line_a',
-        customer_short_name: '',
-        product_code: 'P-1B',
-        product_name: 'Prod 1B',
-        specification: '',
+        specification: 'Spec 1',
         notes: '',
       },
     ],
     rowsToUpdate: [
       {
         existing_id: 'p-existing',
-        existing_image_url: null,
-        existing_created_at: '2026-12-01T00:00:00Z',
+        existing_product_code: 'P-2',
+        existing_image_url: 'https://cdn.example.com/p2.png',
+        existing_created_at: '2026-11-01T00:00:00Z',
         line_name: ' LINE_B ',
         customer_short_name: ' CUST_Y ',
-        product_code: 'P-2',
-        product_name: 'Prod 2',
-        specification: '',
+        product_code: ' p-2 ',
+        product_name: 'Prod 2 Updated',
+        specification: 'Spec 2 Updated',
         notes: '',
       },
     ],
@@ -474,9 +476,61 @@ test('batchImportStProducts upserts unique lines & customers across inserts and 
     { short_name: 'CUST_Y', full_name: 'CUST_Y' },
   ]);
 
-  assert.equal(calls[2].path, 'st_products?select=*');
-  assert.equal(result.syncedLines.length, 2);
-  assert.equal(result.syncedCustomers.length, 2);
+  assert.equal(calls[2].path, 'st_products?on_conflict=product_code&select=*');
+  assert.equal(calls[2].prefer, 'resolution=merge-duplicates,return=representation');
+  const upsertSent = calls[2].body as Record<string, unknown>[];
+  assert.equal(upsertSent.length, 2);
+  assert.equal(upsertSent[0].product_code, 'P-1');
+  assert.equal(upsertSent[1].product_code, 'P-2');
+  assert.equal('id' in upsertSent[0], false);
+  assert.equal('id' in upsertSent[1], false);
+  assert.equal('created_at' in upsertSent[1], false);
+
+  assert.equal(overwriteRes.insertedCount, 1);
+  assert.equal(overwriteRes.updatedCount, 1);
+  assert.equal(overwriteRes.updatedProducts[0].id, 'p-existing');
+  assert.equal(overwriteRes.updatedProducts[0].image_url, 'https://cdn.example.com/p2.png');
+  assert.equal(overwriteRes.syncedLines.length, 2);
+  assert.equal(overwriteRes.syncedCustomers.length, 2);
+
+  // Only p-new-1 should receive a newly initialized st_new_product_status row
+  const statusInsertCall = calls.find(
+    (c) => c.path === 'st_new_product_status' && c.method === 'POST'
+  );
+  assert.ok(statusInsertCall);
+  assert.equal((statusInsertCall.body as Record<string, unknown>[]).length, 1);
+  assert.equal(
+    (statusInsertCall.body as Record<string, unknown>[])[0].product_id,
+    'p-new-1'
+  );
+
+  // 2. Skip mode: splits 250 new rows into batches of 200 + 50 via POST st_products?select=*
+  calls.length = 0;
+  const manyNewRows = Array.from({ length: 250 }, (_, i) => ({
+    line_name: 'LINE_A',
+    customer_short_name: 'CUST_X',
+    product_code: `  batch-${i + 1} `,
+    product_name: `Product ${i + 1}`,
+    specification: 'SPEC',
+    notes: '',
+  }));
+
+  const skipRes = await stWorkService.batchImportStProducts({
+    duplicateMode: 'skip',
+    rowsToInsert: manyNewRows,
+    rowsToUpdate: [],
+  });
+
+  const productInsertCalls = calls.filter((c) => c.path === 'st_products?select=*');
+  assert.equal(productInsertCalls.length, 2);
+  assert.equal((productInsertCalls[0].body as unknown[]).length, 200);
+  assert.equal((productInsertCalls[1].body as unknown[]).length, 50);
+  assert.equal(
+    (productInsertCalls[0].body as Record<string, unknown>[])[0].product_code,
+    'BATCH-1'
+  );
+  assert.equal(skipRes.insertedCount, 250);
+  assert.equal(skipRes.updatedCount, 0);
 });
 
 test('batchCreateAndUpsertFromPaste inserts missing products and batch-upserts A1 statuses with chosen date target', async (t) => {

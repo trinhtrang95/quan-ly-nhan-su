@@ -54,6 +54,10 @@ export interface StProductCatalogTabProps {
     lines?: StLine[];
     customers?: StCustomer[];
   }) => void;
+  onProductsBatchSaved?: (payload: {
+    insertedProducts: StProduct[];
+    updatedProducts: StProduct[];
+  }) => void;
   onRefresh: () => Promise<void>;
   onShowToast?: (message: string) => void;
 }
@@ -64,6 +68,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   products,
   isLoading,
   onLinesAndCustomersSynced,
+  onProductsBatchSaved,
   onRefresh,
   onShowToast,
 }) => {
@@ -1477,6 +1482,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
         existingProducts={products}
         onClose={() => setIsImportModalOpen(false)}
         onLinesAndCustomersSynced={onLinesAndCustomersSynced}
+        onProductsBatchSaved={onProductsBatchSaved}
         onImported={onRefresh}
         onShowToast={onShowToast}
       />

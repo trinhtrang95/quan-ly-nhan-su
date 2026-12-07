@@ -30,6 +30,11 @@ import {
   StVerificationStatus,
   toIsoDateOnly,
 } from '../utils/stWorkLogic';
+import {
+  normalizeProductCode,
+  ST_PRODUCT_IMPORT_BATCH_SIZE,
+  StImportDuplicateMode,
+} from '../utils/stProductImportLogic';
 
 export {
   getOvertimeSupabaseClient,
@@ -830,6 +835,7 @@ export interface StProductBatchImportItem {
 
 export interface StProductBatchUpdateItem extends StProductBatchImportItem {
   existing_id: string;
+  existing_product_code?: string;
   existing_image_url: string | null;
   existing_created_at: string;
 }
@@ -851,13 +857,135 @@ function chunkArray<T>(items: T[], chunkSize: number): T[][] {
   return chunks;
 }
 
+async function syncStNewProductStatusForImportedProducts(
+  products: StProduct[],
+  notesByCode: Map<string, string>,
+  nowIso: string,
+  options: { onlyUpdateNotesForExisting: boolean }
+): Promise<void> {
+  if (products.length === 0) return;
+
+  const productIds = products.map((p) => p.id).filter(Boolean);
+  const existingStatusByProductId = new Map<string, Record<string, unknown>>();
+
+  for (const idChunk of chunkArray(productIds, 50)) {
+    if (idChunk.length === 0) continue;
+    const inFilter = idChunk.map((id) => encodeURIComponent(id)).join(',');
+    const existingRows = await overtimeSupabase
+      .request<Record<string, unknown>[]>(
+        `st_new_product_status?product_id=in.(${inFilter})&select=*`
+      )
+      .catch(() => []);
+    if (Array.isArray(existingRows)) {
+      existingRows.forEach((r) => {
+        if (r.product_id) {
+          existingStatusByProductId.set(String(r.product_id), r);
+        }
+      });
+    }
+  }
+
+  const missingStatusPayloads: Record<string, unknown>[] = [];
+  for (const prod of products) {
+    const codeKey = normalizeProductCode(prod.product_code);
+    const noteText = notesByCode.get(codeKey) || null;
+    const existingRow = existingStatusByProductId.get(prod.id);
+
+    if (!existingRow) {
+      missingStatusPayloads.push({
+        product_id: prod.id,
+        has_process: false,
+        process_created_at: null,
+        has_unit_price: false,
+        unit_price: null,
+        currency: 'VND',
+        price_created_at: null,
+        price_applied_at: null,
+        notes: noteText,
+        updated_at: nowIso,
+        ...(supportsNativeSigningColumns !== false
+          ? { has_signing: false, signing_date: null }
+          : {}),
+        ...(supportsNativeTwoStepColumns === true
+          ? {
+              has_process_erp: false,
+              process_erp_date: null,
+              has_st: false,
+              st_date: null,
+            }
+          : {}),
+      });
+    } else if (noteText && options.onlyUpdateNotesForExisting) {
+      const parsedExisting = normalizeStNewProductStatusRow(existingRow);
+      const { steps } = extractEncodedStepsFromNotes(
+        typeof existingRow.notes === 'string' ? existingRow.notes : null
+      );
+      const finalNotes =
+        supportsNativeStageColumns === false ||
+        supportsNativeSigningColumns === false ||
+        steps
+          ? encodeStepsIntoNotes(noteText, parsedExisting)
+          : noteText;
+      await overtimeSupabase.request<void>(
+        `st_new_product_status?id=eq.${encodeURIComponent(parsedExisting.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ notes: finalNotes, updated_at: nowIso }),
+        }
+      );
+    }
+  }
+
+  for (const payloadChunk of chunkArray(missingStatusPayloads, 50)) {
+    if (payloadChunk.length === 0) continue;
+    try {
+      await overtimeSupabase.request<Record<string, unknown>[]>(
+        'st_new_product_status',
+        {
+          method: 'POST',
+          body: JSON.stringify(payloadChunk),
+        }
+      );
+    } catch (err) {
+      if (isMissingWorkflowColumnError(err)) {
+        supportsNativeTwoStepColumns = false;
+        supportsNativeSigningColumns = false;
+        const legacyPayloads = payloadChunk.map((p) => ({
+          product_id: p.product_id,
+          has_process: false,
+          process_created_at: null,
+          has_unit_price: false,
+          unit_price: null,
+          currency: 'VND',
+          price_created_at: null,
+          price_applied_at: null,
+          notes: p.notes ?? null,
+          updated_at: nowIso,
+        }));
+        await overtimeSupabase.request<Record<string, unknown>[]>(
+          'st_new_product_status',
+          {
+            method: 'POST',
+            body: JSON.stringify(legacyPayloads),
+          }
+        );
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
 export async function batchImportStProducts(input: {
   rowsToInsert: StProductBatchImportItem[];
   rowsToUpdate: StProductBatchUpdateItem[];
+  duplicateMode?: StImportDuplicateMode;
 }): Promise<BatchImportStProductsResult> {
   const nowIso = new Date().toISOString();
   const insertedProducts: StProduct[] = [];
   const updatedProducts: StProduct[] = [];
+  const mode: StImportDuplicateMode =
+    input.duplicateMode || (input.rowsToUpdate.length > 0 ? 'overwrite' : 'skip');
 
   // 0. Tự động đồng bộ các giá trị Line & Khách hàng duy nhất trước khi lưu st_products
   const { syncedLines, syncedCustomers } =
@@ -866,237 +994,215 @@ export async function batchImportStProducts(input: {
       ...input.rowsToUpdate,
     ]);
 
-  // 1. Batch insert new products
-  for (const chunk of chunkArray(input.rowsToInsert, 50)) {
-    if (chunk.length === 0) continue;
-    const payload = chunk.map((item) => ({
-      line_name: item.line_name.trim(),
-      customer_short_name: item.customer_short_name.trim(),
-      product_name: item.product_name.trim(),
-      product_code: item.product_code.trim(),
-      specification: item.specification.trim(),
-      image_url: null,
-      created_at: nowIso,
-      updated_at: nowIso,
-    }));
+  const notesByCode = new Map<string, string>();
+  [...input.rowsToInsert, ...input.rowsToUpdate].forEach((item) => {
+    const cleanNote = item.notes.trim();
+    const codeKey = normalizeProductCode(item.product_code);
+    if (cleanNote && codeKey) {
+      notesByCode.set(codeKey, cleanNote);
+    }
+  });
 
-    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-      'st_products?select=*',
-      {
-        method: 'POST',
-        headers: { Prefer: 'return=representation' },
-        body: JSON.stringify(payload),
-      }
+  if (mode === 'skip' || input.rowsToUpdate.length === 0) {
+    // 1. Chế độ lọc bỏ mã trùng -> Chỉ batch insert mã mới (200 dòng/lần)
+    for (const chunk of chunkArray(
+      input.rowsToInsert,
+      ST_PRODUCT_IMPORT_BATCH_SIZE
+    )) {
+      if (chunk.length === 0) continue;
+      const payload = chunk.map((item) => ({
+        line_name: item.line_name.trim(),
+        customer_short_name: item.customer_short_name.trim(),
+        product_name: item.product_name.trim(),
+        product_code: normalizeProductCode(item.product_code),
+        specification: item.specification.trim(),
+        image_url: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      }));
+
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        'st_products?select=*',
+        {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      const createdChunk = Array.isArray(rows)
+        ? rows.map(normalizeStProductRow)
+        : [];
+      insertedProducts.push(...createdChunk);
+
+      await syncStNewProductStatusForImportedProducts(
+        createdChunk,
+        notesByCode,
+        nowIso,
+        { onlyUpdateNotesForExisting: true }
+      );
+    }
+  } else {
+    // 2. Chế độ ghi đè cập nhật -> Batch Upsert (200 dòng/lần, onConflict: 'product_code')
+    // Không gửi `id`, `created_at`, `image_url` để giữ nguyên UUID `id` gốc và mọi liên kết bảng tiến độ.
+    const existingIdsSet = new Set(
+      input.rowsToUpdate.map((u) => u.existing_id).filter(Boolean)
     );
 
-    const createdChunk = Array.isArray(rows)
-      ? rows.map(normalizeStProductRow)
-      : [];
-    insertedProducts.push(...createdChunk);
+    // Tách riêng các bản ghi DB cũ có product_code chưa viết hoa để cập nhật trực tiếp theo `id` (tránh tạo dòng trùng do phân biệt hoa/thường trên UNIQUE)
+    const caseMismatchUpdates: StProductBatchUpdateItem[] = [];
+    const exactMatchUpdates: StProductBatchUpdateItem[] = [];
+    for (const u of input.rowsToUpdate) {
+      const targetUpperCode = normalizeProductCode(u.product_code);
+      const rawExistingCode = (u.existing_product_code || '').trim();
+      if (rawExistingCode && rawExistingCode !== targetUpperCode) {
+        caseMismatchUpdates.push(u);
+      } else {
+        exactMatchUpdates.push(u);
+      }
+    }
 
-    // Initialize linked st_new_product_status rows for newly inserted products
-    if (createdChunk.length > 0) {
-      const notesByCode = new Map<string, string>();
-      chunk.forEach((item) => {
-        const cleanNote = item.notes.trim();
-        if (cleanNote) {
-          notesByCode.set(item.product_code.trim().toLowerCase(), cleanNote);
-        }
+    for (const item of caseMismatchUpdates) {
+      const targetUpperCode = normalizeProductCode(item.product_code);
+      const patchedRows = await overtimeSupabase.request<
+        Record<string, unknown>[]
+      >(`st_products?id=eq.${encodeURIComponent(item.existing_id)}&select=*`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({
+          line_name: item.line_name.trim(),
+          customer_short_name: item.customer_short_name.trim(),
+          product_name: item.product_name.trim(),
+          product_code: targetUpperCode,
+          specification: item.specification.trim(),
+          updated_at: nowIso,
+        }),
       });
+      const updated = Array.isArray(patchedRows)
+        ? patchedRows.map(normalizeStProductRow)
+        : [];
+      updatedProducts.push(...updated);
+      await syncStNewProductStatusForImportedProducts(
+        updated,
+        notesByCode,
+        nowIso,
+        { onlyUpdateNotesForExisting: true }
+      );
+    }
 
-      const createdIds = createdChunk.map((p) => p.id).filter(Boolean);
-      const existingStatusByProductId = new Map<string, Record<string, unknown>>();
-      if (createdIds.length > 0) {
-        const inFilter = createdIds.map((id) => encodeURIComponent(id)).join(',');
-        const existingRows = await overtimeSupabase
-          .request<Record<string, unknown>[]>(
-            `st_new_product_status?product_id=in.(${inFilter})&select=*`
-          )
-          .catch(() => []);
-        if (Array.isArray(existingRows)) {
-          existingRows.forEach((r) => {
-            if (r.product_id) {
-              existingStatusByProductId.set(String(r.product_id), r);
-            }
-          });
+    const upsertItems: Array<{
+      kind: 'insert' | 'update';
+      item: StProductBatchImportItem | StProductBatchUpdateItem;
+    }> = [
+      ...input.rowsToInsert.map((item) => ({ kind: 'insert' as const, item })),
+      ...exactMatchUpdates.map((item) => ({ kind: 'update' as const, item })),
+    ];
+
+    for (const chunk of chunkArray(upsertItems, ST_PRODUCT_IMPORT_BATCH_SIZE)) {
+      if (chunk.length === 0) continue;
+      const upsertPayload = chunk.map(({ item }) => ({
+        line_name: item.line_name.trim(),
+        customer_short_name: item.customer_short_name.trim(),
+        product_name: item.product_name.trim(),
+        product_code: normalizeProductCode(item.product_code),
+        specification: item.specification.trim(),
+        updated_at: nowIso,
+      }));
+
+      let savedChunk: StProduct[] = [];
+      try {
+        const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+          'st_products?on_conflict=product_code&select=*',
+          {
+            method: 'POST',
+            headers: {
+              Prefer: 'resolution=merge-duplicates,return=representation',
+            },
+            body: JSON.stringify(upsertPayload),
+          }
+        );
+        savedChunk = Array.isArray(rows)
+          ? rows.map(normalizeStProductRow)
+          : [];
+      } catch (err) {
+        if (!isOnConflictConstraintError(err)) {
+          throw err;
         }
-      }
+        // Fallback nếu bảng st_products chưa khai báo UNIQUE(product_code):
+        // insert các mã mới và upsert theo PK id cho các mã trùng
+        const chunkInserts = chunk
+          .filter((entry) => entry.kind === 'insert')
+          .map((entry) => entry.item);
+        const chunkUpdates = chunk
+          .filter((entry) => entry.kind === 'update')
+          .map((entry) => entry.item as StProductBatchUpdateItem);
 
-      const missingStatusPayloads: Record<string, unknown>[] = [];
-      for (const prod of createdChunk) {
-        const noteText = notesByCode.get(prod.product_code.trim().toLowerCase()) || null;
-        const existingRow = existingStatusByProductId.get(prod.id);
-        if (!existingRow) {
-          missingStatusPayloads.push({
-            product_id: prod.id,
-            has_process: false,
-            process_created_at: null,
-            has_unit_price: false,
-            unit_price: null,
-            currency: 'VND',
-            price_created_at: null,
-            price_applied_at: null,
-            notes: noteText,
-            updated_at: nowIso,
-            ...(supportsNativeSigningColumns !== false
-              ? { has_signing: false, signing_date: null }
-              : {}),
-            ...(supportsNativeTwoStepColumns === true
-              ? {
-                  has_process_erp: false,
-                  process_erp_date: null,
-                  has_st: false,
-                  st_date: null,
-                }
-              : {}),
+        if (chunkInserts.length > 0) {
+          const insRows = await overtimeSupabase.request<
+            Record<string, unknown>[]
+          >('st_products?select=*', {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(
+              chunkInserts.map((item) => ({
+                line_name: item.line_name.trim(),
+                customer_short_name: item.customer_short_name.trim(),
+                product_name: item.product_name.trim(),
+                product_code: normalizeProductCode(item.product_code),
+                specification: item.specification.trim(),
+                image_url: null,
+                created_at: nowIso,
+                updated_at: nowIso,
+              }))
+            ),
           });
-        } else if (noteText) {
-          const parsedExisting = normalizeStNewProductStatusRow(existingRow);
-          const { steps } = extractEncodedStepsFromNotes(
-            typeof existingRow.notes === 'string' ? existingRow.notes : null
-          );
-          const finalNotes =
-            supportsNativeStageColumns === false ||
-            supportsNativeSigningColumns === false ||
-            steps
-              ? encodeStepsIntoNotes(noteText, parsedExisting)
-              : noteText;
-          await overtimeSupabase.request<void>(
-            `st_new_product_status?id=eq.${encodeURIComponent(parsedExisting.id)}`,
-            {
-              method: 'PATCH',
-              body: JSON.stringify({ notes: finalNotes, updated_at: nowIso }),
-            }
-          );
+          if (Array.isArray(insRows)) {
+            savedChunk.push(...insRows.map(normalizeStProductRow));
+          }
         }
-      }
 
-      if (missingStatusPayloads.length > 0) {
-        try {
-          await overtimeSupabase.request<Record<string, unknown>[]>(
-            'st_new_product_status',
-            {
-              method: 'POST',
-              body: JSON.stringify(missingStatusPayloads),
-            }
-          );
-        } catch (err) {
-          if (isMissingWorkflowColumnError(err)) {
-            supportsNativeTwoStepColumns = false;
-            supportsNativeSigningColumns = false;
-            const legacyPayloads = missingStatusPayloads.map((p) => ({
-              product_id: p.product_id,
-              has_process: false,
-              process_created_at: null,
-              has_unit_price: false,
-              unit_price: null,
-              currency: 'VND',
-              price_created_at: null,
-              price_applied_at: null,
-              notes: p.notes ?? null,
-              updated_at: nowIso,
-            }));
-            await overtimeSupabase.request<Record<string, unknown>[]>(
-              'st_new_product_status',
-              {
-                method: 'POST',
-                body: JSON.stringify(legacyPayloads),
-              }
-            );
-          } else {
-            throw err;
+        if (chunkUpdates.length > 0) {
+          const updRows = await overtimeSupabase.request<
+            Record<string, unknown>[]
+          >('st_products?on_conflict=id&select=*', {
+            method: 'POST',
+            headers: {
+              Prefer: 'resolution=merge-duplicates,return=representation',
+            },
+            body: JSON.stringify(
+              chunkUpdates.map((item) => ({
+                id: item.existing_id,
+                line_name: item.line_name.trim(),
+                customer_short_name: item.customer_short_name.trim(),
+                product_name: item.product_name.trim(),
+                product_code: normalizeProductCode(item.product_code),
+                specification: item.specification.trim(),
+                image_url: item.existing_image_url,
+                created_at: item.existing_created_at,
+                updated_at: nowIso,
+              }))
+            ),
+          });
+          if (Array.isArray(updRows)) {
+            savedChunk.push(...updRows.map(normalizeStProductRow));
           }
         }
       }
-    }
-  }
 
-  // 2. Batch upsert overwritten products on PK id
-  for (const chunk of chunkArray(input.rowsToUpdate, 50)) {
-    if (chunk.length === 0) continue;
-    const payload = chunk.map((item) => ({
-      id: item.existing_id,
-      line_name: item.line_name.trim(),
-      customer_short_name: item.customer_short_name.trim(),
-      product_name: item.product_name.trim(),
-      product_code: item.product_code.trim(),
-      specification: item.specification.trim(),
-      image_url: item.existing_image_url,
-      created_at: item.existing_created_at,
-      updated_at: nowIso,
-    }));
-
-    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-      'st_products?on_conflict=id&select=*',
-      {
-        method: 'POST',
-        headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-        body: JSON.stringify(payload),
-      }
-    );
-
-    const updatedChunk = Array.isArray(rows)
-      ? rows.map(normalizeStProductRow)
-      : [];
-    updatedProducts.push(...updatedChunk);
-
-    // Sync non-empty notes onto linked st_new_product_status if provided
-    const notesTargets = chunk.filter((item) => item.notes.trim());
-    if (notesTargets.length > 0) {
-      const targetIds = notesTargets
-        .map((item) => encodeURIComponent(item.existing_id))
-        .join(',');
-      const statusRows = await overtimeSupabase
-        .request<Record<string, unknown>[]>(
-          `st_new_product_status?product_id=in.(${targetIds})&select=*`
-        )
-        .catch(() => []);
-      const statusMap = new Map<string, Record<string, unknown>>();
-      if (Array.isArray(statusRows)) {
-        statusRows.forEach((r) => {
-          if (r.product_id) statusMap.set(String(r.product_id), r);
-        });
-      }
-
-      for (const item of notesTargets) {
-        const cleanNote = item.notes.trim();
-        const existingStatus = statusMap.get(item.existing_id);
-        if (existingStatus) {
-          const parsedStatus = normalizeStNewProductStatusRow(existingStatus);
-          const { steps } = extractEncodedStepsFromNotes(
-            typeof existingStatus.notes === 'string' ? existingStatus.notes : null
-          );
-          const finalNotes =
-            supportsNativeStageColumns === false ||
-            supportsNativeSigningColumns === false ||
-            steps
-              ? encodeStepsIntoNotes(cleanNote, parsedStatus)
-              : cleanNote;
-          await overtimeSupabase.request<void>(
-            `st_new_product_status?id=eq.${encodeURIComponent(parsedStatus.id)}`,
-            {
-              method: 'PATCH',
-              body: JSON.stringify({ notes: finalNotes, updated_at: nowIso }),
-            }
-          );
+      for (const prod of savedChunk) {
+        if (existingIdsSet.has(prod.id)) {
+          updatedProducts.push(prod);
         } else {
-          await overtimeSupabase.request<void>('st_new_product_status', {
-            method: 'POST',
-            body: JSON.stringify({
-              product_id: item.existing_id,
-              has_process: false,
-              process_created_at: null,
-              has_unit_price: false,
-              unit_price: null,
-              currency: 'VND',
-              price_created_at: null,
-              price_applied_at: null,
-              notes: cleanNote,
-              updated_at: nowIso,
-            }),
-          });
+          insertedProducts.push(prod);
         }
       }
+
+      await syncStNewProductStatusForImportedProducts(
+        savedChunk,
+        notesByCode,
+        nowIso,
+        { onlyUpdateNotesForExisting: true }
+      );
     }
   }
 
