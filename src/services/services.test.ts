@@ -1718,5 +1718,198 @@ test('upsertStPriceAdjustments sanitizes 19 DB columns, preserves Smart Merge, a
   );
 });
 
+test('stWorkService SWR cache, selective column queries (no select=*), in-flight dedup, and mutation invalidation work cleanly', async (t) => {
+  stWorkService.invalidateStWorkCache('all');
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const getPaths: string[] = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+    stWorkService.invalidateStWorkCache('all');
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const parsedBody =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    if (method === 'GET') {
+      getPaths.push(path);
+      // Small async yield so Promise.all tests concurrent in-flight dedup
+      await new Promise((r) => setTimeout(r, 5));
+    }
+
+    if (method === 'GET' && path.startsWith('st_products')) {
+      return [
+        {
+          id: 'prod-swr-1',
+          line_name: 'S',
+          customer_short_name: 'KYOCERA',
+          product_name: 'Motor Coil SWR',
+          product_code: 'SWR-001',
+          specification: 'SPEC-SWR',
+          created_at: '2026-01-10T00:00:00Z',
+          updated_at: '2026-01-10T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    if (method === 'GET' && path.startsWith('st_new_product_status')) {
+      return [
+        {
+          id: 'st-swr-1',
+          product_id: 'prod-swr-1',
+          unit_price: 42.5,
+          price_applied_at: '2026-01-15',
+          price_created_at: '2026-01-12',
+          updated_at: '2026-01-15T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    if (method === 'GET' && path.startsWith('st_price_adjustments')) {
+      const baseRows = [
+        {
+          id: 'pa-2026-1',
+          report_month: 8,
+          report_year: 2026,
+          line: 'S',
+          customer: 'KYOCERA',
+          product_name: 'Motor Coil SWR',
+          product_code: 'SWR-001',
+          spec: 'SPEC-SWR',
+          version: 'A2',
+          version_num: 2,
+          change_category: 'Cải tiến ST',
+          change_content: 'SWR Optimization',
+          applied_date: '2026-08-20',
+          old_price: 42.5,
+          new_price: 38,
+          change_rate: -11.8,
+          registered_by: 'admin',
+          confirmed_date: null,
+          confirmed_by: null,
+          created_at: '2026-08-20T00:00:00Z',
+          updated_at: '2026-08-20T00:00:00Z',
+        },
+        {
+          id: 'pa-2025-1',
+          report_month: 11,
+          report_year: 2025,
+          line: 'S',
+          customer: 'KYOCERA',
+          product_name: 'Motor Coil SWR',
+          product_code: 'SWR-001',
+          spec: 'SPEC-SWR',
+          version: 'A2',
+          version_num: 2,
+          change_category: 'Thay đổi định kỳ',
+          change_content: 'Old year row',
+          applied_date: '2025-11-10',
+          old_price: 50,
+          new_price: 42.5,
+          change_rate: -17.6,
+          registered_by: 'admin',
+          confirmed_date: null,
+          confirmed_by: null,
+          created_at: '2025-11-10T00:00:00Z',
+          updated_at: '2025-11-10T00:00:00Z',
+        },
+      ];
+      return (
+        path.includes('report_year=eq.2026')
+          ? baseRows.filter((r) => r.report_year === 2026)
+          : baseRows
+      ) as unknown as T;
+    }
+
+    if (method === 'PATCH' && path.startsWith('st_products')) {
+      return [
+        {
+          id: 'prod-swr-1',
+          ...(parsedBody as Record<string, unknown>),
+          created_at: '2026-01-10T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    if (method === 'POST' && path.startsWith('st_price_adjustments')) {
+      const arr = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+      return arr.map((r, idx) => ({
+        id: `pa-saved-${idx}`,
+        ...r,
+        created_at: '2026-09-01T00:00:00Z',
+      })) as unknown as T;
+    }
+
+    return undefined as unknown as T;
+  }) as typeof originalRequest;
+
+  // 1. Concurrent calls dedup + selective columns (no select=*)
+  const [prodsA, prodsB, statuses, adjs2026A, adjs2026B] = await Promise.all([
+    stWorkService.fetchStProducts({ selectMode: 'summary' }),
+    stWorkService.fetchStProducts({ selectMode: 'summary' }),
+    stWorkService.fetchStNewProductStatuses({ selectMode: 'price_summary' }),
+    stWorkService.fetchStPriceAdjustments(2026),
+    stWorkService.fetchStPriceAdjustments(2026),
+  ]);
+
+  assert.equal(prodsA.length, 1);
+  assert.equal(prodsB.length, 1);
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].unit_price, 42.5);
+  assert.equal(adjs2026A.length, 1);
+  assert.equal(adjs2026B.length, 1);
+
+  // Deduplication: only 3 GET requests total instead of 5
+  assert.equal(getPaths.length, 3);
+  for (const p of getPaths) {
+    assert.equal(p.includes('select=*'), false);
+  }
+  const adjPath = getPaths.find((p) => p.startsWith('st_price_adjustments'));
+  assert.ok(adjPath?.includes('report_year=eq.2026'));
+
+  // 2. Synchronous SWR cache hydration
+  assert.equal(stWorkService.getCachedStProducts('summary')?.length, 1);
+  assert.equal(
+    stWorkService.getCachedStNewProductStatuses('price_summary')?.length,
+    1
+  );
+  assert.equal(stWorkService.getCachedStPriceAdjustments(2026)?.length, 1);
+
+  // 3. Mutation invalidates relevant cache scope cleanly
+  await stWorkService.upsertStPriceAdjustment({
+    product_code: 'SWR-001',
+    version: 'A3',
+    applied_date: '2026-09-01',
+    old_price: 38,
+    new_price: 35,
+  });
+  assert.equal(stWorkService.getCachedStPriceAdjustments(2026), null);
+  assert.equal(stWorkService.getCachedStProducts('summary')?.length, 1);
+
+  await stWorkService.updateStProduct('prod-swr-1', {
+    line_name: 'S',
+    customer_short_name: 'KYOCERA',
+    product_code: 'SWR-001',
+    product_name: 'Motor Coil SWR Updated',
+    specification: 'SPEC-SWR',
+  });
+  assert.equal(stWorkService.getCachedStProducts('summary'), null);
+
+  // 4. Fetching ALL years allows synchronous slicing for single year
+  await stWorkService.fetchStPriceAdjustments();
+  assert.equal(stWorkService.getCachedStPriceAdjustments(null)?.length, 2);
+  assert.equal(stWorkService.getCachedStPriceAdjustments(2025)?.length, 1);
+  assert.equal(stWorkService.getCachedStPriceAdjustments(2026)?.length, 1);
+
+  await stWorkService.deleteStPriceAdjustment('pa-2026-1');
+  assert.equal(stWorkService.getCachedStPriceAdjustments(null), null);
+  assert.equal(stWorkService.getCachedStPriceAdjustments(2026), null);
+});
+
+
 
 

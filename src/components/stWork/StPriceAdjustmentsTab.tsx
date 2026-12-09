@@ -36,6 +36,10 @@ import {
   fetchStPriceAdjustmentCategories,
   fetchStPriceAdjustments,
   fetchStProducts,
+  getCachedStNewProductStatuses,
+  getCachedStPriceAdjustmentCategories,
+  getCachedStPriceAdjustments,
+  getCachedStProducts,
   saveStPriceAdjustmentCategories,
   StPriceAdjustment,
   upsertStPriceAdjustment,
@@ -84,9 +88,106 @@ import { StPriceAdjustmentCategoryManagerModal } from './StPriceAdjustmentCatego
 import { StPriceAdjustmentDetailDrawer } from './StPriceAdjustmentDetailDrawer';
 import { StPriceAdjustmentImportModal } from './StPriceAdjustmentImportModal';
 
+function parseYearFilterValue(yearFilter: string): number | undefined {
+  if (!yearFilter || yearFilter === 'ALL') return undefined;
+  const parsed = Number(yearFilter);
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined;
+}
+
+function filterAdjustmentRowsByYear(
+  rows: ReadonlyArray<StPriceAdjustment>,
+  yearFilter: string
+): StPriceAdjustment[] {
+  const yearNum = parseYearFilterValue(yearFilter);
+  if (yearNum === undefined) return [...rows];
+  return rows.filter((r) => r.report_year === yearNum);
+}
+
+function haveAdjustmentRowsChanged(
+  prev: ReadonlyArray<StPriceAdjustment>,
+  next: ReadonlyArray<StPriceAdjustment>
+): boolean {
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.updated_at !== b.updated_at ||
+      a.product_code !== b.product_code ||
+      a.version !== b.version ||
+      a.change_category !== b.change_category ||
+      a.change_content !== b.change_content ||
+      a.applied_date !== b.applied_date ||
+      a.old_price !== b.old_price ||
+      a.new_price !== b.new_price
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function haveProductRowsChanged(
+  prev: ReadonlyArray<StProduct>,
+  next: ReadonlyArray<StProduct>
+): boolean {
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.product_code !== b.product_code ||
+      a.updated_at !== b.updated_at ||
+      a.line_name !== b.line_name ||
+      a.customer_short_name !== b.customer_short_name ||
+      a.product_name !== b.product_name ||
+      a.specification !== b.specification
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function haveStatusRowsChanged(
+  prev: ReadonlyArray<StNewProductStatus>,
+  next: ReadonlyArray<StNewProductStatus>
+): boolean {
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (
+      a.id !== b.id ||
+      a.product_id !== b.product_id ||
+      a.unit_price !== b.unit_price ||
+      a.updated_at !== b.updated_at ||
+      a.st_date !== b.st_date ||
+      a.price_applied_at !== b.price_applied_at
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function haveCategoriesChanged(
+  prev: ReadonlyArray<string>,
+  next: ReadonlyArray<string>
+): boolean {
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i] !== next[i]) return true;
+  }
+  return false;
+}
+
 export interface StPriceAdjustmentsTabProps {
   products?: StProduct[];
   newProductStatuses?: StNewProductStatus[];
+  initialPriceAdjustments?: StPriceAdjustment[];
   categories?: string[];
   isCatalogLoading?: boolean;
   currentUserName?: string | null;
@@ -115,6 +216,7 @@ interface InlineCategoryMenuState {
 export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   products: propProducts,
   newProductStatuses: propStatuses,
+  initialPriceAdjustments: propAdjustments,
   categories: propCategories,
   isCatalogLoading: propIsCatalogLoading = false,
   currentUserName = null,
@@ -124,102 +226,6 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   onNavigateToCatalog,
   onShowToast,
 }) => {
-  const [catalogProducts, setCatalogProducts] = useState<StProduct[]>(
-    () => propProducts ?? []
-  );
-  const [catalogStatuses, setCatalogStatuses] = useState<StNewProductStatus[]>(
-    () => propStatuses ?? []
-  );
-  const [isFetchingCatalog, setIsFetchingCatalog] = useState<boolean>(
-    () => (propProducts ? propIsCatalogLoading : true)
-  );
-  const [catalogFetchError, setCatalogFetchError] = useState<string | null>(
-    null
-  );
-
-  // Dữ liệu thật bảng st_price_adjustments (từ Supabase hoặc fallback localStorage)
-  const [rawAdjustments, setRawAdjustments] = useState<StPriceAdjustment[]>([]);
-  const [configuredCategories, setConfiguredCategories] = useState<string[]>(
-    () => propCategories ?? [...ST_PRICE_ADJUSTMENT_CATEGORIES]
-  );
-  const [isLoadingAdjustments, setIsLoadingAdjustments] =
-    useState<boolean>(true);
-  const [adjustmentsFetchError, setAdjustmentsFetchError] = useState<
-    string | null
-  >(null);
-
-  // Đồng bộ khi dữ liệu Danh mục hoặc Hạng mục từ Workspace cập nhật qua Realtime
-  useEffect(() => {
-    if (propProducts) {
-      setCatalogProducts(propProducts);
-    }
-  }, [propProducts]);
-
-  useEffect(() => {
-    if (propStatuses) {
-      setCatalogStatuses(propStatuses);
-    }
-  }, [propStatuses]);
-
-  useEffect(() => {
-    if (propCategories && propCategories.length > 0) {
-      setConfiguredCategories(propCategories);
-    }
-  }, [propCategories]);
-
-  const loadCatalogMasterData = useCallback(async () => {
-    setIsFetchingCatalog(true);
-    setCatalogFetchError(null);
-    try {
-      const [fetchedProducts, fetchedStatuses] = await Promise.all([
-        fetchStProducts(),
-        fetchStNewProductStatuses(),
-      ]);
-      setCatalogProducts(fetchedProducts);
-      setCatalogStatuses(fetchedStatuses);
-    } catch (err) {
-      setCatalogFetchError(getFriendlyErrorMessage(err));
-    } finally {
-      setIsFetchingCatalog(false);
-    }
-  }, []);
-
-  const loadAdjustmentsData = useCallback(async (silent: boolean = false) => {
-    if (!silent) {
-      setIsLoadingAdjustments(true);
-    }
-    setAdjustmentsFetchError(null);
-    try {
-      const [rows, cats] = await Promise.all([
-        fetchStPriceAdjustments(),
-        propCategories ? Promise.resolve(propCategories) : fetchStPriceAdjustmentCategories(),
-      ]);
-      setRawAdjustments(rows);
-      if (!propCategories && cats.length > 0) {
-        setConfiguredCategories(cats);
-      }
-    } catch (err) {
-      setAdjustmentsFetchError(getFriendlyErrorMessage(err));
-    } finally {
-      if (!silent) {
-        setIsLoadingAdjustments(false);
-      }
-    }
-  }, [propCategories]);
-
-  // Tải đồng thời Danh mục sản phẩm & dữ liệu Điều chỉnh đơn giá khi mở tab
-  useEffect(() => {
-    void loadCatalogMasterData();
-    void loadAdjustmentsData(false);
-  }, [loadCatalogMasterData, loadAdjustmentsData]);
-
-  // Đồng bộ Realtime khi bảng st_price_adjustments thay đổi
-  useEffect(() => {
-    if (realtimeTick > 0) {
-      void loadAdjustmentsData(true);
-    }
-  }, [realtimeTick, loadAdjustmentsData]);
-
   const [viewMode, setViewMode] =
     useState<StPriceAdjustmentViewMode>('detail');
 
@@ -237,6 +243,227 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [trendFilter, setTrendFilter] =
     useState<StPriceAdjustmentTrendFilter>('ALL');
+
+  const initialYearNum = useMemo(
+    () => parseYearFilterValue(yearFilter),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  // Hydrate tức thì 0ms từ SWR Cache hoặc props đã có trong Workspace (không bật spinner che bảng nếu đã có cache/props)
+  const [catalogProducts, setCatalogProducts] = useState<StProduct[]>(() => {
+    if (propProducts && propProducts.length > 0) return propProducts;
+    return getCachedStProducts('summary') ?? [];
+  });
+  const [catalogStatuses, setCatalogStatuses] = useState<StNewProductStatus[]>(
+    () => {
+      if (propStatuses && propStatuses.length > 0) return propStatuses;
+      return getCachedStNewProductStatuses('price_summary') ?? [];
+    }
+  );
+  const [isFetchingCatalog, setIsFetchingCatalog] = useState<boolean>(() => {
+    const hasProps = Boolean(propProducts && propProducts.length > 0);
+    const hasCache = getCachedStProducts('summary') !== null;
+    if (hasProps || hasCache) return false;
+    if (propProducts !== undefined && !propIsCatalogLoading) return false;
+    return true;
+  });
+  const [catalogFetchError, setCatalogFetchError] = useState<string | null>(
+    null
+  );
+
+  // Dữ liệu thật bảng st_price_adjustments: hiển thị ngay từ SWR Cache / props
+  const [rawAdjustments, setRawAdjustments] = useState<StPriceAdjustment[]>(
+    () => {
+      const cached = getCachedStPriceAdjustments(initialYearNum);
+      if (cached !== null) return cached;
+      if (propAdjustments && propAdjustments.length > 0) {
+        return filterAdjustmentRowsByYear(propAdjustments, yearFilter);
+      }
+      return [];
+    }
+  );
+  const [configuredCategories, setConfiguredCategories] = useState<string[]>(
+    () => {
+      if (propCategories && propCategories.length > 0) return propCategories;
+      const cachedCats = getCachedStPriceAdjustmentCategories();
+      return cachedCats.length > 0
+        ? cachedCats
+        : [...ST_PRICE_ADJUSTMENT_CATEGORIES];
+    }
+  );
+  const [isLoadingAdjustments, setIsLoadingAdjustments] = useState<boolean>(
+    () => {
+      const hasCached = getCachedStPriceAdjustments(initialYearNum) !== null;
+      const hasProps = Boolean(propAdjustments && propAdjustments.length > 0);
+      if (hasCached || hasProps) return false;
+      if (propAdjustments !== undefined && !propIsCatalogLoading) return false;
+      return true;
+    }
+  );
+  const [adjustmentsFetchError, setAdjustmentsFetchError] = useState<
+    string | null
+  >(null);
+
+  const syncRequestSeqRef = useRef<number>(0);
+
+  // Đồng bộ khi dữ liệu Danh mục / Hạng mục / Điều chỉnh từ Workspace cập nhật qua Realtime hoặc Snapshot
+  useEffect(() => {
+    if (propProducts && (propProducts.length > 0 || !propIsCatalogLoading)) {
+      setCatalogProducts((prev) =>
+        haveProductRowsChanged(prev, propProducts) ? propProducts : prev
+      );
+      setIsFetchingCatalog(false);
+    }
+  }, [propProducts, propIsCatalogLoading]);
+
+  useEffect(() => {
+    if (propStatuses && (propStatuses.length > 0 || !propIsCatalogLoading)) {
+      setCatalogStatuses((prev) =>
+        haveStatusRowsChanged(prev, propStatuses) ? propStatuses : prev
+      );
+    }
+  }, [propStatuses, propIsCatalogLoading]);
+
+  useEffect(() => {
+    if (propCategories && propCategories.length > 0) {
+      setConfiguredCategories((prev) =>
+        haveCategoriesChanged(prev, propCategories) ? propCategories : prev
+      );
+    }
+  }, [propCategories]);
+
+  useEffect(() => {
+    if (!propAdjustments) return;
+    if (propAdjustments.length === 0 && propIsCatalogLoading) return;
+    const filteredForSelectedYear = filterAdjustmentRowsByYear(
+      propAdjustments,
+      yearFilter
+    );
+    setRawAdjustments((prev) =>
+      haveAdjustmentRowsChanged(prev, filteredForSelectedYear)
+        ? sortStPriceAdjustmentsDesc(filteredForSelectedYear)
+        : prev
+    );
+    setIsLoadingAdjustments(false);
+  }, [propAdjustments, propIsCatalogLoading, yearFilter]);
+
+  const syncTabData = useCallback(
+    async (
+      targetYearFilter: string,
+      options?: { showSpinnerIfEmpty?: boolean }
+    ) => {
+      const reqId = ++syncRequestSeqRef.current;
+      const targetYear = parseYearFilterValue(targetYearFilter);
+      const cachedRows = getCachedStPriceAdjustments(targetYear);
+      const cachedProducts = getCachedStProducts('summary');
+
+      if (options?.showSpinnerIfEmpty) {
+        if (cachedRows === null && rawAdjustments.length === 0) {
+          setIsLoadingAdjustments(true);
+        }
+        if (cachedProducts === null && catalogProducts.length === 0) {
+          setIsFetchingCatalog(true);
+        }
+      }
+
+      setCatalogFetchError(null);
+      setAdjustmentsFetchError(null);
+
+      try {
+        const [
+          adjustmentsResult,
+          productsResult,
+          statusesResult,
+          categoriesResult,
+        ] = await Promise.all([
+          fetchStPriceAdjustments(targetYear)
+            .then((rows) => ({ ok: true as const, rows }))
+            .catch((err) => ({ ok: false as const, err })),
+          fetchStProducts({ selectMode: 'summary' })
+            .then((rows) => ({ ok: true as const, rows }))
+            .catch((err) => ({ ok: false as const, err })),
+          fetchStNewProductStatuses({ selectMode: 'price_summary' })
+            .then((rows) => ({ ok: true as const, rows }))
+            .catch((err) => ({ ok: false as const, err })),
+          propCategories && propCategories.length > 0
+            ? Promise.resolve({ ok: true as const, rows: propCategories })
+            : fetchStPriceAdjustmentCategories()
+                .then((rows) => ({ ok: true as const, rows }))
+                .catch((err) => ({ ok: false as const, err })),
+        ]);
+
+        if (syncRequestSeqRef.current !== reqId) return;
+
+        if (adjustmentsResult.ok) {
+          setRawAdjustments((prev) =>
+            haveAdjustmentRowsChanged(prev, adjustmentsResult.rows)
+              ? adjustmentsResult.rows
+              : prev
+          );
+        } else {
+          setAdjustmentsFetchError(
+            getFriendlyErrorMessage(adjustmentsResult.err)
+          );
+        }
+
+        if (productsResult.ok) {
+          setCatalogProducts((prev) =>
+            haveProductRowsChanged(prev, productsResult.rows)
+              ? productsResult.rows
+              : prev
+          );
+        } else {
+          setCatalogFetchError(getFriendlyErrorMessage(productsResult.err));
+        }
+
+        if (statusesResult.ok) {
+          setCatalogStatuses((prev) =>
+            haveStatusRowsChanged(prev, statusesResult.rows)
+              ? statusesResult.rows
+              : prev
+          );
+        } else if (productsResult.ok) {
+          setCatalogFetchError(getFriendlyErrorMessage(statusesResult.err));
+        }
+
+        if (categoriesResult.ok && categoriesResult.rows.length > 0) {
+          setConfiguredCategories((prev) =>
+            haveCategoriesChanged(prev, categoriesResult.rows)
+              ? categoriesResult.rows
+              : prev
+          );
+        }
+      } finally {
+        if (syncRequestSeqRef.current === reqId) {
+          setIsLoadingAdjustments(false);
+          setIsFetchingCatalog(false);
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [propCategories]
+  );
+
+  // Đồng bộ nền song song (Promise.all) khi mở tab hoặc chuyển Năm lọc
+  useEffect(() => {
+    const yearNum = parseYearFilterValue(yearFilter);
+    const cached = getCachedStPriceAdjustments(yearNum);
+    if (cached !== null) {
+      setRawAdjustments((prev) =>
+        haveAdjustmentRowsChanged(prev, cached) ? cached : prev
+      );
+      setIsLoadingAdjustments(false);
+    }
+    void syncTabData(yearFilter, { showSpinnerIfEmpty: false });
+  }, [yearFilter, syncTabData]);
+
+  // Đồng bộ Realtime âm thầm khi bảng st_price_adjustments thay đổi
+  useEffect(() => {
+    if (realtimeTick > 0) {
+      void syncTabData(yearFilter, { showSpinnerIfEmpty: false });
+    }
+  }, [realtimeTick, yearFilter, syncTabData]);
 
   // Pagination (for Detail mode)
   const [page, setPage] = useState<number>(1);
@@ -355,10 +582,15 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     }
   };
 
-  // 1. Chỉ mục Master Data từ Danh mục sản phẩm
+  // 1. Chỉ mục & productMap tra cứu nhanh từ Danh mục sản phẩm (chỉ dựng lại khi danh mục đổi)
   const catalogIndex = useMemo(
     () => buildCatalogLookupIndex(catalogProducts, catalogStatuses),
     [catalogProducts, catalogStatuses]
+  );
+
+  const productMap = useMemo(
+    () => catalogIndex.byExactCode,
+    [catalogIndex]
   );
 
   // 2. Chuyển đổi dữ liệu thật từ DB sang format hiển thị
@@ -379,10 +611,23 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     [enrichedRecords]
   );
 
-  const availableYears = useMemo(
-    () => extractUniqueAdjustmentYears(revisionRecords),
-    [revisionRecords]
-  );
+  const availableYears = useMemo(() => {
+    const yearSet = new Set<number>(
+      extractUniqueAdjustmentYears(revisionRecords)
+    );
+    if (propAdjustments) {
+      for (const row of propAdjustments) {
+        if (Number.isFinite(row.report_year) && row.report_year >= 2000) {
+          yearSet.add(row.report_year);
+        }
+      }
+    }
+    const selectedYr = parseYearFilterValue(yearFilter);
+    if (selectedYr !== undefined) {
+      yearSet.add(selectedYr);
+    }
+    return Array.from(yearSet).sort((a, b) => b - a);
+  }, [revisionRecords, propAdjustments, yearFilter]);
 
   const uniqueLines = useMemo(
     () => extractUniqueAdjustmentLines(revisionRecords),
@@ -440,30 +685,30 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     ]
   );
 
-  // Chế độ Ma trận 12 tháng bỏ qua bộ lọc Tháng & Tuần để hiển thị đủ 12 cột T01..T12 trong năm
-  const matrixSourceRecords = useMemo(
-    () =>
-      filterStPriceAdjustments(revisionRecords, {
-        searchQuery,
-        yearFilter,
-        monthFilter: 'ALL',
-        weekFilter: 'ALL',
-        fromDate: '',
-        toDate: '',
-        lineFilter,
-        customerFilter: 'ALL',
-        categoryFilter,
-        trendFilter,
-      }),
-    [
-      revisionRecords,
+  // Lazy Compute: Chỉ tính nguồn & ma trận 12 tháng khi người dùng thực sự chuyển sang chế độ `Ma trận năm (12 tháng)`
+  const matrixSourceRecords = useMemo(() => {
+    if (viewMode !== 'matrix') return [];
+    return filterStPriceAdjustments(revisionRecords, {
       searchQuery,
       yearFilter,
+      monthFilter: 'ALL',
+      weekFilter: 'ALL',
+      fromDate: '',
+      toDate: '',
       lineFilter,
+      customerFilter: 'ALL',
       categoryFilter,
       trendFilter,
-    ]
-  );
+    });
+  }, [
+    viewMode,
+    revisionRecords,
+    searchQuery,
+    yearFilter,
+    lineFilter,
+    categoryFilter,
+    trendFilter,
+  ]);
 
   const kpis = useMemo(
     () => computeStPriceAdjustmentKpis(filteredRecords),
@@ -478,16 +723,15 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     return availableYears[0] ?? 2026;
   }, [yearFilter, availableYears]);
 
-  // 5. Ma trận năm (12 tháng): kéo mốc gốc A1 từ Danh mục sản phẩm làm mốc khởi đầu + nối tiếp A2+
-  const matrixRows = useMemo(
-    () =>
-      buildAnnualPriceAdjustmentMatrix(
-        matrixSourceRecords,
-        effectiveMatrixYear,
-        catalogIndex
-      ),
-    [matrixSourceRecords, effectiveMatrixYear, catalogIndex]
-  );
+  // 5. Ma trận năm (12 tháng): chỉ tính khi viewMode === 'matrix'
+  const matrixRows = useMemo(() => {
+    if (viewMode !== 'matrix') return [];
+    return buildAnnualPriceAdjustmentMatrix(
+      matrixSourceRecords,
+      effectiveMatrixYear,
+      catalogIndex
+    );
+  }, [viewMode, matrixSourceRecords, effectiveMatrixYear, catalogIndex]);
 
   const { slice: paginatedRecords, meta: paginationMeta } = useMemo(
     () => paginateItems(filteredRecords, page, pageSize),
@@ -569,6 +813,31 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     }
   };
 
+  const emitWorkspaceAdjustmentsChanged = useCallback(
+    (
+      nextDisplayedRows: StPriceAdjustment[],
+      delta?: { upserted?: StPriceAdjustment[]; deletedId?: string }
+    ) => {
+      if (!onAdjustmentsChanged) return;
+      if (yearFilter === 'ALL' || !propAdjustments) {
+        onAdjustmentsChanged(nextDisplayedRows);
+        return;
+      }
+      const byId = new Map<string, StPriceAdjustment>();
+      for (const r of propAdjustments) {
+        if (delta?.deletedId && r.id === delta.deletedId) continue;
+        byId.set(r.id, r);
+      }
+      if (delta?.upserted) {
+        for (const r of delta.upserted) {
+          byId.set(r.id, r);
+        }
+      }
+      onAdjustmentsChanged(sortStPriceAdjustmentsDesc(Array.from(byId.values())));
+    },
+    [onAdjustmentsChanged, propAdjustments, yearFilter]
+  );
+
   const handleInlineUpdateRecord = async (
     item: EnrichedStPriceAdjustmentRecord,
     patch: { change_category?: string; change_content?: string },
@@ -606,7 +875,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         const next = sortStPriceAdjustmentsDesc(
           prev.map((r) => (r.id === saved.id ? saved : r))
         );
-        onAdjustmentsChanged?.(next);
+        emitWorkspaceAdjustmentsChanged(next, { upserted: [saved] });
         return next;
       });
       notifyUser(successMessage);
@@ -714,7 +983,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
             ? prev.map((r) => (r.id === saved.id ? saved : r))
             : [saved, ...prev]
         );
-        onAdjustmentsChanged?.(next);
+        emitWorkspaceAdjustmentsChanged(next, { upserted: [saved] });
         return next;
       });
 
@@ -757,7 +1026,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
       await deleteStPriceAdjustment(record.id);
       setRawAdjustments((prev) => {
         const next = prev.filter((r) => r.id !== record.id);
-        onAdjustmentsChanged?.(next);
+        emitWorkspaceAdjustmentsChanged(next, { deletedId: record.id });
         return next;
       });
       setDrawerState({ isOpen: false, mode: 'create', recordId: null });
@@ -779,15 +1048,17 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         byKey.set(`${r.product_code}::${r.version}`, r);
       }
       const next = sortStPriceAdjustmentsDesc(Array.from(byKey.values()));
-      onAdjustmentsChanged?.(next);
+      emitWorkspaceAdjustmentsChanged(next, { upserted: savedRows });
       return next;
     });
-    if (
+    const nextYearFilter =
       savedRows.length > 0 &&
       yearFilter !== 'ALL' &&
       !savedRows.some((r) => String(r.report_year) === yearFilter)
-    ) {
-      setYearFilter(String(savedRows[0].report_year));
+        ? String(savedRows[0].report_year)
+        : yearFilter;
+    if (nextYearFilter !== yearFilter) {
+      setYearFilter(nextYearFilter);
     }
     if (
       savedRows.length > 0 &&
@@ -806,7 +1077,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         savedRows.length
       )} bản ghi điều chỉnh đơn giá.`
     );
-    void loadAdjustmentsData(true);
+    void syncTabData(nextYearFilter, { showSpinnerIfEmpty: false });
   };
 
   const handleExportExcel = async () => {
@@ -887,9 +1158,25 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     [activeCategoryMenu, revisionRecords]
   );
 
+  const allExistingAdjustmentsForImport = useMemo(() => {
+    if (!isImportModalOpen) return rawAdjustments;
+    const cachedAll = getCachedStPriceAdjustments(null);
+    const baseSource = cachedAll ?? propAdjustments ?? rawAdjustments;
+    if (baseSource === rawAdjustments) return rawAdjustments;
+    const byKey = new Map<string, StPriceAdjustment>();
+    for (const r of baseSource) {
+      byKey.set(`${r.product_code}::${r.version}`, r);
+    }
+    for (const r of rawAdjustments) {
+      byKey.set(`${r.product_code}::${r.version}`, r);
+    }
+    return sortStPriceAdjustmentsDesc(Array.from(byKey.values()));
+  }, [isImportModalOpen, propAdjustments, rawAdjustments]);
+
   return (
     <div
       data-testid="st-price-adjustments-tab"
+      data-catalog-map-size={productMap.size}
       className="flex-1 min-h-0 flex flex-col font-sans overflow-hidden gap-2"
     >
       {/* HÀNG 1 (TRÊN CÙNG): Thanh chuyển đổi chế độ xem */}
@@ -915,7 +1202,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
             id: 'matrix',
             label: 'Ma trận năm (12 tháng)',
             icon: <LayoutGrid className="w-3.5 h-3.5" />,
-            count: matrixRows.length,
+            count: viewMode === 'matrix' ? matrixRows.length : undefined,
             testId: 'st-pa-mode-matrix',
           },
         ]}
@@ -1382,8 +1669,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
             <button
               type="button"
               onClick={() => {
-                void loadCatalogMasterData();
-                void loadAdjustmentsData(false);
+                void syncTabData(yearFilter, { showSpinnerIfEmpty: true });
               }}
               className="h-8 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#14539E] cursor-pointer inline-flex items-center gap-1.5"
             >
@@ -2101,7 +2387,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         isOpen={isImportModalOpen}
         products={catalogProducts}
         newProductStatuses={catalogStatuses}
-        existingAdjustments={rawAdjustments}
+        existingAdjustments={allExistingAdjustmentsForImport}
         categories={categoryOptions}
         currentUserName={currentUserName}
         onClose={() => setIsImportModalOpen(false)}

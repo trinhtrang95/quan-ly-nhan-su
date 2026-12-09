@@ -473,6 +473,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
           <StPriceAdjustmentsTab
             products={products}
             newProductStatuses={newProductStatuses}
+            initialPriceAdjustments={priceAdjustments}
             categories={priceAdjustmentCategories}
             isCatalogLoading={isLoading}
             currentUserName={
