@@ -13,6 +13,7 @@ import {
 
 export interface StandardTableFooterProps {
   summaryItems?: React.ReactNode;
+  extraLeftControls?: React.ReactNode;
   totalItems: number;
   currentPage: number;
   pageSize: number;
@@ -24,6 +25,7 @@ export interface StandardTableFooterProps {
 
 export const StandardTableFooter: React.FC<StandardTableFooterProps> = ({
   summaryItems,
+  extraLeftControls,
   totalItems,
   currentPage,
   pageSize,
@@ -35,7 +37,7 @@ export const StandardTableFooter: React.FC<StandardTableFooterProps> = ({
   const meta = computePagination({ totalItems, currentPage, pageSize });
 
   return (
-    <div data-testid={dataTestId} className="shrink-0">
+    <div data-testid={dataTestId} className="shrink-0 relative z-30">
       {summaryItems && (
         <div className="bg-slate-50/90 border-t border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 flex flex-wrap items-center justify-between gap-2">
           {summaryItems}
@@ -43,8 +45,8 @@ export const StandardTableFooter: React.FC<StandardTableFooterProps> = ({
       )}
 
       <div className="h-9 px-3 bg-white border-t border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-600">
-        {/* Left: Range + Page Size Selector */}
-        <div className="flex items-center gap-2.5 min-w-0">
+        {/* Left: Range + Page Size Selector + Optional Extra Controls */}
+        <div className="flex items-center gap-2 min-w-0">
           <span className="font-mono tabular-nums whitespace-nowrap">
             {meta.fromItem}–{meta.toItem} / Tổng:{' '}
             <strong className="text-slate-900">
@@ -65,6 +67,8 @@ export const StandardTableFooter: React.FC<StandardTableFooterProps> = ({
               </option>
             ))}
           </select>
+
+          {extraLeftControls}
         </div>
 
         {/* Right: First / Prev / Page / Next / Last */}

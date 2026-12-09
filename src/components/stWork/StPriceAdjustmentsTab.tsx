@@ -3,7 +3,8 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
-  CalendarRange,
+  Check,
+  ChevronDown,
   Columns3,
   Download,
   FileSpreadsheet,
@@ -17,6 +18,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Settings,
   Upload,
   X,
 } from 'lucide-react';
@@ -26,6 +28,7 @@ import {
 } from '../../utils/errorAndSecurityService';
 import { paginateItems } from '../../utils/paginationLogic';
 import { useConfiguredPageSize } from '../../hooks/useConfiguredPageSize';
+import { emitSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { StNewProductStatus, StProduct } from '../../utils/stWorkLogic';
 import {
   deleteStPriceAdjustment,
@@ -33,6 +36,7 @@ import {
   fetchStPriceAdjustmentCategories,
   fetchStPriceAdjustments,
   fetchStProducts,
+  saveStPriceAdjustmentCategories,
   StPriceAdjustment,
   upsertStPriceAdjustment,
   UpsertStPriceAdjustmentInput,
@@ -47,7 +51,6 @@ import {
   computeStPriceAdjustmentKpis,
   enrichAdjustmentsWithCatalog,
   EnrichedStPriceAdjustmentRecord,
-  extractUniqueAdjustmentCustomers,
   extractUniqueAdjustmentLines,
   extractUniqueAdjustmentYears,
   filterAdjustmentsForDetailAndKpi,
@@ -57,15 +60,18 @@ import {
   formatAdjustmentMonthNumber,
   formatAdjustmentPercentVN,
   getDefaultDetailColumnVisibility,
+  getWeekOfMonthFromIsoDate,
   loadSavedDetailColumnVisibility,
   mapStPriceAdjustmentToRecord,
   mergePriceAdjustmentCategoryOptions,
   saveDetailColumnVisibility,
   sortStPriceAdjustmentsDesc,
   ST_PRICE_ADJUSTMENT_CATEGORIES,
+  ST_PRICE_ADJUSTMENT_STANDARD_LINES,
   StPriceAdjustmentRecord,
   StPriceAdjustmentTrendFilter,
   StPriceAdjustmentViewMode,
+  StPriceAdjustmentWeekFilter,
   TOGGLEABLE_DETAIL_COLUMNS,
   ToggleableDetailColumnKey,
 } from '../../utils/stPriceAdjustmentsLogic';
@@ -74,6 +80,7 @@ import {
   PRIMARY_ADD_BTN_CLASS,
 } from '../common/DataTableCardShell';
 import { ViewModeSwitcherBar } from '../common/ViewModeSwitcherBar';
+import { StPriceAdjustmentCategoryManagerModal } from './StPriceAdjustmentCategoryManagerModal';
 import { StPriceAdjustmentDetailDrawer } from './StPriceAdjustmentDetailDrawer';
 import { StPriceAdjustmentImportModal } from './StPriceAdjustmentImportModal';
 
@@ -85,6 +92,7 @@ export interface StPriceAdjustmentsTabProps {
   currentUserName?: string | null;
   realtimeTick?: number;
   onAdjustmentsChanged?: (rows: StPriceAdjustment[]) => void;
+  onCategoriesChanged?: (categories: string[]) => void;
   onNavigateToCatalog?: () => void;
   onShowToast?: (message: string) => void;
 }
@@ -96,6 +104,14 @@ interface MatrixHoverTooltipState {
   placement: 'top' | 'bottom';
 }
 
+interface InlineCategoryMenuState {
+  recordId: string;
+  x: number;
+  y: number;
+  placement: 'top' | 'bottom';
+  minWidth: number;
+}
+
 export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   products: propProducts,
   newProductStatuses: propStatuses,
@@ -104,6 +120,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   currentUserName = null,
   realtimeTick = 0,
   onAdjustmentsChanged,
+  onCategoriesChanged,
   onNavigateToCatalog,
   onShowToast,
 }) => {
@@ -206,16 +223,17 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   const [viewMode, setViewMode] =
     useState<StPriceAdjustmentViewMode>('detail');
 
-  // Filter states
+  // Filter states (7-component standard bar; Year & Month default to current calendar period)
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [yearFilter, setYearFilter] = useState<string>(() =>
     String(new Date().getFullYear())
   );
-  const [monthFilter, setMonthFilter] = useState<string>('ALL');
-  const [fromDate, setFromDate] = useState<string>('');
-  const [toDate, setToDate] = useState<string>('');
+  const [monthFilter, setMonthFilter] = useState<string>(() =>
+    String(new Date().getMonth() + 1)
+  );
+  const [weekFilter, setWeekFilter] =
+    useState<StPriceAdjustmentWeekFilter>('ALL');
   const [lineFilter, setLineFilter] = useState<string>('ALL');
-  const [customerFilter, setCustomerFilter] = useState<string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [trendFilter, setTrendFilter] =
     useState<StPriceAdjustmentTrendFilter>('ALL');
@@ -224,12 +242,29 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useConfiguredPageSize();
 
-  // Column visibility picker (persisted in localStorage)
+  // Column visibility picker (persisted in localStorage, drop-up in footer)
   const [columnVisibility, setColumnVisibility] = useState<
     Record<ToggleableDetailColumnKey, boolean>
   >(() => loadSavedDetailColumnVisibility());
   const [isColumnPickerOpen, setIsColumnPickerOpen] = useState<boolean>(false);
   const columnPickerRef = useRef<HTMLDivElement | null>(null);
+
+  // Category Manager Modal + Inline editing states
+  const [isCategoryManagerOpen, setIsCategoryManagerOpen] =
+    useState<boolean>(false);
+  const [activeCategoryMenu, setActiveCategoryMenu] =
+    useState<InlineCategoryMenuState | null>(null);
+  const categoryMenuRef = useRef<HTMLDivElement | null>(null);
+  const [editingContent, setEditingContent] = useState<{
+    recordId: string;
+    draft: string;
+    original: string;
+  } | null>(null);
+  const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isCommittingContentRef = useRef<boolean>(false);
+  const [savingInlineRowId, setSavingInlineRowId] = useState<string | null>(
+    null
+  );
 
   // Shared Detail Drawer state for Create & Edit
   const [drawerState, setDrawerState] = useState<{
@@ -272,6 +307,48 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     };
   }, [isColumnPickerOpen]);
 
+  useEffect(() => {
+    if (!activeCategoryMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        categoryMenuRef.current &&
+        !categoryMenuRef.current.contains(target)
+      ) {
+        setActiveCategoryMenu(null);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActiveCategoryMenu(null);
+      }
+    };
+    const handleScrollClose = (e: Event) => {
+      if (
+        categoryMenuRef.current &&
+        categoryMenuRef.current.contains(e.target as Node)
+      ) {
+        return;
+      }
+      setActiveCategoryMenu(null);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEscape);
+    window.addEventListener('scroll', handleScrollClose, true);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEscape);
+      window.removeEventListener('scroll', handleScrollClose, true);
+    };
+  }, [activeCategoryMenu]);
+
+  useEffect(() => {
+    if (!editingContent || !inlineTextareaRef.current) return;
+    const el = inlineTextareaRef.current;
+    el.style.height = 'auto';
+    el.style.height = `${Math.max(40, el.scrollHeight)}px`;
+  }, [editingContent?.recordId, editingContent?.draft]);
+
   const notifyUser = (message: string) => {
     if (onShowToast) {
       onShowToast(message);
@@ -312,10 +389,21 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     [revisionRecords]
   );
 
-  const uniqueCustomers = useMemo(
-    () => extractUniqueAdjustmentCustomers(revisionRecords),
-    [revisionRecords]
-  );
+  const lineFilterOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const ln of ST_PRICE_ADJUSTMENT_STANDARD_LINES) {
+      seen.add(ln.toUpperCase());
+      list.push(ln);
+    }
+    for (const ln of uniqueLines) {
+      if (!seen.has(ln.toUpperCase())) {
+        seen.add(ln.toUpperCase());
+        list.push(ln);
+      }
+    }
+    return list;
+  }, [uniqueLines]);
 
   const categoryOptions = useMemo(
     () =>
@@ -332,10 +420,11 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         searchQuery,
         yearFilter,
         monthFilter,
-        fromDate,
-        toDate,
+        weekFilter,
+        fromDate: '',
+        toDate: '',
         lineFilter,
-        customerFilter,
+        customerFilter: 'ALL',
         categoryFilter,
         trendFilter,
       }),
@@ -344,10 +433,33 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
       searchQuery,
       yearFilter,
       monthFilter,
-      fromDate,
-      toDate,
+      weekFilter,
       lineFilter,
-      customerFilter,
+      categoryFilter,
+      trendFilter,
+    ]
+  );
+
+  // Chế độ Ma trận 12 tháng bỏ qua bộ lọc Tháng & Tuần để hiển thị đủ 12 cột T01..T12 trong năm
+  const matrixSourceRecords = useMemo(
+    () =>
+      filterStPriceAdjustments(revisionRecords, {
+        searchQuery,
+        yearFilter,
+        monthFilter: 'ALL',
+        weekFilter: 'ALL',
+        fromDate: '',
+        toDate: '',
+        lineFilter,
+        customerFilter: 'ALL',
+        categoryFilter,
+        trendFilter,
+      }),
+    [
+      revisionRecords,
+      searchQuery,
+      yearFilter,
+      lineFilter,
       categoryFilter,
       trendFilter,
     ]
@@ -370,11 +482,11 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   const matrixRows = useMemo(
     () =>
       buildAnnualPriceAdjustmentMatrix(
-        filteredRecords,
+        matrixSourceRecords,
         effectiveMatrixYear,
         catalogIndex
       ),
-    [filteredRecords, effectiveMatrixYear, catalogIndex]
+    [matrixSourceRecords, effectiveMatrixYear, catalogIndex]
   );
 
   const { slice: paginatedRecords, meta: paginationMeta } = useMemo(
@@ -405,9 +517,12 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   };
 
   const handleShowAllColumns = () => {
-    const defaults = getDefaultDetailColumnVisibility();
-    setColumnVisibility(defaults);
-    saveDetailColumnVisibility(defaults);
+    const next = getDefaultDetailColumnVisibility();
+    for (const col of TOGGLEABLE_DETAIL_COLUMNS) {
+      next[col.key] = true;
+    }
+    setColumnVisibility(next);
+    saveDetailColumnVisibility(next);
   };
 
   const handleOpenCreateDrawer = () => {
@@ -425,6 +540,8 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   };
 
   const handleOpenEditRecord = (recordId: string) => {
+    setActiveCategoryMenu(null);
+    setEditingContent(null);
     setDrawerState({
       isOpen: true,
       mode: 'edit',
@@ -452,6 +569,136 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     }
   };
 
+  const handleInlineUpdateRecord = async (
+    item: EnrichedStPriceAdjustmentRecord,
+    patch: { change_category?: string; change_content?: string },
+    successMessage: string
+  ) => {
+    const rawRow = rawAdjustments.find((r) => r.id === item.id);
+    setSavingInlineRowId(item.id);
+    try {
+      const saved = await upsertStPriceAdjustment(
+        {
+          id: item.id,
+          line: rawRow?.line ?? item.line,
+          customer: rawRow?.customer ?? item.customer,
+          product_name: rawRow?.product_name ?? item.productName,
+          product_code: rawRow?.product_code ?? item.productCode,
+          spec: rawRow?.spec ?? item.spec,
+          version: rawRow?.version ?? item.version,
+          change_category:
+            patch.change_category ?? rawRow?.change_category ?? item.category,
+          change_content:
+            patch.change_content ??
+            rawRow?.change_content ??
+            item.changeContent,
+          applied_date: rawRow?.applied_date ?? item.appliedDate,
+          old_price: rawRow?.old_price ?? item.oldPrice,
+          new_price: rawRow?.new_price ?? item.newPrice,
+          registered_by: rawRow?.registered_by ?? null,
+          confirmed_date: rawRow?.confirmed_date ?? null,
+          confirmed_by: rawRow?.confirmed_by ?? null,
+        },
+        { allowPendingPrice: true }
+      );
+
+      setRawAdjustments((prev) => {
+        const next = sortStPriceAdjustmentsDesc(
+          prev.map((r) => (r.id === saved.id ? saved : r))
+        );
+        onAdjustmentsChanged?.(next);
+        return next;
+      });
+      notifyUser(successMessage);
+    } catch (err) {
+      notifyUser(getFriendlyErrorMessage(err));
+    } finally {
+      setSavingInlineRowId(null);
+    }
+  };
+
+  const handleOpenCategoryMenu = (
+    el: HTMLElement,
+    recordId: string
+  ) => {
+    if (activeCategoryMenu?.recordId === recordId) {
+      setActiveCategoryMenu(null);
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const placement: 'top' | 'bottom' = spaceBelow < 260 ? 'top' : 'bottom';
+    const x = Math.max(
+      12,
+      Math.min(window.innerWidth - 236, rect.left)
+    );
+    const y = placement === 'bottom' ? rect.bottom + 4 : rect.top - 4;
+    setActiveCategoryMenu({
+      recordId,
+      x,
+      y,
+      placement,
+      minWidth: Math.max(200, Math.round(rect.width)),
+    });
+  };
+
+  const handleStartEditContent = (item: EnrichedStPriceAdjustmentRecord) => {
+    setActiveCategoryMenu(null);
+    setEditingContent({
+      recordId: item.id,
+      draft: item.changeContent || '',
+      original: item.changeContent || '',
+    });
+  };
+
+  const handleCommitInlineContent = async () => {
+    if (isCommittingContentRef.current) return;
+    const current = editingContent;
+    if (!current) return;
+    isCommittingContentRef.current = true;
+
+    const nextDraft = current.draft.trim();
+    const originalTrimmed = current.original.trim();
+    setEditingContent(null);
+
+    try {
+      if (nextDraft !== originalTrimmed) {
+        const target = revisionRecords.find((r) => r.id === current.recordId);
+        if (target) {
+          await handleInlineUpdateRecord(
+            target,
+            { change_content: nextDraft },
+            `Đã cập nhật nội dung thay đổi cho ${target.productCode} (${target.version}).`
+          );
+        }
+      }
+    } finally {
+      isCommittingContentRef.current = false;
+    }
+  };
+
+  const handleSaveManagedCategories = async (nextCategories: string[]) => {
+    const saved = await saveStPriceAdjustmentCategories(nextCategories);
+    setConfiguredCategories(saved);
+    onCategoriesChanged?.(saved);
+    const now = Date.now();
+    emitSyncDomain({
+      domain: 'st_work',
+      source: 'manual',
+      events: [
+        {
+          table: 'app_settings',
+          eventType: '*',
+          newRow: null,
+          oldRow: null,
+          receivedAt: now,
+        },
+      ],
+      flushedAt: now,
+    });
+    notifyUser('Đã cập nhật danh sách hạng mục thay đổi.');
+  };
+
   const handleSubmitDrawer = async (payload: UpsertStPriceAdjustmentInput) => {
     setIsSubmittingDrawer(true);
     try {
@@ -471,12 +718,24 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         return next;
       });
 
-      // Nếu bản ghi vừa lưu thuộc năm khác năm đang lọc -> tự chuyển bộ lọc Năm để người dùng thấy ngay
+      // Tự đồng bộ bộ lọc Năm/Tháng/Tuần nếu bản ghi vừa lưu nằm ngoài kỳ đang chọn để hiển thị ngay
       if (
         yearFilter !== 'ALL' &&
         yearFilter !== String(saved.report_year)
       ) {
         setYearFilter(String(saved.report_year));
+      }
+      if (
+        monthFilter !== 'ALL' &&
+        monthFilter !== String(saved.report_month)
+      ) {
+        setMonthFilter(String(saved.report_month));
+      }
+      if (
+        weekFilter !== 'ALL' &&
+        String(getWeekOfMonthFromIsoDate(saved.applied_date) ?? '') !== weekFilter
+      ) {
+        setWeekFilter('ALL');
       }
       setPage(1);
       setDrawerState({ isOpen: false, mode: 'create', recordId: null });
@@ -530,6 +789,16 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     ) {
       setYearFilter(String(savedRows[0].report_year));
     }
+    if (
+      savedRows.length > 0 &&
+      monthFilter !== 'ALL' &&
+      !savedRows.some((r) => String(r.report_month) === monthFilter)
+    ) {
+      setMonthFilter('ALL');
+    }
+    if (savedRows.length > 0 && weekFilter !== 'ALL') {
+      setWeekFilter('ALL');
+    }
     setPage(1);
     setIsImportModalOpen(false);
     notifyUser(
@@ -570,25 +839,22 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
   };
 
   const currentDefaultYear = String(new Date().getFullYear());
+  const currentDefaultMonth = String(new Date().getMonth() + 1);
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     yearFilter !== currentDefaultYear ||
-    monthFilter !== 'ALL' ||
-    fromDate !== '' ||
-    toDate !== '' ||
+    monthFilter !== currentDefaultMonth ||
+    weekFilter !== 'ALL' ||
     lineFilter !== 'ALL' ||
-    customerFilter !== 'ALL' ||
     categoryFilter !== 'ALL' ||
     trendFilter !== 'ALL';
 
   const handleResetFilters = () => {
     setSearchQuery('');
     setYearFilter(currentDefaultYear);
-    setMonthFilter('ALL');
-    setFromDate('');
-    setToDate('');
+    setMonthFilter(currentDefaultMonth);
+    setWeekFilter('ALL');
     setLineFilter('ALL');
-    setCustomerFilter('ALL');
     setCategoryFilter('ALL');
     setTrendFilter('ALL');
     setPage(1);
@@ -606,11 +872,20 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     setHoveredBadge({ record, x: clampedX, y, placement });
   };
 
-  const totalRateIsNegative = kpis.totalChangeRatePercent < -0.001;
-  const totalRateIsPositive = kpis.totalChangeRatePercent > 0.001;
+  const avgRateIsNegative = kpis.avgChangeRatePercent < -0.001;
+  const avgRateIsPositive = kpis.avgChangeRatePercent > 0.001;
 
-  // Nếu cột Nội dung thay đổi bị ẩn, cột Tên hàng tự động lấy không gian linh hoạt (w-auto) để bảng luôn vừa khít 100%
+  // Nếu cột Nội dung thay đổi bị ẩn, cột Tên hàng (nếu bật) tự động lấy không gian linh hoạt (w-auto)
   const contentColVisible = columnVisibility.changeContent;
+
+  const activeCategoryRecord = useMemo(
+    () =>
+      activeCategoryMenu
+        ? revisionRecords.find((r) => r.id === activeCategoryMenu.recordId) ??
+          null
+        : null,
+    [activeCategoryMenu, revisionRecords]
+  );
 
   return (
     <div
@@ -646,31 +921,32 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         ]}
       />
 
-      {/* HÀNG 2: Thanh chỉ số KPI rút gọn (trái) + Nhóm nút thao tác (phải) trên 1 hàng ngang duy nhất */}
+      {/* HÀNG 2: Dải KPI 4 pill gọn thoáng (trái) + Nhóm nút thao tác (phải) */}
       <div
         data-testid="st-pa-kpi-actions-row"
         className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 shrink-0"
       >
-        {/* Thanh chỉ số KPI rút gọn (bên trái) */}
+        {/* 4 thẻ KPI dạng pill tách biệt khoảng cách thoáng */}
         <div
           data-testid="st-pa-kpi-strip"
-          className="bg-white border border-slate-200 rounded-xl px-3 py-1.5 min-h-[38px] flex flex-wrap lg:flex-nowrap items-center gap-x-2.5 gap-y-1 shadow-2xs flex-1 min-w-0 text-[11px] xl:text-[11.5px]"
+          className="flex flex-wrap items-center gap-2 flex-1 min-w-0"
         >
           <span
             data-testid="st-pa-kpi-total-changed"
-            className="inline-flex items-center gap-1 text-slate-600 font-medium whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-700 text-[11.5px] font-medium shadow-2xs whitespace-nowrap"
           >
-            <span>Tổng mã sửa:</span>
+            <span>Tổng điều chỉnh:</span>
             <strong className="font-mono font-bold text-[#14539E] tabular-nums">
-              {formatNumberVN(kpis.totalChangedItems)} (
+              {formatNumberVN(kpis.totalChangedItems)} mã (
               {formatNumberVN(kpis.uniqueProductCount)} SP)
             </strong>
           </span>
 
           <span
             data-testid="st-pa-kpi-decrease"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10.5px] font-semibold whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11.5px] font-semibold shadow-2xs whitespace-nowrap"
           >
+            <ArrowDownRight className="w-3.5 h-3.5 shrink-0" />
             <span>Giảm giá:</span>
             <strong className="font-mono font-bold tabular-nums">
               {formatNumberVN(kpis.decreaseCount)}
@@ -679,8 +955,9 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
 
           <span
             data-testid="st-pa-kpi-increase"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-[10.5px] font-semibold whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[11.5px] font-semibold shadow-2xs whitespace-nowrap"
           >
+            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
             <span>Tăng giá:</span>
             <strong className="font-mono font-bold tabular-nums">
               {formatNumberVN(kpis.increaseCount)}
@@ -688,49 +965,24 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
           </span>
 
           <span
-            className="hidden sm:inline-block h-3.5 w-px bg-slate-200 shrink-0"
-            aria-hidden="true"
-          />
-
-          <span className="inline-flex items-center gap-1 text-slate-600 font-medium whitespace-nowrap">
-            <span>ST cũ:</span>
-            <strong
-              data-testid="st-pa-kpi-old-price"
-              className="font-mono font-bold text-slate-800 tabular-nums"
-            >
-              {formatAdjustmentDecimalVN(kpis.totalOldPrice)}
-            </strong>
-          </span>
-
-          <span className="inline-flex items-center gap-1 text-slate-600 font-medium whitespace-nowrap">
-            <span>ST mới:</span>
-            <strong
-              data-testid="st-pa-kpi-new-price"
-              className="font-mono font-bold text-[#14539E] tabular-nums"
-            >
-              {formatAdjustmentDecimalVN(kpis.totalNewPrice)}
-            </strong>
-          </span>
-
-          <span className="inline-flex items-center gap-1 text-slate-600 font-medium whitespace-nowrap">
-            <span>Biến động tổng:</span>
-            <strong
-              data-testid="st-pa-kpi-total-rate"
-              className={`font-mono font-bold tabular-nums inline-flex items-center gap-0.5 ${
-                totalRateIsNegative
-                  ? 'text-emerald-700'
-                  : totalRateIsPositive
-                  ? 'text-rose-600'
-                  : 'text-slate-700'
-              }`}
-            >
-              {totalRateIsNegative && (
-                <ArrowDownRight className="w-3.5 h-3.5 shrink-0" />
-              )}
-              {totalRateIsPositive && (
-                <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-              )}
-              {formatAdjustmentPercentVN(kpis.totalChangeRatePercent, {
+            data-testid="st-pa-kpi-avg-rate"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11.5px] font-semibold shadow-2xs whitespace-nowrap ${
+              avgRateIsNegative
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : avgRateIsPositive
+                ? 'bg-rose-50 text-rose-600 border-rose-200'
+                : 'bg-white text-slate-700 border-slate-200'
+            }`}
+          >
+            {avgRateIsNegative && (
+              <ArrowDownRight className="w-3.5 h-3.5 shrink-0" />
+            )}
+            {avgRateIsPositive && (
+              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>Biến động TB:</span>
+            <strong className="font-mono font-bold tabular-nums">
+              {formatAdjustmentPercentVN(kpis.avgChangeRatePercent, {
                 signed: true,
               })}
             </strong>
@@ -779,20 +1031,19 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         </div>
       </div>
 
-      {/* 3. Data Card Shell: Bộ lọc 1 hàng + Cột hiển thị + Bảng vừa khít 100% chiều rộng (không cuộn ngang) */}
+      {/* 3. Data Card Shell: Bộ lọc 1 hàng 7 ô chuẩn + Bảng vừa khít + Cột hiển thị ở chân bảng */}
       <DataTableCardShell
         dataTestId="st-pa-card"
         toolbarTestId="st-pa-toolbar"
         bodyTestId="st-pa-table-wrapper"
         bodyClassName="flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
-        toolbarClassName="px-2.5 py-1.5 lg:flex-nowrap gap-1.5 relative z-20"
-        leftControlsClassName="flex flex-wrap lg:flex-nowrap items-center gap-1 flex-1 min-w-0"
-        rightActionsClassName="flex items-center gap-1 shrink-0"
+        toolbarClassName="px-2.5 py-2 lg:flex-nowrap gap-1.5 relative z-20"
+        leftControlsClassName="flex flex-wrap lg:flex-nowrap items-center gap-1.5 flex-1 min-w-0"
         leftControls={
           <>
-            {/* Tìm kiếm nhanh */}
-            <div className="relative flex-1 min-w-[100px] max-w-[148px]">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            {/* 1. Ô tìm kiếm */}
+            <div className="relative flex-1 min-w-[160px] max-w-[260px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 data-testid="st-pa-search-input"
@@ -801,9 +1052,9 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Tìm mã, tên, QC..."
-                aria-label="Tìm kiếm điều chỉnh đơn giá"
-                className="w-full h-8 pl-6.5 pr-5 text-[11px] font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                placeholder="Tìm mã hàng, tên, quy cách..."
+                aria-label="Tìm mã hàng, tên, quy cách"
+                className="w-full h-8 pl-8 pr-6 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
               />
               {searchQuery && (
                 <button
@@ -815,12 +1066,12 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   aria-label="Xóa từ khóa tìm kiếm"
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            {/* Năm */}
+            {/* 2. Năm */}
             <select
               data-testid="st-pa-year-filter"
               value={yearFilter}
@@ -829,7 +1080,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 setPage(1);
               }}
               aria-label="Lọc theo Năm"
-              className="h-8 px-1.5 w-auto text-[11px] font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 px-2 w-auto text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
               <option value="ALL">Tất cả năm</option>
               {availableYears.map((yr) => (
@@ -839,7 +1090,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
               ))}
             </select>
 
-            {/* Tháng */}
+            {/* 3. Tháng */}
             <select
               data-testid="st-pa-month-filter"
               value={monthFilter}
@@ -848,50 +1099,36 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 setPage(1);
               }}
               aria-label="Lọc theo Tháng"
-              className="h-8 px-1.5 w-auto text-[11px] font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 px-2 w-auto text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              <option value="ALL">Tháng: Tất cả</option>
+              <option value="ALL">Tất cả tháng</option>
               {Array.from({ length: 12 }, (_, idx) => idx + 1).map((m) => (
                 <option key={m} value={String(m)}>
-                  Tháng {String(m).padStart(2, '0')}
+                  Tháng {m}
                 </option>
               ))}
             </select>
 
-            {/* Khoảng ngày áp dụng (Từ ngày – Đến ngày) */}
-            <div
-              title="Khoảng ngày áp dụng (Từ ngày – Đến ngày)"
-              className="inline-flex items-center gap-0.5 px-1.5 h-8 bg-white border border-slate-300 rounded-lg shrink-0"
+            {/* 4. Tuần (1-7, 8-14, 15-21, 22-28, 29-31) */}
+            <select
+              data-testid="st-pa-week-filter"
+              value={weekFilter}
+              onChange={(e) => {
+                setWeekFilter(e.target.value as StPriceAdjustmentWeekFilter);
+                setPage(1);
+              }}
+              aria-label="Lọc theo Tuần áp dụng"
+              className="h-8 px-2 w-auto text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              <CalendarRange className="w-3.5 h-3.5 text-slate-400 shrink-0 hidden 2xl:block mr-0.5" />
-              <input
-                type="date"
-                data-testid="st-pa-from-date"
-                value={fromDate}
-                onChange={(e) => {
-                  setFromDate(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Ngày áp dụng từ ngày"
-                title="Từ ngày"
-                className="h-6 w-[86px] text-[10.5px] font-mono text-slate-700 bg-transparent border-0 focus:outline-none cursor-pointer"
-              />
-              <span className="text-slate-300 text-xs">–</span>
-              <input
-                type="date"
-                data-testid="st-pa-to-date"
-                value={toDate}
-                onChange={(e) => {
-                  setToDate(e.target.value);
-                  setPage(1);
-                }}
-                aria-label="Ngày áp dụng đến ngày"
-                title="Đến ngày"
-                className="h-6 w-[86px] text-[10.5px] font-mono text-slate-700 bg-transparent border-0 focus:outline-none cursor-pointer"
-              />
-            </div>
+              <option value="ALL">Tất cả tuần</option>
+              <option value="1">Tuần 1 (1–7)</option>
+              <option value="2">Tuần 2 (8–14)</option>
+              <option value="3">Tuần 3 (15–21)</option>
+              <option value="4">Tuần 4 (22–28)</option>
+              <option value="5">Tuần 5 (29–31)</option>
+            </select>
 
-            {/* Line */}
+            {/* 5. Line */}
             <select
               data-testid="st-pa-line-filter"
               value={lineFilter}
@@ -900,55 +1137,49 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 setPage(1);
               }}
               aria-label="Lọc theo Line"
-              className="h-8 px-1.5 w-auto text-[11px] font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              className="h-8 px-2 w-auto text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              <option value="ALL">Line: Tất cả</option>
-              {uniqueLines.map((ln) => (
+              <option value="ALL">Tất cả Line</option>
+              {lineFilterOptions.map((ln) => (
                 <option key={ln} value={ln}>
                   Line {ln}
                 </option>
               ))}
             </select>
 
-            {/* Khách hàng */}
-            <select
-              data-testid="st-pa-customer-filter"
-              value={customerFilter}
-              onChange={(e) => {
-                setCustomerFilter(e.target.value);
-                setPage(1);
-              }}
-              aria-label="Lọc theo Khách hàng"
-              className="h-8 px-1.5 w-auto max-w-[104px] text-[11px] font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-            >
-              <option value="ALL">KH: Tất cả</option>
-              {uniqueCustomers.map((cust) => (
-                <option key={cust} value={cust}>
-                  {cust}
-                </option>
-              ))}
-            </select>
+            {/* 6. Hạng mục + nút Settings quản lý hạng mục */}
+            <div className="inline-flex items-center gap-1 shrink-0">
+              <select
+                data-testid="st-pa-category-filter"
+                value={categoryFilter}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Lọc theo Hạng mục"
+                className="h-8 px-2 w-auto max-w-[165px] text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              >
+                <option value="ALL">Tất cả hạng mục</option>
+                {categoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
 
-            {/* Hạng mục thay đổi */}
-            <select
-              data-testid="st-pa-category-filter"
-              value={categoryFilter}
-              onChange={(e) => {
-                setCategoryFilter(e.target.value);
-                setPage(1);
-              }}
-              aria-label="Lọc theo Hạng mục thay đổi"
-              className="h-8 px-1.5 w-auto max-w-[116px] text-[11px] font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
-            >
-              <option value="ALL">Mục: Tất cả</option>
-              {categoryOptions.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+              <button
+                type="button"
+                data-testid="st-pa-open-category-manager-btn"
+                onClick={() => setIsCategoryManagerOpen(true)}
+                aria-label="Cài đặt danh sách hạng mục"
+                title="Cài đặt danh sách hạng mục"
+                className="w-8 h-8 rounded-lg border border-slate-300 bg-white hover:bg-blue-50 text-slate-500 hover:text-[#14539E] hover:border-blue-300 inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
-            {/* Biến động */}
+            {/* 7. Biến động */}
             <select
               data-testid="st-pa-trend-filter"
               value={trendFilter}
@@ -956,12 +1187,13 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 setTrendFilter(e.target.value as StPriceAdjustmentTrendFilter);
                 setPage(1);
               }}
-              aria-label="Lọc theo chiều biến động"
-              className="h-8 px-1.5 w-auto max-w-[140px] text-[11px] font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
+              aria-label="Lọc theo Biến động"
+              className="h-8 px-2 w-auto max-w-[160px] text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              <option value="ALL">Biến động: Tất cả</option>
-              <option value="decrease">Giảm đơn giá (&lt; 0%)</option>
-              <option value="increase">Tăng đơn giá (&gt; 0%)</option>
+              <option value="ALL">Tất cả biến động</option>
+              <option value="decrease">Giảm giá</option>
+              <option value="increase">Tăng giá</option>
+              <option value="missing_old_price">Chưa có giá cũ</option>
             </select>
 
             {hasActiveFilters && (
@@ -969,97 +1201,14 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 type="button"
                 data-testid="st-pa-reset-filters-btn"
                 onClick={handleResetFilters}
-                title="Đặt lại toàn bộ bộ lọc"
-                className="h-8 px-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                title="Đặt lại bộ lọc về mặc định"
+                className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-slate-900 text-[11.5px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
                 <span>Xóa lọc</span>
               </button>
             )}
           </>
-        }
-        rightActions={
-          viewMode === 'detail' ? (
-            <div ref={columnPickerRef} className="relative">
-              <button
-                type="button"
-                data-testid="st-pa-col-visibility-btn"
-                aria-expanded={isColumnPickerOpen}
-                aria-haspopup="dialog"
-                onClick={() => setIsColumnPickerOpen((prev) => !prev)}
-                title="Chọn cột hiển thị trên bảng chi tiết"
-                className={`h-8 px-2.5 rounded-lg border text-[11.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  isColumnPickerOpen || hiddenColumnCount > 0
-                    ? 'border-blue-300 bg-blue-50/80 text-[#14539E] hover:bg-blue-100'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:text-slate-900'
-                }`}
-              >
-                <Columns3 className="w-3.5 h-3.5 shrink-0" />
-                <span>Cột hiển thị</span>
-                {hiddenColumnCount > 0 && (
-                  <span className="px-1 py-0.2 rounded bg-[#14539E] text-white font-mono text-[10px] leading-tight">
-                    {TOGGLEABLE_DETAIL_COLUMNS.length - hiddenColumnCount}/
-                    {TOGGLEABLE_DETAIL_COLUMNS.length}
-                  </span>
-                )}
-              </button>
-
-              {isColumnPickerOpen && (
-                <div
-                  role="dialog"
-                  aria-label="Chọn cột hiển thị"
-                  data-testid="st-pa-col-visibility-menu"
-                  className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-xl p-2.5 z-50 space-y-2"
-                >
-                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
-                    <span className="text-[11px] font-bold text-slate-800 uppercase tracking-tight">
-                      Chọn cột hiển thị
-                    </span>
-                    {hiddenColumnCount > 0 && (
-                      <button
-                        type="button"
-                        data-testid="st-pa-col-visibility-reset-btn"
-                        onClick={handleShowAllColumns}
-                        className="text-[11px] font-semibold text-[#14539E] hover:underline cursor-pointer"
-                      >
-                        Hiện tất cả
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-0.5 max-h-64 overflow-y-auto">
-                    {TOGGLEABLE_DETAIL_COLUMNS.map((col) => {
-                      const checked = columnVisibility[col.key];
-                      return (
-                        <label
-                          key={col.key}
-                          className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 text-xs text-slate-700 cursor-pointer select-none"
-                        >
-                          <input
-                            type="checkbox"
-                            data-testid={`st-pa-col-toggle-${col.key}`}
-                            checked={checked}
-                            onChange={() =>
-                              handleToggleColumnVisibility(col.key)
-                            }
-                            className="w-3.5 h-3.5 rounded border-slate-300 text-[#14539E] focus:ring-[#14539E] cursor-pointer"
-                          />
-                          <span className="font-medium">{col.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  <div className="pt-1.5 border-t border-slate-100 flex items-center gap-1.5 text-[10.5px] text-slate-400">
-                    <Lock className="w-3 h-3 shrink-0" />
-                    <span>
-                      Cố định: STT, Mã hàng, Phiên bản, Thao tác
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : undefined
         }
         footerProps={
           viewMode === 'detail'
@@ -1074,6 +1223,81 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   setPage(1);
                 },
                 itemLabel: 'bản ghi điều chỉnh',
+                extraLeftControls: (
+                  <div ref={columnPickerRef} className="relative">
+                    <button
+                      type="button"
+                      data-testid="st-pa-col-visibility-btn"
+                      aria-expanded={isColumnPickerOpen}
+                      aria-haspopup="dialog"
+                      onClick={() => setIsColumnPickerOpen((prev) => !prev)}
+                      title="Chọn cột hiển thị trên bảng chi tiết"
+                      className={`h-7 px-2 rounded-md border text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        isColumnPickerOpen
+                          ? 'border-blue-300 bg-blue-50 text-[#14539E]'
+                          : 'border-slate-200 bg-slate-50 hover:bg-white text-slate-700 hover:text-slate-900'
+                      }`}
+                    >
+                      <Columns3 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Cột hiển thị</span>
+                    </button>
+
+                    {isColumnPickerOpen && (
+                      <div
+                        role="dialog"
+                        aria-label="Chọn cột hiển thị"
+                        data-testid="st-pa-col-visibility-menu"
+                        className="absolute bottom-full left-0 mb-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-xl p-2.5 z-50 space-y-2"
+                      >
+                        <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                          <span className="text-[11px] font-bold text-slate-800 uppercase tracking-tight">
+                            Chọn cột hiển thị
+                          </span>
+                          {hiddenColumnCount > 0 && (
+                            <button
+                              type="button"
+                              data-testid="st-pa-col-visibility-reset-btn"
+                              onClick={handleShowAllColumns}
+                              className="text-[11px] font-semibold text-[#14539E] hover:underline cursor-pointer"
+                            >
+                              Hiện tất cả
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-0.5 max-h-60 overflow-y-auto">
+                          {TOGGLEABLE_DETAIL_COLUMNS.map((col) => {
+                            const checked = columnVisibility[col.key];
+                            return (
+                              <label
+                                key={col.key}
+                                className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 text-xs text-slate-700 cursor-pointer select-none"
+                              >
+                                <input
+                                  type="checkbox"
+                                  data-testid={`st-pa-col-toggle-${col.key}`}
+                                  checked={checked}
+                                  onChange={() =>
+                                    handleToggleColumnVisibility(col.key)
+                                  }
+                                  className="w-3.5 h-3.5 rounded border-slate-300 text-[#14539E] focus:ring-[#14539E] cursor-pointer"
+                                />
+                                <span className="font-medium">{col.label}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+
+                        <div className="pt-1.5 border-t border-slate-100 flex items-center gap-1.5 text-[10.5px] text-slate-400">
+                          <Lock className="w-3 h-3 shrink-0" />
+                          <span>
+                            Cố định: STT, Mã hàng, Phiên bản, Thao tác
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ),
                 summaryItems: (
                   <div className="flex flex-wrap items-center gap-3 text-[11px]">
                     <span className="font-mono text-slate-700">
@@ -1210,14 +1434,37 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
               <div className="text-xs font-bold text-slate-800">
                 {revisionRecords.length === 0
                   ? 'Chưa có bản ghi điều chỉnh đơn giá nào'
-                  : yearFilter !== 'ALL' && !hasActiveFilters
-                  ? `Chưa có đợt điều chỉnh nào trong Năm ${yearFilter}`
                   : 'Không tìm thấy dữ liệu điều chỉnh đơn giá khớp bộ lọc hiện tại'}
               </div>
               <p className="text-xs text-slate-500 leading-relaxed">
-                Hãy thêm đợt điều chỉnh từ phiên bản A2 trở lên bằng cách nhấn{' '}
-                <strong className="text-slate-700">+ Thêm thủ công</strong> hoặc{' '}
-                <strong className="text-slate-700">Nhập &amp; Tính từ Excel</strong>.
+                {revisionRecords.length > 0 && monthFilter !== 'ALL' ? (
+                  <>
+                    Hiện đang lọc theo{' '}
+                    <strong className="text-slate-700">
+                      Tháng {monthFilter}
+                      {yearFilter !== 'ALL' ? `/${yearFilter}` : ''}
+                    </strong>
+                    . Bạn có thể chọn{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMonthFilter('ALL');
+                        setWeekFilter('ALL');
+                        setPage(1);
+                      }}
+                      className="text-[#14539E] font-semibold hover:underline cursor-pointer"
+                    >
+                      Tất cả tháng
+                    </button>{' '}
+                    hoặc thêm đợt điều chỉnh mới từ phiên bản A2 trở lên.
+                  </>
+                ) : (
+                  <>
+                    Hãy thêm đợt điều chỉnh từ phiên bản A2 trở lên bằng cách nhấn{' '}
+                    <strong className="text-slate-700">+ Thêm thủ công</strong> hoặc{' '}
+                    <strong className="text-slate-700">Nhập &amp; Tính từ Excel</strong>.
+                  </>
+                )}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1271,7 +1518,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 {columnVisibility.month && (
                   <th
                     data-testid="st-pa-detail-th-month"
-                    className="w-[52px] bg-slate-100 px-1 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap"
+                    className="w-[46px] bg-slate-100 px-1 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap"
                   >
                     Tháng
                   </th>
@@ -1291,13 +1538,13 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 {columnVisibility.customer && (
                   <th
                     data-testid="st-pa-detail-th-customer"
-                    className="w-[82px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200 leading-tight"
+                    className="w-[78px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200 leading-tight"
                   >
                     Khách hàng
                   </th>
                 )}
 
-                {/* 5. Tên hàng */}
+                {/* (Tùy chọn) Tên hàng */}
                 {columnVisibility.productName && (
                   <th
                     data-testid="st-pa-detail-th-productName"
@@ -1309,15 +1556,15 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   </th>
                 )}
 
-                {/* 6. Mã hàng (Cố định) */}
+                {/* 5. Mã hàng (Cố định) */}
                 <th
                   data-testid="st-pa-detail-th-productCode"
-                  className="w-[116px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200"
+                  className="w-[114px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200"
                 >
                   Mã hàng
                 </th>
 
-                {/* 7. Quy cách */}
+                {/* 6. Quy cách */}
                 {columnVisibility.spec && (
                   <th
                     data-testid="st-pa-detail-th-spec"
@@ -1327,35 +1574,15 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   </th>
                 )}
 
-                {/* 8. Phiên bản (Cố định) */}
+                {/* 7. Phiên bản (Cố định) */}
                 <th
                   data-testid="st-pa-detail-th-version"
-                  className="w-[56px] bg-slate-100 px-1 py-2 text-center border-r border-b border-slate-200 leading-tight"
+                  className="w-[54px] bg-slate-100 px-1 py-2 text-center border-r border-b border-slate-200 leading-tight"
                 >
                   Phiên bản
                 </th>
 
-                {/* 9. Hạng mục */}
-                {columnVisibility.category && (
-                  <th
-                    data-testid="st-pa-detail-th-category"
-                    className="w-[96px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200 leading-tight"
-                  >
-                    Hạng mục
-                  </th>
-                )}
-
-                {/* 10. Nội dung thay đổi (chiếm phần không gian linh hoạt còn lại) */}
-                {columnVisibility.changeContent && (
-                  <th
-                    data-testid="st-pa-detail-th-changeContent"
-                    className="w-auto bg-slate-100 px-2 py-2 border-r border-b border-slate-200"
-                  >
-                    Nội dung thay đổi
-                  </th>
-                )}
-
-                {/* 11. Ngày áp dụng */}
+                {/* 8. Ngày áp dụng (ngay sau cột Phiên bản) */}
                 {columnVisibility.appliedDate && (
                   <th
                     data-testid="st-pa-detail-th-appliedDate"
@@ -1365,27 +1592,47 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   </th>
                 )}
 
-                {/* 12. Đơn giá cũ */}
+                {/* 9. Hạng mục (Dropdown chọn nhanh trực tiếp trên bảng) */}
+                {columnVisibility.category && (
+                  <th
+                    data-testid="st-pa-detail-th-category"
+                    className="w-[126px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200 leading-tight"
+                  >
+                    Hạng mục
+                  </th>
+                )}
+
+                {/* 10. Nội dung thay đổi (chiếm phần không gian linh hoạt còn lại, tự động xuống dòng & sửa tại chỗ) */}
+                {columnVisibility.changeContent && (
+                  <th
+                    data-testid="st-pa-detail-th-changeContent"
+                    className="w-auto bg-slate-100 px-2 py-2 border-r border-b border-slate-200"
+                  >
+                    Nội dung thay đổi
+                  </th>
+                )}
+
+                {/* 11. Đơn giá cũ */}
                 {columnVisibility.oldPrice && (
                   <th
                     data-testid="st-pa-detail-th-oldPrice"
-                    className="w-[62px] bg-slate-100 px-1.5 py-2 text-right border-r border-b border-slate-200 leading-tight"
+                    className="w-[64px] bg-slate-100 px-1.5 py-2 text-right border-r border-b border-slate-200 leading-tight"
                   >
                     Đơn giá cũ
                   </th>
                 )}
 
-                {/* 13. Đơn giá mới */}
+                {/* 12. Đơn giá mới */}
                 {columnVisibility.newPrice && (
                   <th
                     data-testid="st-pa-detail-th-newPrice"
-                    className="w-[62px] bg-slate-100 px-1.5 py-2 text-right border-r border-b border-slate-200 leading-tight"
+                    className="w-[66px] bg-slate-100 px-1.5 py-2 text-right border-r border-b border-slate-200 leading-tight"
                   >
                     Đơn giá mới
                   </th>
                 )}
 
-                {/* 14. Tỷ lệ % */}
+                {/* 13. Tỷ lệ % */}
                 {columnVisibility.changeRate && (
                   <th
                     data-testid="st-pa-detail-th-changeRate"
@@ -1395,10 +1642,10 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   </th>
                 )}
 
-                {/* 15. Thao tác (Cố định - chỉ 1 nút Sửa) */}
+                {/* 14. Thao tác (Cố định) */}
                 <th
                   data-testid="st-pa-detail-th-actions"
-                  className="w-[48px] bg-slate-100 px-1 py-2 text-center border-b border-slate-200"
+                  className="w-[46px] bg-slate-100 px-1 py-2 text-center border-b border-slate-200"
                 >
                   Thao tác
                 </th>
@@ -1410,21 +1657,26 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   (paginationMeta.currentPage - 1) * pageSize + idx + 1;
                 const isDecrease = item.changeRate < -0.001;
                 const isIncrease = item.changeRate > 0.001;
+                const isSavingRow = savingInlineRowId === item.id;
+                const isCategoryDropdownOpen =
+                  activeCategoryMenu?.recordId === item.id;
+                const isEditingRowContent =
+                  editingContent?.recordId === item.id;
 
                 return (
                   <tr
                     key={item.id}
                     data-testid={`st-pa-row-${item.id}`}
-                    className="bg-white hover:bg-slate-50 transition-colors"
+                    className="bg-white hover:bg-slate-50/80 transition-colors align-top"
                   >
                     {/* 1. STT */}
-                    <td className="px-1 py-2 text-center font-mono text-[11px] text-slate-500 border-r border-b border-slate-200/80 tabular-nums">
+                    <td className="px-1 py-2 text-center font-mono text-[11px] text-slate-500 border-r border-b border-slate-200/80 tabular-nums align-middle">
                       {stt}
                     </td>
 
                     {/* 2. Tháng */}
                     {columnVisibility.month && (
-                      <td className="px-1 py-2 text-center font-mono font-semibold text-slate-700 border-r border-b border-slate-200/80 tabular-nums">
+                      <td className="px-1 py-2 text-center font-mono font-semibold text-slate-700 border-r border-b border-slate-200/80 tabular-nums align-middle">
                         {formatAdjustmentMonthNumber(item.appliedDate)}
                       </td>
                     )}
@@ -1433,7 +1685,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                     {columnVisibility.line && (
                       <td
                         title={item.line}
-                        className="px-1 py-2 text-center font-semibold text-slate-700 border-r border-b border-slate-200/80 overflow-hidden"
+                        className="px-1 py-2 text-center font-semibold text-slate-700 border-r border-b border-slate-200/80 overflow-hidden align-middle"
                       >
                         <span className="block truncate">{item.line}</span>
                       </td>
@@ -1443,15 +1695,15 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                     {columnVisibility.customer && (
                       <td
                         title={item.customer}
-                        className="px-1.5 py-2 font-medium text-[11px] text-slate-700 border-r border-b border-slate-200/80 overflow-hidden"
+                        className="px-1.5 py-2 font-medium text-[11px] text-slate-700 border-r border-b border-slate-200/80 overflow-hidden align-middle"
                       >
                         <span className="block truncate">{item.customer}</span>
                       </td>
                     )}
 
-                    {/* 5. Tên hàng */}
+                    {/* (Tùy chọn) Tên hàng */}
                     {columnVisibility.productName && (
-                      <td className="px-1.5 py-2 text-slate-800 font-medium border-r border-b border-slate-200/80 overflow-hidden">
+                      <td className="px-1.5 py-2 text-slate-800 font-medium border-r border-b border-slate-200/80 overflow-hidden align-middle">
                         <span
                           className="block truncate text-[11px]"
                           title={item.productName}
@@ -1461,8 +1713,8 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                       </td>
                     )}
 
-                    {/* 6. Mã hàng */}
-                    <td className="px-1.5 py-2 border-r border-b border-slate-200/80 overflow-hidden">
+                    {/* 5. Mã hàng */}
+                    <td className="px-1.5 py-2 border-r border-b border-slate-200/80 overflow-hidden align-middle">
                       <div className="flex flex-col items-start min-w-0">
                         <button
                           type="button"
@@ -1484,60 +1736,135 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                       </div>
                     </td>
 
-                    {/* 7. Quy cách */}
+                    {/* 6. Quy cách */}
                     {columnVisibility.spec && (
                       <td
                         title={item.spec}
-                        className="px-1.5 py-2 text-[11px] text-slate-600 border-r border-b border-slate-200/80 overflow-hidden"
+                        className="px-1.5 py-2 text-[11px] text-slate-600 border-r border-b border-slate-200/80 overflow-hidden align-middle"
                       >
                         <span className="block truncate">{item.spec}</span>
                       </td>
                     )}
 
-                    {/* 8. Phiên bản (Định dạng tối giản: văn bản bình thường, bỏ badge & dòng phụ) */}
-                    <td className="px-1 py-2 text-center font-mono text-[11px] font-semibold text-slate-800 border-r border-b border-slate-200/80 tabular-nums">
+                    {/* 7. Phiên bản */}
+                    <td className="px-1 py-2 text-center font-mono text-[11px] font-semibold text-slate-800 border-r border-b border-slate-200/80 tabular-nums align-middle">
                       {item.version}
                     </td>
 
-                    {/* 9. Hạng mục (Định dạng tối giản: văn bản bình thường, bỏ badge màu) */}
-                    {columnVisibility.category && (
-                      <td
-                        title={item.category}
-                        className="px-1.5 py-2 text-[11px] text-slate-700 border-r border-b border-slate-200/80 overflow-hidden"
-                      >
-                        <span className="block truncate">{item.category}</span>
-                      </td>
-                    )}
-
-                    {/* 10. Nội dung thay đổi (chiếm không gian linh hoạt còn lại, cắt gọn 1 dòng + tooltip) */}
-                    {columnVisibility.changeContent && (
-                      <td className="px-2 py-2 text-slate-600 border-r border-b border-slate-200/80 overflow-hidden">
-                        <p
-                          className="truncate text-[11.5px]"
-                          title={item.changeContent}
-                        >
-                          {item.changeContent}
-                        </p>
-                      </td>
-                    )}
-
-                    {/* 11. Ngày áp dụng */}
+                    {/* 8. Ngày áp dụng (ngay sau cột Phiên bản) */}
                     {columnVisibility.appliedDate && (
-                      <td className="px-1 py-2 text-center font-mono text-[10.5px] text-slate-700 border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums">
+                      <td className="px-1 py-2 text-center font-mono text-[10.5px] text-slate-700 border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums align-middle">
                         {formatAdjustmentDateVN(item.appliedDate)}
                       </td>
                     )}
 
-                    {/* 12. Đơn giá cũ */}
+                    {/* 9. Hạng mục (chọn nhanh trực tiếp trên dòng) */}
+                    {columnVisibility.category && (
+                      <td className="px-1 py-1.5 border-r border-b border-slate-200/80 align-middle">
+                        <button
+                          type="button"
+                          data-testid={`st-pa-inline-cat-btn-${item.id}`}
+                          disabled={isSavingRow}
+                          aria-expanded={isCategoryDropdownOpen}
+                          aria-haspopup="listbox"
+                          onClick={(e) =>
+                            handleOpenCategoryMenu(e.currentTarget, item.id)
+                          }
+                          title={`Nhấp để đổi hạng mục (${item.category})`}
+                          className={`w-full px-1.5 py-1 rounded-md border text-left text-[11px] font-medium inline-flex items-center justify-between gap-1 transition-colors cursor-pointer disabled:opacity-60 ${
+                            isCategoryDropdownOpen
+                              ? 'border-[#14539E] bg-blue-50/70 text-[#14539E]'
+                              : 'border-transparent hover:border-slate-300 hover:bg-slate-100/80 text-slate-700'
+                          }`}
+                        >
+                          <span className="truncate">{item.category}</span>
+                          {isSavingRow ? (
+                            <Loader2 className="w-3 h-3 animate-spin text-[#14539E] shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                          )}
+                        </button>
+                      </td>
+                    )}
+
+                    {/* 10. Nội dung thay đổi (tự động xuống dòng & sửa trực tiếp bằng <textarea>) */}
+                    {columnVisibility.changeContent && (
+                      <td className="px-1.5 py-1.5 text-slate-700 border-r border-b border-slate-200/80 align-middle">
+                        {isEditingRowContent ? (
+                          <textarea
+                            ref={inlineTextareaRef}
+                            autoFocus
+                            rows={2}
+                            data-testid={`st-pa-inline-content-input-${item.id}`}
+                            value={editingContent.draft}
+                            disabled={isSavingRow}
+                            onFocus={(e) => {
+                              const len = e.currentTarget.value.length;
+                              e.currentTarget.setSelectionRange(len, len);
+                            }}
+                            onChange={(e) =>
+                              setEditingContent((prev) =>
+                                prev && prev.recordId === item.id
+                                  ? { ...prev, draft: e.target.value }
+                                  : prev
+                              )
+                            }
+                            onKeyDown={(e) => {
+                              if (
+                                e.key === 'Enter' &&
+                                !e.shiftKey &&
+                                !e.nativeEvent.isComposing
+                              ) {
+                                e.preventDefault();
+                                void handleCommitInlineContent();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                isCommittingContentRef.current = true;
+                                setEditingContent(null);
+                                window.setTimeout(() => {
+                                  isCommittingContentRef.current = false;
+                                }, 0);
+                              }
+                            }}
+                            onBlur={() => {
+                              void handleCommitInlineContent();
+                            }}
+                            placeholder="Nhập nội dung thay đổi..."
+                            className="w-full px-2 py-1 text-[11.5px] leading-snug text-slate-800 bg-white border border-[#14539E] rounded-md shadow-2xs focus:outline-none resize-none overflow-hidden"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid={`st-pa-inline-content-btn-${item.id}`}
+                            disabled={isSavingRow}
+                            onClick={() => handleStartEditContent(item)}
+                            title="Nhấp để sửa trực tiếp nội dung thay đổi"
+                            className="w-full text-left px-1.5 py-1 rounded-md border border-transparent hover:border-slate-300 hover:bg-slate-100/70 transition-colors cursor-text disabled:opacity-60"
+                          >
+                            <div className="whitespace-normal break-words leading-snug text-[11.5px] text-slate-700">
+                              {item.changeContent ? (
+                                item.changeContent
+                              ) : (
+                                <span className="italic text-slate-400">
+                                  Nhấp để nhập nội dung...
+                                </span>
+                              )}
+                            </div>
+                          </button>
+                        )}
+                      </td>
+                    )}
+
+                    {/* 11. Đơn giá cũ */}
                     {columnVisibility.oldPrice && (
-                      <td className="px-1.5 py-2 text-right font-mono text-[11px] text-slate-600 border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums">
+                      <td className="px-1.5 py-2 text-right font-mono text-[11px] text-slate-600 border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums align-middle">
                         {formatAdjustmentDecimalVN(item.oldPrice)}
                       </td>
                     )}
 
-                    {/* 13. Đơn giá mới */}
+                    {/* 12. Đơn giá mới */}
                     {columnVisibility.newPrice && (
-                      <td className="px-1.5 py-2 text-right font-mono text-[11px] font-bold text-slate-900 border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums">
+                      <td className="px-1.5 py-2 text-right font-mono text-[11px] font-bold text-slate-900 border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums align-middle">
                         {item.newPrice <= 0 ? (
                           <span
                             data-testid={`st-pa-waiting-file2-${item.id}`}
@@ -1552,10 +1879,10 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                       </td>
                     )}
 
-                    {/* 14. Tỷ lệ % */}
+                    {/* 13. Tỷ lệ % */}
                     {columnVisibility.changeRate && (
                       <td
-                        className={`px-1.5 py-2 text-right font-mono text-[11px] font-bold border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums ${
+                        className={`px-1.5 py-2 text-right font-mono text-[11px] font-bold border-r border-b border-slate-200/80 whitespace-nowrap tabular-nums align-middle ${
                           isDecrease
                             ? 'text-emerald-700'
                             : isIncrease
@@ -1569,8 +1896,8 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                       </td>
                     )}
 
-                    {/* 15. Thao tác (Chỉ giữ lại duy nhất 1 nút Sửa) */}
-                    <td className="px-1 py-2 text-center border-b border-slate-200/80">
+                    {/* 14. Thao tác (Chỉ giữ lại duy nhất 1 nút Sửa) */}
+                    <td className="px-1 py-2 text-center border-b border-slate-200/80 align-middle">
                       <button
                         type="button"
                         data-testid={`st-pa-edit-btn-${item.id}`}
@@ -1779,6 +2106,82 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         currentUserName={currentUserName}
         onClose={() => setIsImportModalOpen(false)}
         onImportSuccess={handleImportSuccess}
+      />
+
+      {/* Floating Fixed Inline Category Dropdown (never clipped by table overflow) */}
+      {activeCategoryMenu && activeCategoryRecord && (
+        <div
+          ref={categoryMenuRef}
+          role="listbox"
+          aria-label="Chọn hạng mục thay đổi"
+          data-testid="st-pa-inline-cat-menu"
+          style={{
+            left: `${activeCategoryMenu.x}px`,
+            top: `${activeCategoryMenu.y}px`,
+            minWidth: `${activeCategoryMenu.minWidth}px`,
+            transform:
+              activeCategoryMenu.placement === 'top'
+                ? 'translateY(-100%)'
+                : undefined,
+          }}
+          className="fixed z-50 w-56 bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden text-xs"
+        >
+          <div className="max-h-52 overflow-y-auto py-1">
+            {categoryOptions.map((cat) => {
+              const isSelected = activeCategoryRecord.category === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    const target = activeCategoryRecord;
+                    setActiveCategoryMenu(null);
+                    if (target.category !== cat) {
+                      void handleInlineUpdateRecord(
+                        target,
+                        { change_category: cat },
+                        `Đã đổi hạng mục ${target.productCode} (${target.version}) thành "${cat}".`
+                      );
+                    }
+                  }}
+                  className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-blue-50 text-[#14539E] font-semibold'
+                      : 'text-slate-700 hover:bg-slate-50 font-medium'
+                  }`}
+                >
+                  <span className="truncate">{cat}</span>
+                  {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="border-t border-slate-100 bg-slate-50/70 p-1">
+            <button
+              type="button"
+              data-testid="st-pa-inline-cat-manage-btn"
+              onClick={() => {
+                setActiveCategoryMenu(null);
+                setIsCategoryManagerOpen(true);
+              }}
+              className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11.5px] font-semibold text-[#14539E] hover:bg-blue-50 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5 shrink-0" />
+              <span>Cài đặt danh sách hạng mục</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Quản lý Hạng mục thay đổi */}
+      <StPriceAdjustmentCategoryManagerModal
+        isOpen={isCategoryManagerOpen}
+        categories={configuredCategories}
+        onSaveCategories={handleSaveManagedCategories}
+        onClose={() => setIsCategoryManagerOpen(false)}
       />
 
       {/* Floating Fixed Hover Tooltip for Matrix Version Badges */}

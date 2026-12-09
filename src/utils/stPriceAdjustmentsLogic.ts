@@ -110,7 +110,23 @@ export function mergePriceAdjustmentCategoryOptions(
   return result;
 }
 
-export type StPriceAdjustmentTrendFilter = 'ALL' | 'decrease' | 'increase';
+export type StPriceAdjustmentTrendFilter =
+  | 'ALL'
+  | 'decrease'
+  | 'increase'
+  | 'missing_old_price';
+
+export type StPriceAdjustmentWeekFilter = 'ALL' | '1' | '2' | '3' | '4' | '5';
+
+export const ST_PRICE_ADJUSTMENT_STANDARD_LINES = [
+  'S',
+  'U1',
+  'C1',
+  'E',
+  'SQ',
+  'M',
+  'ROTOR',
+] as const;
 
 export type StPriceAdjustmentViewMode = 'detail' | 'matrix';
 
@@ -239,6 +255,7 @@ export interface StPriceAdjustmentFilters {
   searchQuery: string;
   yearFilter: string; // 'ALL' | '2026' ...
   monthFilter: string; // 'ALL' | '1'..'12'
+  weekFilter?: StPriceAdjustmentWeekFilter; // 'ALL' | '1'..'5'
   fromDate: string; // '' | 'YYYY-MM-DD'
   toDate: string; // '' | 'YYYY-MM-DD'
   lineFilter: string; // 'ALL' | line
@@ -255,6 +272,7 @@ export interface StPriceAdjustmentKpis {
   totalOldPrice: number;
   totalNewPrice: number;
   totalChangeRatePercent: number;
+  avgChangeRatePercent: number;
 }
 
 export interface StPriceAdjustmentMatrixRow {
@@ -348,6 +366,21 @@ export function getAdjustmentYearMonth(isoDate: string): {
   const month = Number(isoDate.slice(5, 7));
   if (!Number.isFinite(year) || !Number.isFinite(month)) return null;
   return { year, month };
+}
+
+/**
+ * Xác định tuần trong tháng theo ngày của Ngày áp dụng:
+ * Tuần 1 (1–7), Tuần 2 (8–14), Tuần 3 (15–21), Tuần 4 (22–28), Tuần 5 (29–31).
+ */
+export function getWeekOfMonthFromIsoDate(isoDate: string): number | null {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}/.test(isoDate)) return null;
+  const day = Number(isoDate.slice(8, 10));
+  if (!Number.isFinite(day) || day < 1 || day > 31) return null;
+  if (day <= 7) return 1;
+  if (day <= 14) return 2;
+  if (day <= 21) return 3;
+  if (day <= 28) return 4;
+  return 5;
 }
 
 function roundTwoDecimals(value: number): number {
@@ -758,7 +791,7 @@ export function extractUniqueAdjustmentCustomers(
 export function extractUniqueAdjustmentYears(
   records: ReadonlyArray<Pick<StPriceAdjustmentRecord, 'appliedDate'>>
 ): number[] {
-  const set = new Set<number>([2026]);
+  const set = new Set<number>([2026, new Date().getFullYear()]);
   for (const r of records) {
     const ym = getAdjustmentYearMonth(r.appliedDate);
     if (ym) set.add(ym.year);
@@ -779,11 +812,19 @@ export function filterStPriceAdjustments<T extends StPriceAdjustmentRecord>(
     filters.monthFilter && filters.monthFilter !== 'ALL'
       ? Number(filters.monthFilter)
       : null;
+  const weekNum =
+    filters.weekFilter && filters.weekFilter !== 'ALL'
+      ? Number(filters.weekFilter)
+      : null;
 
   return records.filter((item) => {
     const ym = getAdjustmentYearMonth(item.appliedDate);
     if (yearNum !== null && (!ym || ym.year !== yearNum)) return false;
     if (monthNum !== null && (!ym || ym.month !== monthNum)) return false;
+    if (weekNum !== null) {
+      const itemWeek = getWeekOfMonthFromIsoDate(item.appliedDate);
+      if (itemWeek !== weekNum) return false;
+    }
 
     if (filters.fromDate && item.appliedDate < filters.fromDate) return false;
     if (filters.toDate && item.appliedDate > filters.toDate) return false;
@@ -804,10 +845,24 @@ export function filterStPriceAdjustments<T extends StPriceAdjustmentRecord>(
       return false;
     }
 
-    if (filters.trendFilter === 'decrease' && !(item.changeRate < 0)) {
+    const hasBothPrices =
+      Number(item.oldPrice) > 0 && Number(item.newPrice) > 0;
+    if (
+      filters.trendFilter === 'decrease' &&
+      !(hasBothPrices && item.changeRate < 0)
+    ) {
       return false;
     }
-    if (filters.trendFilter === 'increase' && !(item.changeRate > 0)) {
+    if (
+      filters.trendFilter === 'increase' &&
+      !(hasBothPrices && item.changeRate > 0)
+    ) {
+      return false;
+    }
+    if (
+      filters.trendFilter === 'missing_old_price' &&
+      Number(item.oldPrice) > 0
+    ) {
       return false;
     }
 
@@ -830,6 +885,8 @@ export function computeStPriceAdjustmentKpis(
   let increaseCount = 0;
   let totalOldPrice = 0;
   let totalNewPrice = 0;
+  let rateSum = 0;
+  let rateCount = 0;
   const uniqueCodes = new Set<string>();
 
   for (const r of revisionRecords) {
@@ -839,10 +896,16 @@ export function computeStPriceAdjustmentKpis(
     const oldP = Number(r.oldPrice) || 0;
     const newP = Number(r.newPrice) || 0;
     if (newP > 0) {
-      if (r.changeRate < 0) decreaseCount += 1;
-      else if (r.changeRate > 0) increaseCount += 1;
       totalOldPrice += oldP;
       totalNewPrice += newP;
+      if (oldP > 0) {
+        if (r.changeRate < 0) decreaseCount += 1;
+        else if (r.changeRate > 0) increaseCount += 1;
+        if (Number.isFinite(r.changeRate)) {
+          rateSum += r.changeRate;
+          rateCount += 1;
+        }
+      }
     }
   }
 
@@ -850,6 +913,7 @@ export function computeStPriceAdjustmentKpis(
     totalNewPrice > 0
       ? ((totalNewPrice - totalOldPrice) / totalNewPrice) * 100
       : 0;
+  const avgChangeRatePercent = rateCount > 0 ? rateSum / rateCount : 0;
 
   return {
     totalChangedItems: revisionRecords.length,
@@ -859,6 +923,7 @@ export function computeStPriceAdjustmentKpis(
     totalOldPrice,
     totalNewPrice,
     totalChangeRatePercent,
+    avgChangeRatePercent,
   };
 }
 
@@ -1017,7 +1082,7 @@ export interface DetailColumnVisibilityItem {
 }
 
 export const DETAIL_VISIBLE_COLUMNS_STORAGE_KEY =
-  'st_price_adjustments_visible_columns_v1';
+  'st_price_adjustments_visible_columns_v2';
 
 export const TOGGLEABLE_DETAIL_COLUMNS: ReadonlyArray<DetailColumnVisibilityItem> =
   [
@@ -1026,9 +1091,9 @@ export const TOGGLEABLE_DETAIL_COLUMNS: ReadonlyArray<DetailColumnVisibilityItem
     { key: 'customer', label: 'Khách hàng' },
     { key: 'productName', label: 'Tên hàng' },
     { key: 'spec', label: 'Quy cách' },
+    { key: 'appliedDate', label: 'Ngày áp dụng' },
     { key: 'category', label: 'Hạng mục' },
     { key: 'changeContent', label: 'Nội dung thay đổi' },
-    { key: 'appliedDate', label: 'Ngày áp dụng' },
     { key: 'oldPrice', label: 'Đơn giá cũ' },
     { key: 'newPrice', label: 'Đơn giá mới' },
     { key: 'changeRate', label: 'Tỷ lệ %' },
@@ -1042,11 +1107,11 @@ export function getDefaultDetailColumnVisibility(): Record<
     month: true,
     line: true,
     customer: true,
-    productName: true,
+    productName: false,
     spec: true,
+    appliedDate: true,
     category: true,
     changeContent: true,
-    appliedDate: true,
     oldPrice: true,
     newPrice: true,
     changeRate: true,

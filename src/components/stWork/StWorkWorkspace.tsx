@@ -480,6 +480,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             }
             realtimeTick={priceAdjustmentRealtimeTick}
             onAdjustmentsChanged={setPriceAdjustments}
+            onCategoriesChanged={setPriceAdjustmentCategories}
             onNavigateToCatalog={() => handleSelectTab('products_catalog')}
             onShowToast={onShowToast}
           />

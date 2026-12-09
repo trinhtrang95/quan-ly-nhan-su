@@ -19,6 +19,7 @@ import {
   formatAdjustmentMonthNumber,
   generatePreviewAdjustmentsFromCatalog,
   getDefaultDetailColumnVisibility,
+  getWeekOfMonthFromIsoDate,
   loadSavedDetailColumnVisibility,
   normalizeAdjustmentVersion,
   normalizeProductCodeForLookup,
@@ -26,6 +27,7 @@ import {
   readLocalStPriceAdjustments,
   sanitizeDetailColumnVisibility,
   saveDetailColumnVisibility,
+  ST_PRICE_ADJUSTMENT_STANDARD_LINES,
   StPriceAdjustment,
   StPriceAdjustmentFilters,
   StPriceAdjustmentRecord,
@@ -370,7 +372,7 @@ test('formatAdjustmentMonthNumber returns plain month numbers without prefix or 
   assert.equal(formatAdjustmentMonthNumber(''), '—');
 });
 
-test('detail column visibility persists cleanly in storage and protects locked columns', () => {
+test('detail column visibility persists cleanly in storage and places appliedDate right before category', () => {
   const keys = TOGGLEABLE_DETAIL_COLUMNS.map((c) => c.key);
   assert.deepEqual(keys, [
     'month',
@@ -378,9 +380,9 @@ test('detail column visibility persists cleanly in storage and protects locked c
     'customer',
     'productName',
     'spec',
+    'appliedDate',
     'category',
     'changeContent',
-    'appliedDate',
     'oldPrice',
     'newPrice',
     'changeRate',
@@ -396,18 +398,20 @@ test('detail column visibility persists cleanly in storage and protects locked c
 
   const defaults = loadSavedDetailColumnVisibility(mockStorage);
   assert.deepEqual(defaults, getDefaultDetailColumnVisibility());
+  assert.equal(defaults.productName, false);
+  assert.equal(defaults.appliedDate, true);
 
   const customized = {
     ...defaults,
     spec: false,
-    productName: false,
+    productName: true,
   };
   saveDetailColumnVisibility(customized, mockStorage);
   assert.ok(store.has(DETAIL_VISIBLE_COLUMNS_STORAGE_KEY));
 
   const reloaded = loadSavedDetailColumnVisibility(mockStorage);
   assert.equal(reloaded.spec, false);
-  assert.equal(reloaded.productName, false);
+  assert.equal(reloaded.productName, true);
   assert.equal(reloaded.month, true);
 
   // Corrupt storage values should fall back safely to boolean defaults
@@ -746,6 +750,124 @@ test('buildPriceAdjustmentsDetailWorkbook and buildPriceAdjustmentsMatrixWorkboo
   assert.equal(matrixHeaders[17], 'Tháng 12');
   assert.equal(matrixHeaders[18], 'Tổng lần sửa');
 });
+
+test('week-of-month helper, weekFilter, missing_old_price filter, and avgChangeRatePercent KPI work accurately', () => {
+  assert.deepEqual(
+    [...ST_PRICE_ADJUSTMENT_STANDARD_LINES],
+    ['S', 'U1', 'C1', 'E', 'SQ', 'M', 'ROTOR']
+  );
+
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-01'), 1);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-07'), 1);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-08'), 2);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-14'), 2);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-15'), 3);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-21'), 3);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-22'), 4);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-28'), 4);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-29'), 5);
+  assert.equal(getWeekOfMonthFromIsoDate('2026-12-31'), 5);
+  assert.equal(getWeekOfMonthFromIsoDate(''), null);
+
+  const index = buildCatalogLookupIndex(SAMPLE_PRODUCTS, SAMPLE_STATUSES);
+  const rawRecords: StPriceAdjustmentRecord[] = [
+    {
+      id: 'w1',
+      line: 'S',
+      customer: 'VINFAST',
+      productName: 'SP1',
+      productCode: '1421190-A01',
+      spec: '',
+      version: 'A2',
+      category: 'Cải tiến ST',
+      changeContent: 'Tuần 1 giảm',
+      appliedDate: '2026-12-03',
+      oldPrice: 20,
+      newPrice: 16, // changeRate = (16 - 20)/16 * 100 = -25%
+      changeRate: -25,
+    },
+    {
+      id: 'w2',
+      line: 'U1',
+      customer: 'KOREA',
+      productName: 'SP2',
+      productCode: 'KR-8820-B02',
+      spec: '',
+      version: 'A2',
+      category: 'Phiếu yêu cầu',
+      changeContent: 'Tuần 3 tăng',
+      appliedDate: '2026-12-18',
+      oldPrice: 10,
+      newPrice: 12.5, // changeRate = (12.5 - 10)/12.5 * 100 = +20%
+      changeRate: 20,
+    },
+    {
+      id: 'w3',
+      line: 'E',
+      customer: 'OTHER',
+      productName: 'SP3',
+      productCode: 'NO-OLD-01',
+      spec: '',
+      version: 'A2',
+      category: 'Khác',
+      changeContent: 'Chưa có giá cũ',
+      appliedDate: '2026-12-30',
+      oldPrice: 0,
+      newPrice: 15, // excluded from avgChangeRatePercent because oldPrice === 0
+      changeRate: 0,
+    },
+  ];
+  const enriched = filterAdjustmentsForDetailAndKpi(
+    enrichAdjustmentsWithCatalog(rawRecords, index)
+  );
+
+  const baseFilter: StPriceAdjustmentFilters = {
+    searchQuery: '',
+    yearFilter: '2026',
+    monthFilter: '12',
+    weekFilter: 'ALL',
+    fromDate: '',
+    toDate: '',
+    lineFilter: 'ALL',
+    customerFilter: 'ALL',
+    categoryFilter: 'ALL',
+    trendFilter: 'ALL',
+  };
+
+  assert.deepEqual(
+    filterStPriceAdjustments(enriched, { ...baseFilter, weekFilter: '1' }).map(
+      (r) => r.id
+    ),
+    ['w1']
+  );
+  assert.deepEqual(
+    filterStPriceAdjustments(enriched, { ...baseFilter, weekFilter: '3' }).map(
+      (r) => r.id
+    ),
+    ['w2']
+  );
+  assert.deepEqual(
+    filterStPriceAdjustments(enriched, { ...baseFilter, weekFilter: '5' }).map(
+      (r) => r.id
+    ),
+    ['w3']
+  );
+  assert.deepEqual(
+    filterStPriceAdjustments(enriched, {
+      ...baseFilter,
+      trendFilter: 'missing_old_price',
+    }).map((r) => r.id),
+    ['w3']
+  );
+
+  const kpis = computeStPriceAdjustmentKpis(enriched);
+  assert.equal(kpis.totalChangedItems, 3);
+  assert.equal(kpis.decreaseCount, 1);
+  assert.equal(kpis.increaseCount, 1);
+  // (-25 + 20) / 2 = -2.5
+  assert.ok(Math.abs(kpis.avgChangeRatePercent - -2.5) < 0.01);
+});
+
 
 
 
