@@ -287,7 +287,7 @@ export interface StPriceAdjustmentMatrixRow {
 }
 
 /**
- * Công thức chuẩn: ((Đơn giá mới - Đơn giá cũ) / Đơn giá mới) * 100
+ * Công thức chuẩn: old_price > 0 ? ((new_price - old_price) / old_price) * 100 : (new_price > 0 ? 100 : 0)
  */
 export function computePriceChangeRatePercent(
   oldPrice: number,
@@ -296,7 +296,8 @@ export function computePriceChangeRatePercent(
   const safeOld = Number(oldPrice) || 0;
   const safeNew = Number(newPrice) || 0;
   if (safeNew <= 0) return 0;
-  return ((safeNew - safeOld) / safeNew) * 100;
+  if (safeOld <= 0) return 100;
+  return ((safeNew - safeOld) / safeOld) * 100;
 }
 
 export function formatAdjustmentDecimalVN(value: number): string {
@@ -383,8 +384,17 @@ export function getWeekOfMonthFromIsoDate(isoDate: string): number | null {
   return 5;
 }
 
+/**
+ * Làm tròn lên 2 chữ số thập phân (ROUNDUP), tránh sai số dấu phẩy động JS.
+ */
+export function roundUp2(n: number): number {
+  const num = Number(n);
+  if (!Number.isFinite(num)) return 0;
+  return Math.ceil(Number((num * 100).toFixed(4))) / 100;
+}
+
 function roundTwoDecimals(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
+  return roundUp2(value);
 }
 
 /**
@@ -722,6 +732,9 @@ export function enrichAdjustmentsWithCatalog(
     const matched = findCatalogProductMatch(catalogIndex, rec.productCode);
     const versionNumber = parseAdjustmentVersionNumber(rec.version);
 
+    const roundedOld = roundUp2(rec.oldPrice);
+    const roundedNew = roundUp2(rec.newPrice);
+
     return {
       ...rec,
       line: matched?.product.line_name?.trim() || rec.line?.trim() || '—',
@@ -734,7 +747,11 @@ export function enrichAdjustmentsWithCatalog(
         rec.productName?.trim() ||
         '—',
       spec: matched?.product.specification?.trim() || rec.spec?.trim() || '—',
-      changeRate: computePriceChangeRatePercent(rec.oldPrice, rec.newPrice),
+      oldPrice: roundedOld,
+      newPrice: roundedNew,
+      changeRate: roundAdjustmentRate(
+        computePriceChangeRatePercent(roundedOld, roundedNew)
+      ),
       catalogMatched: Boolean(matched),
       matchedCatalogProductId: matched?.product.id ?? null,
       matchedCatalogProductCode: matched?.product.product_code ?? null,
@@ -909,9 +926,14 @@ export function computeStPriceAdjustmentKpis(
     }
   }
 
+  const roundedTotalOld = roundUp2(totalOldPrice);
+  const roundedTotalNew = roundUp2(totalNewPrice);
+
   const totalChangeRatePercent =
-    totalNewPrice > 0
-      ? ((totalNewPrice - totalOldPrice) / totalNewPrice) * 100
+    roundedTotalOld > 0
+      ? ((roundedTotalNew - roundedTotalOld) / roundedTotalOld) * 100
+      : roundedTotalNew > 0
+      ? 100
       : 0;
   const avgChangeRatePercent = rateCount > 0 ? rateSum / rateCount : 0;
 
@@ -920,8 +942,8 @@ export function computeStPriceAdjustmentKpis(
     uniqueProductCount: uniqueCodes.size,
     decreaseCount,
     increaseCount,
-    totalOldPrice,
-    totalNewPrice,
+    totalOldPrice: roundedTotalOld,
+    totalNewPrice: roundedTotalNew,
     totalChangeRatePercent,
     avgChangeRatePercent,
   };
@@ -1176,6 +1198,7 @@ export function saveDetailColumnVisibility(
 
 /**
  * Lấy danh sách lịch sử các phiên bản (bao gồm mốc gốc A1 từ Danh mục nếu khớp) cho một mã hàng.
+ * Sắp xếp giảm dần theo `versionNumber` và `appliedDate` để phiên bản mới nhất nằm trên cùng, mốc gốc A1 nằm dưới cùng.
  */
 export function buildProductVersionHistory(
   productCode: string,
@@ -1185,34 +1208,44 @@ export function buildProductVersionHistory(
   const targetLookup = normalizeProductCodeForLookup(productCode);
   const targetExact = normalizeExactProductCode(productCode);
 
-  const matchingRevisions = allRevisions
-    .filter((rec) => {
-      const recLookup = normalizeProductCodeForLookup(rec.productCode);
-      const recExact = normalizeExactProductCode(rec.productCode);
-      return (
-        (targetLookup && recLookup === targetLookup) ||
-        (targetExact && recExact === targetExact)
-      );
-    })
-    .slice()
-    .sort((a, b) => {
-      if (a.versionNumber !== b.versionNumber) {
-        return a.versionNumber - b.versionNumber;
+  const sortHistoryDesc = (
+    list: ReadonlyArray<EnrichedStPriceAdjustmentRecord>
+  ): EnrichedStPriceAdjustmentRecord[] =>
+    list.slice().sort((a, b) => {
+      if (b.versionNumber !== a.versionNumber) {
+        return b.versionNumber - a.versionNumber;
       }
-      return a.appliedDate.localeCompare(b.appliedDate);
+      return b.appliedDate.localeCompare(a.appliedDate);
     });
+
+  const matchingRevisions = allRevisions.filter((rec) => {
+    const recLookup = normalizeProductCodeForLookup(rec.productCode);
+    const recExact = normalizeExactProductCode(rec.productCode);
+    return (
+      (targetLookup && recLookup === targetLookup) ||
+      (targetExact && recExact === targetExact)
+    );
+  });
+
+  const ascendingForBaseline = matchingRevisions.slice().sort((a, b) => {
+    if (a.versionNumber !== b.versionNumber) {
+      return a.versionNumber - b.versionNumber;
+    }
+    return a.appliedDate.localeCompare(b.appliedDate);
+  });
 
   const catalogEntry = catalogIndex
     ? findCatalogProductMatch(catalogIndex, productCode)
     : null;
 
-  const firstRev = matchingRevisions[0];
+  const firstRev = ascendingForBaseline[0];
   if (catalogEntry || firstRev?.catalogMatched) {
-    const a1Price =
+    const a1Price = roundUp2(
       catalogEntry?.catalogUnitPrice ??
-      firstRev?.catalogBaselinePrice ??
-      firstRev?.oldPrice ??
-      0;
+        firstRev?.catalogBaselinePrice ??
+        firstRev?.oldPrice ??
+        0
+    );
     const a1Date =
       catalogEntry?.baselineDate ||
       firstRev?.catalogBaselineDate ||
@@ -1257,11 +1290,11 @@ export function buildProductVersionHistory(
         catalogBaselinePrice: a1Price,
         catalogBaselineDate: a1Date,
       };
-      return [a1Record, ...matchingRevisions];
+      return sortHistoryDesc([...matchingRevisions, a1Record]);
     }
   }
 
-  return matchingRevisions;
+  return sortHistoryDesc(matchingRevisions);
 }
 
 /**
@@ -1292,9 +1325,7 @@ export interface StPriceAdjustment {
 }
 
 export function roundAdjustmentPrice(value: number): number {
-  const num = Number(value);
-  if (!Number.isFinite(num)) return 0;
-  return Math.round((num + Number.EPSILON) * 100) / 100;
+  return roundUp2(value);
 }
 
 export function roundAdjustmentRate(value: number): number {
@@ -1423,6 +1454,8 @@ export function normalizeStPriceAdjustmentRow(
 export function mapStPriceAdjustmentToRecord(
   row: StPriceAdjustment
 ): StPriceAdjustmentRecord {
+  const oldPrice = roundUp2(row.old_price);
+  const newPrice = roundUp2(row.new_price);
   return {
     id: row.id,
     line: row.line || '—',
@@ -1436,10 +1469,10 @@ export function mapStPriceAdjustmentToRecord(
     category: normalizeStPriceAdjustmentCategory(row.change_category),
     changeContent: row.change_content || '—',
     appliedDate: row.applied_date,
-    oldPrice: roundAdjustmentPrice(row.old_price),
-    newPrice: roundAdjustmentPrice(row.new_price),
+    oldPrice,
+    newPrice,
     changeRate: roundAdjustmentRate(
-      computePriceChangeRatePercent(row.old_price, row.new_price)
+      computePriceChangeRatePercent(oldPrice, newPrice)
     ),
   };
 }
@@ -1793,30 +1826,37 @@ export function computeStPriceAdjustmentPeriodAnalytics(params: {
     }
   }
 
+  const roundedTotalOld = roundUp2(totalOldPrice);
+  const roundedTotalNew = roundUp2(totalNewPrice);
+
   const totalChangeRatePercent =
-    totalNewPrice > 0
-      ? roundAdjustmentRate(((totalNewPrice - totalOldPrice) / totalNewPrice) * 100)
+    roundedTotalNew > 0
+      ? roundAdjustmentRate(
+          computePriceChangeRatePercent(roundedTotalOld, roundedTotalNew)
+        )
       : 0;
 
   const categoryBreakdown = Array.from(catBuckets.values())
-    .map((b) => ({
-      category: b.category,
-      count: b.count,
-      sharePercent:
-        curList.length > 0
-          ? Number(((b.count / curList.length) * 100).toFixed(1))
-          : 0,
-      decreaseCount: b.decreaseCount,
-      increaseCount: b.increaseCount,
-      totalOldPrice: roundAdjustmentPrice(b.totalOldPrice),
-      totalNewPrice: roundAdjustmentPrice(b.totalNewPrice),
-      changeRatePercent:
-        b.totalNewPrice > 0
-          ? roundAdjustmentRate(
-              ((b.totalNewPrice - b.totalOldPrice) / b.totalNewPrice) * 100
-            )
-          : 0,
-    }))
+    .map((b) => {
+      const catOld = roundUp2(b.totalOldPrice);
+      const catNew = roundUp2(b.totalNewPrice);
+      return {
+        category: b.category,
+        count: b.count,
+        sharePercent:
+          curList.length > 0
+            ? Number(((b.count / curList.length) * 100).toFixed(1))
+            : 0,
+        decreaseCount: b.decreaseCount,
+        increaseCount: b.increaseCount,
+        totalOldPrice: catOld,
+        totalNewPrice: catNew,
+        changeRatePercent:
+          catNew > 0
+            ? roundAdjustmentRate(computePriceChangeRatePercent(catOld, catNew))
+            : 0,
+      };
+    })
     .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category, 'vi'));
 
   return {

@@ -25,6 +25,7 @@ import {
   normalizeProductCodeForLookup,
   parseAdjustmentVersionNumber,
   readLocalStPriceAdjustments,
+  roundUp2,
   sanitizeDetailColumnVisibility,
   saveDetailColumnVisibility,
   ST_PRICE_ADJUSTMENT_STANDARD_LINES,
@@ -144,17 +145,24 @@ const DEFAULT_FILTERS: StPriceAdjustmentFilters = {
   trendFilter: 'ALL',
 };
 
-test('computePriceChangeRatePercent matches ((new - old) / new) * 100 formula', () => {
+test('computePriceChangeRatePercent matches ((new - old) / old) * 100 formula and roundUp2 rounds up at 2 decimals', () => {
   assert.equal(computePriceChangeRatePercent(12.5, 12.5), 0);
   assert.equal(
     Number(computePriceChangeRatePercent(12.5, 10.0).toFixed(2)),
-    -25
+    -20
   );
   assert.equal(
     Number(computePriceChangeRatePercent(9.8, 10.65).toFixed(2)),
-    7.98
+    8.67
   );
   assert.equal(computePriceChangeRatePercent(10, 0), 0);
+  assert.equal(computePriceChangeRatePercent(0, 10), 100);
+
+  assert.equal(roundUp2(10.121), 10.13);
+  assert.equal(roundUp2(1.005), 1.01);
+  assert.equal(roundUp2(18.004), 18.01);
+  assert.equal(roundUp2(12.5), 12.5);
+  assert.equal(roundUp2(10.12), 10.12);
 });
 
 test('normalizeProductCodeForLookup handles whitespace, case, and all 19 stage suffixes', () => {
@@ -304,6 +312,15 @@ test('detail/KPI exclude A1 completely while Matrix pulls A1 baseline from catal
   const kpi = computeStPriceAdjustmentKpis(filtered2026);
   assert.equal(kpi.totalChangedItems, previewRaw.length);
   assert.equal(kpi.uniqueProductCount, 6);
+  assert.equal(
+    Number(kpi.totalChangeRatePercent.toFixed(2)),
+    Number(
+      (
+        ((kpi.totalNewPrice - kpi.totalOldPrice) / kpi.totalOldPrice) *
+        100
+      ).toFixed(2)
+    )
+  );
 
   // Injecting a pending File-1-only row (newPrice: 0) must not skew aggregate price sums or % rate
   const pendingRow: EnrichedStPriceAdjustmentRecord = {
@@ -423,7 +440,7 @@ test('detail column visibility persists cleanly in storage and places appliedDat
   assert.equal(sanitized.month, true);
 });
 
-test('buildProductVersionHistory includes A1 baseline from catalog and sorts A2+ versions chronologically', () => {
+test('buildProductVersionHistory includes A1 baseline from catalog and sorts descending (newest first, A1 at bottom)', () => {
   const index = buildCatalogLookupIndex(SAMPLE_PRODUCTS, SAMPLE_STATUSES);
   const previewRaw = generatePreviewAdjustmentsFromCatalog(index, 2026);
   const enriched = filterAdjustmentsForDetailAndKpi(
@@ -433,9 +450,9 @@ test('buildProductVersionHistory includes A1 baseline from catalog and sorts A2+
   const history = buildProductVersionHistory('1421190-A01', enriched, index);
   assert.deepEqual(
     history.map((h) => h.version),
-    ['A1', 'A2', 'A3', 'A4', 'A5']
+    ['A5', 'A4', 'A3', 'A2', 'A1']
   );
-  assert.equal(history[0].newPrice, 20.0);
+  assert.equal(history[4].newPrice, 20.0);
 });
 
 test('normalizeAdjustmentVersion and computeSuggestedNextVersionAndOldPrice handle A1 baseline and consecutive A2+ versions', () => {
@@ -698,7 +715,7 @@ test('computeStPriceAdjustmentPeriodAnalytics aggregates counts, sums, previous 
   assert.equal(analytics.increaseCount, 1);
   assert.equal(analytics.totalOldPrice, 30);
   assert.equal(analytics.totalNewPrice, 28);
-  assert.equal(analytics.totalChangeRatePercent, -7.1);
+  assert.equal(analytics.totalChangeRatePercent, -6.7);
   assert.equal(analytics.prevTotalCount, 1);
   assert.equal(analytics.countDelta, 1);
   assert.equal(analytics.categoryBreakdown.length, 3);
@@ -783,8 +800,8 @@ test('week-of-month helper, weekFilter, missing_old_price filter, and avgChangeR
       changeContent: 'Tuần 1 giảm',
       appliedDate: '2026-12-03',
       oldPrice: 20,
-      newPrice: 16, // changeRate = (16 - 20)/16 * 100 = -25%
-      changeRate: -25,
+      newPrice: 16, // changeRate = (16 - 20)/20 * 100 = -20%
+      changeRate: -20,
     },
     {
       id: 'w2',
@@ -798,8 +815,8 @@ test('week-of-month helper, weekFilter, missing_old_price filter, and avgChangeR
       changeContent: 'Tuần 3 tăng',
       appliedDate: '2026-12-18',
       oldPrice: 10,
-      newPrice: 12.5, // changeRate = (12.5 - 10)/12.5 * 100 = +20%
-      changeRate: 20,
+      newPrice: 12.5, // changeRate = (12.5 - 10)/10 * 100 = +25%
+      changeRate: 25,
     },
     {
       id: 'w3',
@@ -864,8 +881,8 @@ test('week-of-month helper, weekFilter, missing_old_price filter, and avgChangeR
   assert.equal(kpis.totalChangedItems, 3);
   assert.equal(kpis.decreaseCount, 1);
   assert.equal(kpis.increaseCount, 1);
-  // (-25 + 20) / 2 = -2.5
-  assert.ok(Math.abs(kpis.avgChangeRatePercent - -2.5) < 0.01);
+  // (-20 + 25) / 2 = +2.5
+  assert.ok(Math.abs(kpis.avgChangeRatePercent - 2.5) < 0.01);
 });
 
 

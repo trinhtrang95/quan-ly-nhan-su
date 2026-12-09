@@ -956,7 +956,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                             <td className="px-2 py-1.5 text-right border-r border-slate-100">
                               <input
                                 type="number"
-                                step="0.01"
+                                step="0.001"
                                 min="0"
                                 data-testid={`st-pa-import-row-old-price-${item.productCode}-${item.version}`}
                                 value={item.oldPrice}

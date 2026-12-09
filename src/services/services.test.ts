@@ -1572,9 +1572,9 @@ test('stWorkService exposes st_price_adjustments CRUD, SQL schema, version norma
   assert.equal(created.version_num, 3);
   assert.equal(created.report_year, 2026);
   assert.equal(created.report_month, 6);
-  assert.equal(created.old_price, 18);
-  assert.equal(created.new_price, 15);
-  assert.equal(created.change_rate, -20);
+  assert.equal(created.old_price, 18.01);
+  assert.equal(created.new_price, 15.01);
+  assert.equal(created.change_rate, -16.7);
 
   const patched = await stWorkService.upsertStPriceAdjustment({
     id: 'pa-created-1',
@@ -1586,7 +1586,7 @@ test('stWorkService exposes st_price_adjustments CRUD, SQL schema, version norma
   });
   assert.equal(calls[3].method, 'PATCH');
   assert.equal(patched.report_month, 7);
-  assert.equal(patched.change_rate, 10);
+  assert.equal(patched.change_rate, 11.1);
 
   await stWorkService.deleteStPriceAdjustment('pa-created-1');
   assert.equal(calls[4].method, 'DELETE');

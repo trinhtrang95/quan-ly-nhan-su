@@ -11,8 +11,11 @@ import {
   normalizeStPriceAdjustmentCategory,
   roundAdjustmentPrice,
   roundAdjustmentRate,
+  roundUp2,
   StPriceAdjustment,
 } from './stPriceAdjustmentsLogic';
+
+export { roundUp2 };
 import {
   getLocalIsoDateToday,
   shiftIsoDateByDays,

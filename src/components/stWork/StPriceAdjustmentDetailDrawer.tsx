@@ -35,8 +35,8 @@ import {
   normalizeAdjustmentVersion,
   normalizeExactProductCode,
   normalizeStPriceAdjustmentCategory,
-  roundAdjustmentPrice,
   roundAdjustmentRate,
+  roundUp2,
   ST_PRICE_ADJUSTMENT_CATEGORIES,
   StPriceAdjustmentCategory,
 } from '../../utils/stPriceAdjustmentsLogic';
@@ -315,10 +315,10 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
   const parsedOldPrice = Number(oldPriceStr);
   const parsedNewPrice = Number(newPriceStr);
   const roundedPreviewOld = Number.isFinite(parsedOldPrice)
-    ? roundAdjustmentPrice(parsedOldPrice)
+    ? roundUp2(parsedOldPrice)
     : 0;
   const roundedPreviewNew = Number.isFinite(parsedNewPrice)
-    ? roundAdjustmentPrice(parsedNewPrice)
+    ? roundUp2(parsedNewPrice)
     : 0;
 
   const previewRate = useMemo(() => {
@@ -399,8 +399,8 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
         change_category: category,
         change_content: changeContent.trim(),
         applied_date: appliedDate,
-        old_price: roundAdjustmentPrice(parsedOldPrice),
-        new_price: roundAdjustmentPrice(parsedNewPrice),
+        old_price: roundUp2(parsedOldPrice),
+        new_price: roundUp2(parsedNewPrice),
       });
     } catch (err) {
       setFormError(
@@ -790,11 +790,11 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                   id="st-pa-drawer-old-price"
                   data-testid="st-pa-drawer-old-price"
                   type="number"
-                  step="0.01"
+                  step="0.001"
                   min="0"
                   value={oldPriceStr}
                   onChange={(e) => setOldPriceStr(e.target.value)}
-                  placeholder="0.00"
+                  placeholder="0.000"
                   className="w-full h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
                 />
               </div>
@@ -810,8 +810,8 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                   id="st-pa-drawer-new-price"
                   data-testid="st-pa-drawer-new-price"
                   type="number"
-                  step="0.01"
-                  min="0.01"
+                  step="0.001"
+                  min="0.001"
                   value={newPriceStr}
                   onChange={(e) => setNewPriceStr(e.target.value)}
                   placeholder="Nhập đơn giá mới..."
@@ -837,7 +837,7 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                     {formatAdjustmentPercentVN(previewRate, { signed: true })}
                   </span>
                   <span className="text-[10px] font-sans font-normal text-slate-500">
-                    (Mới−Cũ)/Mới
+                    (Mới−Cũ)/Cũ
                   </span>
                 </div>
               </div>
@@ -862,13 +862,13 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
               />
             </div>
 
-            {/* Vertical Version History Timeline (A1 -> An) */}
-            <div className="pt-1 space-y-2">
+            {/* Vertical Version History Timeline (Mới -> Cũ) */}
+            <div className="pt-1 space-y-1.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-[11px] font-bold text-slate-700 uppercase tracking-tight inline-flex items-center gap-1.5">
                   <History className="w-3.5 h-3.5 text-[#14539E]" />
                   <span>
-                    Lịch sử các phiên bản (A1 → An)
+                    Lịch sử các phiên bản (Mới → Cũ)
                     {activeProductCode ? ` — ${activeProductCode}` : ''}
                   </span>
                 </h3>
@@ -885,12 +885,12 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
               </div>
 
               {!activeProductCode ? (
-                <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 text-center text-xs text-slate-500">
+                <div className="p-3.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 text-center text-xs text-slate-500">
                   Chọn một Mã hàng ở trên để xem mốc gốc A1 và toàn bộ lịch sử
                   điều chỉnh đơn giá.
                 </div>
               ) : versionHistory.length === 0 ? (
-                <div className="p-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 text-center text-xs text-slate-500">
+                <div className="p-3.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 text-center text-xs text-slate-500">
                   Chưa có phiên bản điều chỉnh nào cho mã hàng{' '}
                   <strong className="font-mono text-slate-700">
                     {activeProductCode}
@@ -900,7 +900,7 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
               ) : (
                 <div
                   data-testid="st-pa-drawer-history-timeline"
-                  className="relative pl-4 space-y-2 before:content-[''] before:absolute before:left-[7px] before:top-2 before:bottom-2 before:w-px before:bg-slate-200"
+                  className="relative pl-4 space-y-1.5 before:content-[''] before:absolute before:left-[7px] before:top-2 before:bottom-2 before:w-px before:bg-slate-200"
                 >
                   {versionHistory.map((ver) => {
                     const isBase = ver.versionNumber === 1;
@@ -908,16 +908,19 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                       mode === 'edit' && record && ver.id === record.id;
                     const dec = ver.changeRate < -0.001;
                     const inc = ver.changeRate > 0.001;
+                    const hasContent =
+                      Boolean(ver.changeContent) && ver.changeContent !== '—';
 
                     return (
                       <div
                         key={ver.id}
+                        data-testid={`st-pa-drawer-history-item-${ver.version}`}
                         onClick={() => {
                           if (!isBase && !isCurrent) {
                             onSelectHistoryRecord(ver);
                           }
                         }}
-                        className={`relative rounded-xl border px-3 py-2 text-xs transition-colors ${
+                        className={`relative rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
                           isCurrent
                             ? 'bg-blue-50/90 border-blue-300'
                             : isBase
@@ -927,7 +930,7 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                       >
                         <span
                           aria-hidden="true"
-                          className={`absolute -left-[13px] top-3.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
+                          className={`absolute -left-[13px] top-2.5 w-2.5 h-2.5 rounded-full border-2 border-white ${
                             isCurrent
                               ? 'bg-[#14539E]'
                               : isBase
@@ -940,39 +943,43 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                           }`}
                         />
 
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="font-mono font-bold text-slate-900">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className={`inline-flex items-center px-1.5 py-0.5 rounded font-mono text-[10.5px] font-bold shrink-0 ${
+                                isCurrent
+                                  ? 'bg-[#14539E] text-white'
+                                  : isBase
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-slate-100 text-slate-800'
+                              }`}
+                            >
                               {ver.version}
                             </span>
-                            {isBase && (
-                              <span className="text-[10.5px] font-medium text-slate-500">
-                                (Mốc gốc Danh mục)
+                            {isBase ? (
+                              <span className="text-[11px] font-medium text-slate-500 truncate">
+                                Mốc gốc Danh mục
+                              </span>
+                            ) : (
+                              <span
+                                className="text-[11px] font-medium text-slate-700 truncate"
+                                title={ver.category}
+                              >
+                                {ver.category}
                               </span>
                             )}
                             {isCurrent && (
-                              <span className="text-[10.5px] font-semibold text-[#14539E]">
+                              <span className="text-[10px] font-semibold text-[#14539E] shrink-0">
                                 (Đang sửa)
-                              </span>
-                            )}
-                            {!isBase && (
-                              <span className="text-[11px] text-slate-500 truncate">
-                                · {ver.category}
                               </span>
                             )}
                           </div>
 
-                          <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
-                            {formatAdjustmentDateVN(ver.appliedDate)}
-                          </span>
-                        </div>
-
-                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-600 truncate max-w-[340px]">
-                            {ver.changeContent}
-                          </span>
-
                           <div className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums shrink-0">
+                            <span className="text-slate-500">
+                              {formatAdjustmentDateVN(ver.appliedDate)}
+                            </span>
+                            <span className="text-slate-300">|</span>
                             {isBase ? (
                               <strong className="text-slate-800">
                                 {formatAdjustmentDecimalVN(ver.newPrice)}
@@ -982,12 +989,12 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                                 <span className="text-slate-500">
                                   {formatAdjustmentDecimalVN(ver.oldPrice)}
                                 </span>
-                                <ArrowRight className="w-3 h-3 text-slate-400" />
+                                <ArrowRight className="w-2.5 h-2.5 text-slate-400 shrink-0" />
                                 <strong className="text-slate-900">
                                   {formatAdjustmentDecimalVN(ver.newPrice)}
                                 </strong>
                                 <span
-                                  className={`ml-1 font-bold ${
+                                  className={`font-bold ${
                                     dec
                                       ? 'text-emerald-700'
                                       : inc
@@ -1005,6 +1012,15 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                             )}
                           </div>
                         </div>
+
+                        {hasContent && (
+                          <div
+                            title={ver.changeContent}
+                            className="mt-0.5 text-[10.5px] text-slate-500 truncate leading-snug"
+                          >
+                            {ver.changeContent}
+                          </div>
+                        )}
                       </div>
                     );
                   })}

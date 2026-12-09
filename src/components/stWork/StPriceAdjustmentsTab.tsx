@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
   Check,
   ChevronDown,
   Columns3,
@@ -1218,8 +1216,8 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     setHoveredBadge({ record, x: clampedX, y, placement });
   };
 
-  const avgRateIsNegative = kpis.avgChangeRatePercent < -0.001;
-  const avgRateIsPositive = kpis.avgChangeRatePercent > 0.001;
+  const totalRateIsNegative = kpis.totalChangeRatePercent < -0.001;
+  const totalRateIsPositive = kpis.totalChangeRatePercent > 0.001;
 
   // Nếu cột Nội dung thay đổi bị ẩn, cột Tên hàng (nếu bật) tự động lấy không gian linh hoạt (w-auto)
   const contentColVisible = columnVisibility.changeContent;
@@ -1254,7 +1252,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
       data-catalog-map-size={productMap.size}
       className="flex-1 min-h-0 flex flex-col font-sans overflow-hidden gap-2"
     >
-      {/* HÀNG 1 (TRÊN CÙNG): Thanh chuyển đổi chế độ xem */}
+      {/* HÀNG 1 (TRÊN CÙNG): Thanh chuyển đổi chế độ xem + Nhóm nút thao tác */}
       <ViewModeSwitcherBar
         ariaLabel="Chế độ xem điều chỉnh đơn giá"
         dataTestId="st-pa-view-switcher"
@@ -1281,124 +1279,55 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
             testId: 'st-pa-mode-matrix',
           },
         ]}
+        rightSlot={
+          <div
+            data-testid="st-pa-action-buttons"
+            className="flex items-center gap-1.5 shrink-0"
+          >
+            <button
+              type="button"
+              data-testid="st-pa-export-excel-btn"
+              disabled={isExporting}
+              onClick={() => void handleExportExcel()}
+              className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-emerald-700 hover:border-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              {isExporting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Download className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>Xuất Excel</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="st-pa-import-excel-btn"
+              onClick={() => setIsImportModalOpen(true)}
+              className="h-8 px-2.5 rounded-lg border border-[#14539E]/30 bg-white hover:bg-blue-50 text-[#14539E] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>Nhập &amp; Tính từ Excel</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="st-pa-add-manual-btn"
+              onClick={handleOpenCreateDrawer}
+              className={PRIMARY_ADD_BTN_CLASS}
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>Thêm thủ công</span>
+            </button>
+          </div>
+        }
       />
 
-      {/* HÀNG 2: Dải KPI 4 pill gọn thoáng (trái) + Nhóm nút thao tác (phải) */}
-      <div
-        data-testid="st-pa-kpi-actions-row"
-        className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 shrink-0"
-      >
-        {/* 4 thẻ KPI dạng pill tách biệt khoảng cách thoáng */}
-        <div
-          data-testid="st-pa-kpi-strip"
-          className="flex flex-wrap items-center gap-2 flex-1 min-w-0"
-        >
-          <span
-            data-testid="st-pa-kpi-total-changed"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-slate-700 text-[11.5px] font-medium shadow-2xs whitespace-nowrap"
-          >
-            <span>Tổng điều chỉnh:</span>
-            <strong className="font-mono font-bold text-[#14539E] tabular-nums">
-              {formatNumberVN(kpis.totalChangedItems)} mã (
-              {formatNumberVN(kpis.uniqueProductCount)} SP)
-            </strong>
-          </span>
-
-          <span
-            data-testid="st-pa-kpi-decrease"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11.5px] font-semibold shadow-2xs whitespace-nowrap"
-          >
-            <ArrowDownRight className="w-3.5 h-3.5 shrink-0" />
-            <span>Giảm giá:</span>
-            <strong className="font-mono font-bold tabular-nums">
-              {formatNumberVN(kpis.decreaseCount)}
-            </strong>
-          </span>
-
-          <span
-            data-testid="st-pa-kpi-increase"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 text-[11.5px] font-semibold shadow-2xs whitespace-nowrap"
-          >
-            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-            <span>Tăng giá:</span>
-            <strong className="font-mono font-bold tabular-nums">
-              {formatNumberVN(kpis.increaseCount)}
-            </strong>
-          </span>
-
-          <span
-            data-testid="st-pa-kpi-avg-rate"
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-[11.5px] font-semibold shadow-2xs whitespace-nowrap ${
-              avgRateIsNegative
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : avgRateIsPositive
-                ? 'bg-rose-50 text-rose-600 border-rose-200'
-                : 'bg-white text-slate-700 border-slate-200'
-            }`}
-          >
-            {avgRateIsNegative && (
-              <ArrowDownRight className="w-3.5 h-3.5 shrink-0" />
-            )}
-            {avgRateIsPositive && (
-              <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>Biến động TB:</span>
-            <strong className="font-mono font-bold tabular-nums">
-              {formatAdjustmentPercentVN(kpis.avgChangeRatePercent, {
-                signed: true,
-              })}
-            </strong>
-          </span>
-        </div>
-
-        {/* Nhóm nút thao tác (bên phải) */}
-        <div
-          data-testid="st-pa-action-buttons"
-          className="flex items-center gap-1.5 shrink-0"
-        >
-          <button
-            type="button"
-            data-testid="st-pa-export-excel-btn"
-            disabled={isExporting}
-            onClick={() => void handleExportExcel()}
-            className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-emerald-700 hover:border-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
-          >
-            {isExporting ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-            ) : (
-              <Download className="w-3.5 h-3.5 shrink-0" />
-            )}
-            <span>Xuất Excel</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="st-pa-import-excel-btn"
-            onClick={() => setIsImportModalOpen(true)}
-            className="h-8 px-2.5 rounded-lg border border-[#14539E]/30 bg-white hover:bg-blue-50 text-[#14539E] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Upload className="w-3.5 h-3.5 shrink-0" />
-            <span>Nhập &amp; Tính từ Excel</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="st-pa-add-manual-btn"
-            onClick={handleOpenCreateDrawer}
-            className={PRIMARY_ADD_BTN_CLASS}
-          >
-            <Plus className="w-3.5 h-3.5 shrink-0" />
-            <span>Thêm thủ công</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3. Data Card Shell: Bộ lọc 1 hàng 7 ô chuẩn + Bảng vừa khít + Cột hiển thị ở chân bảng */}
+      {/* 2. Data Card Shell: Bộ lọc 1 hàng 7 ô chuẩn + Bảng vừa khít + Tổng hợp & Phân trang ở chân bảng */}
       <DataTableCardShell
         dataTestId="st-pa-card"
         toolbarTestId="st-pa-toolbar"
         bodyTestId="st-pa-table-wrapper"
-        bodyClassName="flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
+        bodyClassName="flex-1 min-h-0 overflow-auto"
         toolbarClassName="px-2.5 py-2 lg:flex-nowrap gap-1.5 relative z-20"
         leftControlsClassName="flex flex-wrap lg:flex-nowrap items-center gap-1.5 flex-1 min-w-0"
         leftControls={
@@ -1661,23 +1590,71 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   </div>
                 ),
                 summaryItems: (
-                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                    <span className="font-mono text-slate-700">
-                      Hiển thị:{' '}
-                      <strong className="text-[#14539E]">
-                        {formatNumberVN(filteredRecords.length)}
-                      </strong>{' '}
-                      bản ghi ({formatNumberVN(kpis.uniqueProductCount)} mã hàng)
-                    </span>
-                    <span className="text-slate-300">|</span>
-                    <span className="font-mono text-emerald-700">
-                      Giảm giá: <strong>{formatNumberVN(kpis.decreaseCount)}</strong>
-                    </span>
-                    <span className="text-slate-300">|</span>
-                    <span className="font-mono text-rose-600">
-                      Tăng giá: <strong>{formatNumberVN(kpis.increaseCount)}</strong>
-                    </span>
-                  </div>
+                  <>
+                    <div
+                      data-testid="st-pa-footer-summary-left"
+                      className="flex flex-wrap items-center gap-3 text-[11px]"
+                    >
+                      <span className="font-mono text-slate-700">
+                        Hiển thị:{' '}
+                        <strong className="text-[#14539E]">
+                          {formatNumberVN(filteredRecords.length)}
+                        </strong>{' '}
+                        bản ghi ({formatNumberVN(kpis.uniqueProductCount)} mã hàng)
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="font-mono text-emerald-700">
+                        Giảm giá: <strong>{formatNumberVN(kpis.decreaseCount)}</strong>
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="font-mono text-rose-600">
+                        Tăng giá: <strong>{formatNumberVN(kpis.increaseCount)}</strong>
+                      </span>
+                    </div>
+
+                    <div
+                      data-testid="st-pa-footer-summary-right"
+                      className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums"
+                    >
+                      <span className="text-slate-600">
+                        Tổng ĐG cũ:{' '}
+                        <strong
+                          data-testid="st-pa-footer-sum-old"
+                          className="text-slate-800"
+                        >
+                          {formatAdjustmentDecimalVN(kpis.totalOldPrice)}
+                        </strong>
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-slate-600">
+                        Tổng ĐG mới:{' '}
+                        <strong
+                          data-testid="st-pa-footer-sum-new"
+                          className="text-slate-900"
+                        >
+                          {formatAdjustmentDecimalVN(kpis.totalNewPrice)}
+                        </strong>
+                      </span>
+                      <span className="text-slate-300">|</span>
+                      <span
+                        className={
+                          totalRateIsNegative
+                            ? 'text-emerald-700'
+                            : totalRateIsPositive
+                            ? 'text-rose-600'
+                            : 'text-slate-600'
+                        }
+                      >
+                        Tỷ lệ thay đổi:{' '}
+                        <strong data-testid="st-pa-footer-total-rate">
+                          {formatAdjustmentPercentVN(
+                            kpis.totalChangeRatePercent,
+                            { signed: true }
+                          )}
+                        </strong>
+                      </span>
+                    </div>
+                  </>
                 ),
               }
             : undefined
@@ -1863,7 +1840,9 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
           /* CHẾ ĐỘ 1: BẢNG CHI TIẾT VỪA KHÍT 100% CHIỀU RỘNG (không cuộn ngang, hỗ trợ chọn cột hiển thị) */
           <table
             data-testid="st-pa-detail-table"
-            className="w-full table-fixed border-collapse text-left"
+            className={`w-full ${
+              columnVisibility.productName ? 'min-w-[1220px]' : 'min-w-[1115px]'
+            } table-fixed border-collapse text-left`}
           >
             <thead className="sticky top-0 z-10 bg-slate-100 text-[10px] font-bold text-slate-600 uppercase tracking-tight">
               <tr>
@@ -1879,7 +1858,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 {columnVisibility.month && (
                   <th
                     data-testid="st-pa-detail-th-month"
-                    className="w-[46px] bg-slate-100 px-1 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap"
+                    className="w-[54px] bg-slate-100 px-1 py-2 text-center border-r border-b border-slate-200 whitespace-nowrap"
                   >
                     Tháng
                   </th>
@@ -1957,7 +1936,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 {columnVisibility.category && (
                   <th
                     data-testid="st-pa-detail-th-category"
-                    className="w-[126px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200 leading-tight"
+                    className="w-[225px] min-w-[215px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200 leading-tight"
                   >
                     Hạng mục
                   </th>
@@ -2121,7 +2100,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
 
                     {/* 9. Hạng mục (chọn nhanh trực tiếp trên dòng) */}
                     {columnVisibility.category && (
-                      <td className="px-1 py-1.5 border-r border-b border-slate-200/80 align-middle">
+                      <td className="min-w-[215px] px-1 py-1.5 border-r border-b border-slate-200/80 align-middle">
                         <button
                           type="button"
                           data-testid={`st-pa-inline-cat-btn-${item.id}`}
@@ -2132,13 +2111,15 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                             handleOpenCategoryMenu(e.currentTarget, item.id)
                           }
                           title={`Nhấp để đổi hạng mục (${item.category})`}
-                          className={`w-full px-1.5 py-1 rounded-md border text-left text-[11px] font-medium inline-flex items-center justify-between gap-1 transition-colors cursor-pointer disabled:opacity-60 ${
+                          className={`w-full px-1.5 py-1 rounded-md border text-left text-[11px] font-medium inline-flex items-center justify-between gap-1.5 transition-colors cursor-pointer disabled:opacity-60 ${
                             isCategoryDropdownOpen
                               ? 'border-[#14539E] bg-blue-50/70 text-[#14539E]'
                               : 'border-transparent hover:border-slate-300 hover:bg-slate-100/80 text-slate-700'
                           }`}
                         >
-                          <span className="truncate">{item.category}</span>
+                          <span className="whitespace-normal break-words leading-snug text-left">
+                            {item.category}
+                          </span>
                           {isSavingRow ? (
                             <Loader2 className="w-3 h-3 animate-spin text-[#14539E] shrink-0" />
                           ) : (

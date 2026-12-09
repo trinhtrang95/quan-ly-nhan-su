@@ -351,11 +351,11 @@ test('analyzePriceAdjustmentImportWorkbooks chains consecutive A12->A13 prices, 
   assert.equal(a12.productName, 'Biến áp xung AA-0148');
   assert.equal(a12.oldPrice, 14.0);
   assert.equal(a12.newPrice, 12.5);
-  assert.equal(a12.changeRate, -12);
+  assert.equal(a12.changeRate, -10.7);
   // A13 chains directly from A12 in the same batch!
   assert.equal(a13.oldPrice, 12.5);
   assert.equal(a13.newPrice, 10.0);
-  assert.equal(a13.changeRate, -25);
+  assert.equal(a13.changeRate, -20);
   assert.ok(a13.oldPriceSourceLabel.includes('A12'));
 
   const vf = result.items.find((i) => i.key === '1421190-A01-SOL::A2');
@@ -365,7 +365,7 @@ test('analyzePriceAdjustmentImportWorkbooks chains consecutive A12->A13 prices, 
   assert.equal(vf.customer, 'VINFAST');
   assert.equal(vf.oldPrice, 24.5); // Catalog A1 unit_price
   assert.equal(vf.newPrice, 20.0);
-  assert.equal(vf.changeRate, -22.5);
+  assert.equal(vf.changeRate, -18.4);
 
   const pn = result.items.find((i) => i.key === 'PN-320::A3');
   assert.ok(pn);
@@ -578,12 +578,12 @@ test('Scenario B (file2_only) extracts versions/dates from File 2, filters A1 & 
   assert.equal(a2.appliedDate, '2026-08-25');
   assert.equal(a2.oldPrice, 24.5);
   assert.equal(a2.newPrice, 20.0);
-  assert.equal(a2.changeRate, -22.5);
+  assert.equal(a2.changeRate, -18.4);
   assert.equal(a2.waitingForFile2, false);
 
   assert.equal(a3.oldPrice, 20.0);
   assert.equal(a3.newPrice, 18.0);
-  assert.equal(a3.changeRate, -11.1);
+  assert.equal(a3.changeRate, -10);
 });
 
 test('Smart Merge Direction 1 (File 1 saved first, then file2_only) updates prices while strictly preserving File 1 metadata', () => {
@@ -675,7 +675,7 @@ test('Smart Merge Direction 2 (File 2 saved first, then file1_only) preserves Fi
     applied_date: '2026-08-24',
     old_price: 24.5,
     new_price: 19.6,
-    change_rate: -25.0,
+    change_rate: -20.0,
     registered_by: null,
     confirmed_date: null,
     confirmed_by: null,
@@ -707,7 +707,7 @@ test('Smart Merge Direction 2 (File 2 saved first, then file1_only) preserves Fi
   assert.equal(item.waitingForFile2, false);
   assert.equal(item.oldPrice, 24.5);
   assert.equal(item.newPrice, 19.6);
-  assert.equal(item.changeRate, -25.0);
+  assert.equal(item.changeRate, -20.0);
   assert.equal(item.appliedDate, '2026-08-26');
 
   const payloads = buildSmartMergedAdjustmentUpsertInputs({
@@ -793,7 +793,7 @@ test('sanitizePriceAdjustmentDbRow whitelists valid 19 DB columns, converts empt
   assert.equal(clean.confirmed_by, null);
   assert.equal(clean.old_price, 24.5);
   assert.equal(clean.new_price, 20);
-  assert.equal(clean.change_rate, -22.5);
+  assert.equal(clean.change_rate, -18.4);
   assert.equal('missingOldPrice' in clean, false);
   assert.equal('selected' in clean, false);
 });
@@ -815,7 +815,7 @@ test('applySmartMergeToDbPayload merges 1-file uploads safely against existing D
     applied_date: '2026-08-24',
     old_price: 24.5,
     new_price: 19.6,
-    change_rate: -25,
+    change_rate: -20,
     registered_by: null,
     confirmed_date: null,
     confirmed_by: null,
@@ -844,7 +844,7 @@ test('applySmartMergeToDbPayload merges 1-file uploads safely against existing D
   );
   assert.equal(mergedF1OntoF2.old_price, 24.5);
   assert.equal(mergedF1OntoF2.new_price, 19.6);
-  assert.equal(mergedF1OntoF2.change_rate, -25);
+  assert.equal(mergedF1OntoF2.change_rate, -20);
   assert.equal(mergedF1OntoF2.registered_by, 'lan');
   assert.equal(mergedF1OntoF2.confirmed_date, '2026-08-26');
 
@@ -876,7 +876,7 @@ test('applySmartMergeToDbPayload merges 1-file uploads safely against existing D
     'file2_only'
   );
   assert.equal(mergedF2OntoF1.new_price, 20);
-  assert.equal(mergedF2OntoF1.change_rate, -22.5);
+  assert.equal(mergedF2OntoF1.change_rate, -18.4);
   assert.equal(mergedF2OntoF1.change_category, 'Cải tiến ST');
   assert.equal(mergedF2OntoF1.change_content, 'Giữ nội dung File 1');
   assert.equal(mergedF2OntoF1.registered_by, 'hoa');
@@ -931,7 +931,7 @@ test('A1 baseline unit_price auto-populates oldPrice with missingOldPrice=false 
   assert.equal(result.items[0].oldPrice, 24.5);
   assert.equal(result.items[0].missingOldPrice, false);
   assert.equal(result.items[0].newPrice, 20.0);
-  assert.equal(result.items[0].changeRate, -22.5);
+  assert.equal(result.items[0].changeRate, -18.4);
 });
 
 test('Blank fromDate and toDate reads 100% of A2+ rows across any dates, and single-bound dates filter accurately', () => {
