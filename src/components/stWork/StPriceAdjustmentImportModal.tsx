@@ -10,10 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {
-  formatNumberVN,
-  getFriendlyErrorMessage,
-} from '../../utils/errorAndSecurityService';
+import { formatNumberVN } from '../../utils/errorAndSecurityService';
 import { StNewProductStatus, StProduct } from '../../utils/stWorkLogic';
 import {
   batchUpsertStPriceAdjustments,
@@ -32,6 +29,7 @@ import {
 import {
   analyzePriceAdjustmentImportWorkbooks,
   buildSmartMergedAdjustmentUpsertInputs,
+  extractDetailedImportErrorMessage,
   getCurrentLocalWeekRange,
   PriceAdjustmentImportAnalysisResult,
   PriceAdjustmentImportDedupeMode,
@@ -210,7 +208,7 @@ export const StPriceAdjustmentImportModal: React.FC<
       setSelectedKeys(new Set(result.items.map((item) => item.key)));
       setStep(2);
     } catch (err) {
-      setErrorMessage(getFriendlyErrorMessage(err));
+      setErrorMessage(extractDetailedImportErrorMessage(err));
     } finally {
       setIsAnalyzing(false);
     }
@@ -304,10 +302,12 @@ export const StPriceAdjustmentImportModal: React.FC<
           currentUserName,
         });
 
-      const saved = await batchUpsertStPriceAdjustments(inputs);
+      const saved = await batchUpsertStPriceAdjustments(inputs, {
+        importMode,
+      });
       await onImportSuccess(saved);
     } catch (err) {
-      setErrorMessage(getFriendlyErrorMessage(err));
+      setErrorMessage(extractDetailedImportErrorMessage(err));
     } finally {
       setIsSaving(false);
     }

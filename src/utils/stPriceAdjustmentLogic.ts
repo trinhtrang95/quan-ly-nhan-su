@@ -4,6 +4,7 @@ import {
   CatalogLookupIndex,
   computePriceChangeRatePercent,
   findCatalogProductMatch,
+  getAdjustmentYearMonth,
   normalizeAdjustmentVersion,
   normalizeExactProductCode,
   normalizeProductCodeForLookup,
@@ -17,6 +18,7 @@ import {
   shiftIsoDateByDays,
   StNewProductStatus,
   StProduct,
+  toIsoDateOnly,
 } from './stWorkLogic';
 
 export type PriceAdjustmentImportDedupeMode = 'per_version' | 'per_product';
@@ -1072,8 +1074,12 @@ export function analyzePriceAdjustmentImportMatrices(params: {
     return a.productCode.localeCompare(b.productCode, 'vi');
   });
 
-  // Lưu tạm kết quả mới tính trong cùng đợt upload để nối chuỗi A12 -> A13
+  // Lưu tạm kết quả mới tính trong cùng đợt upload để nối chuỗi A12 -> A13 (hỗ trợ cả mã gốc & hậu tố)
   const batchComputedByExactCode = new Map<
+    string,
+    Array<{ version: string; versionNum: number; newPrice: number }>
+  >();
+  const batchComputedByLookupCode = new Map<
     string,
     Array<{ version: string; versionNum: number; newPrice: number }>
   >();
@@ -1146,10 +1152,13 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       oldPriceSourceLabel =
         oldPrice > 0 ? 'Giữ giá File 2 sẵn có' : 'Chưa có đơn giá cũ';
     } else {
-      // Tìm old_price từ các phiên bản liền kề (chỉ lấy các bản đã có new_price > 0) hoặc giá A1 trong Danh mục
-      const batchCandidates = (
-        batchComputedByExactCode.get(entry.productCode) ?? []
-      )
+      // Tìm old_price từ các phiên bản liền kề (chỉ lấy các bản đã có new_price > 0) hoặc giá gốc A1 từ Đơn giá mới / Danh mục
+      const lookupCode = normalizeProductCodeForLookup(entry.productCode);
+      const batchRawList = [
+        ...(batchComputedByExactCode.get(entry.productCode) ?? []),
+        ...(lookupCode ? batchComputedByLookupCode.get(lookupCode) ?? [] : []),
+      ];
+      const batchCandidates = batchRawList
         .filter((c) => c.versionNum < entry.versionNum && c.newPrice > 0)
         .map((c) => ({
           version: c.version,
@@ -1158,10 +1167,10 @@ export function analyzePriceAdjustmentImportMatrices(params: {
           source: 'cùng kỳ import',
         }));
 
-      const lookupCode = normalizeProductCodeForLookup(entry.productCode);
-      const dbCandidatesRaw =
-        existingByExactCode.get(entry.productCode) ??
-        (lookupCode ? existingByLookupCode.get(lookupCode) ?? [] : []);
+      const dbCandidatesRaw = [
+        ...(existingByExactCode.get(entry.productCode) ?? []),
+        ...(lookupCode ? existingByLookupCode.get(lookupCode) ?? [] : []),
+      ];
       const dbCandidates = dbCandidatesRaw
         .filter((r) => r.version_num < entry.versionNum && r.new_price > 0)
         .map((r) => ({
@@ -1190,13 +1199,13 @@ export function analyzePriceAdjustmentImportMatrices(params: {
         oldPrice = roundAdjustmentPrice(prior.newPrice);
         oldPriceSourceLabel = `${prior.version} (${prior.source})`;
       } else if (
-        entry.versionNum === 2 &&
         catalogMatch?.catalogUnitPrice !== null &&
         catalogMatch?.catalogUnitPrice !== undefined &&
         catalogMatch.catalogUnitPrice > 0
       ) {
         oldPrice = roundAdjustmentPrice(catalogMatch.catalogUnitPrice);
-        oldPriceSourceLabel = 'A1 (Danh mục)';
+        oldPriceSourceLabel = 'A1 (Đơn giá mới)';
+        missingOldPrice = false;
       } else if (
         importMode === 'file2_only' &&
         existingSameKey &&
@@ -1289,16 +1298,25 @@ export function analyzePriceAdjustmentImportMatrices(params: {
 
     // Chỉ lưu vào bộ nhớ nối chuỗi trong kỳ khi có newPrice > 0
     if (newPrice > 0) {
-      const existingBatchArr = batchComputedByExactCode.get(entry.productCode);
       const computedRecord = {
         version: entry.version,
         versionNum: entry.versionNum,
         newPrice,
       };
+      const existingBatchArr = batchComputedByExactCode.get(entry.productCode);
       if (existingBatchArr) {
         existingBatchArr.push(computedRecord);
       } else {
         batchComputedByExactCode.set(entry.productCode, [computedRecord]);
+      }
+      const entryLookupCode = normalizeProductCodeForLookup(entry.productCode);
+      if (entryLookupCode) {
+        const existingLookupArr = batchComputedByLookupCode.get(entryLookupCode);
+        if (existingLookupArr) {
+          existingLookupArr.push(computedRecord);
+        } else {
+          batchComputedByLookupCode.set(entryLookupCode, [computedRecord]);
+        }
       }
     }
   }
@@ -1463,8 +1481,230 @@ export function buildSmartMergedAdjustmentUpsertInputs(params: {
         (params.importMode === 'file2_only'
           ? null
           : params.currentUserName || null),
-      confirmed_date: item.confirmedDate,
-      confirmed_by: item.confirmedBy,
+      confirmed_date: item.confirmedDate || null,
+      confirmed_by: item.confirmedBy || null,
     };
   });
+}
+
+export interface SanitizedStPriceAdjustmentDbPayload {
+  report_month: number;
+  report_year: number;
+  line: string;
+  customer: string;
+  product_name: string;
+  product_code: string;
+  spec: string;
+  version: string;
+  version_num: number;
+  change_category: string;
+  change_content: string;
+  applied_date: string;
+  old_price: number;
+  new_price: number;
+  change_rate: number;
+  registered_by: string | null;
+  confirmed_date: string | null;
+  confirmed_by: string | null;
+  updated_at: string;
+}
+
+function coerceFiniteNumber(raw: unknown, fallback: number = 0): number {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  const num = Number(raw);
+  return Number.isFinite(num) ? num : fallback;
+}
+
+/**
+ * Làm sạch (whitelist) đúng 19 cột hợp lệ của bảng `st_price_adjustments` trên Supabase,
+ * loại bỏ hoàn toàn các thuộc tính trạng thái UI tạm thời và chuẩn hóa kiểu số / ngày.
+ */
+export function sanitizePriceAdjustmentDbRow(
+  raw: Record<string, unknown> & {
+    product_code: string;
+    version: string;
+    applied_date: string;
+  },
+  nowIso: string = new Date().toISOString()
+): SanitizedStPriceAdjustmentDbPayload {
+  const productCode = normalizeExactProductCode(raw.product_code);
+  if (!productCode) {
+    throw new Error('Thiếu Mã hàng trong dữ liệu điều chỉnh đơn giá.');
+  }
+
+  const { version, versionNum } = normalizeAdjustmentVersion(raw.version);
+  if (!version || !Number.isFinite(versionNum) || versionNum < 2) {
+    throw new Error(
+      `Phiên bản không hợp lệ cho mã ${productCode} (yêu cầu từ A2 trở lên).`
+    );
+  }
+
+  const appliedDate = toIsoDateOnly(
+    typeof raw.applied_date === 'string' ? raw.applied_date : ''
+  );
+  if (!appliedDate) {
+    throw new Error(
+      `Ngày áp dụng không hợp lệ cho mã ${productCode} (${version}).`
+    );
+  }
+
+  const ym = getAdjustmentYearMonth(appliedDate);
+  if (!ym || !Number.isFinite(ym.month) || !Number.isFinite(ym.year)) {
+    throw new Error(`Ngày áp dụng không hợp lệ cho mã ${productCode}.`);
+  }
+
+  const reportMonthRaw = Math.trunc(coerceFiniteNumber(raw.report_month, ym.month));
+  const reportMonth =
+    reportMonthRaw >= 1 && reportMonthRaw <= 12 ? reportMonthRaw : ym.month;
+  const reportYearRaw = Math.trunc(coerceFiniteNumber(raw.report_year, ym.year));
+  const reportYear = reportYearRaw >= 2000 ? reportYearRaw : ym.year;
+
+  const rawOld = coerceFiniteNumber(raw.old_price, 0);
+  const rawNew = coerceFiniteNumber(raw.new_price, 0);
+  const oldPrice = roundAdjustmentPrice(rawOld >= 0 ? rawOld : 0);
+  const newPrice = roundAdjustmentPrice(rawNew >= 0 ? rawNew : 0);
+
+  const computedRate =
+    newPrice <= 0
+      ? 0
+      : roundAdjustmentRate(computePriceChangeRatePercent(oldPrice, newPrice));
+  const changeRate = Number.isFinite(computedRate) ? computedRate : 0;
+
+  const confirmedDate =
+    toIsoDateOnly(
+      typeof raw.confirmed_date === 'string' ? raw.confirmed_date : null
+    ) || null;
+  const registeredBy =
+    typeof raw.registered_by === 'string' && raw.registered_by.trim()
+      ? raw.registered_by.trim()
+      : null;
+  const confirmedBy =
+    typeof raw.confirmed_by === 'string' && raw.confirmed_by.trim()
+      ? raw.confirmed_by.trim()
+      : null;
+
+  return {
+    report_month: Number(reportMonth),
+    report_year: Number(reportYear),
+    line: String(raw.line ?? '').trim(),
+    customer: String(raw.customer ?? '').trim(),
+    product_name: String(raw.product_name ?? '').trim(),
+    product_code: productCode,
+    spec: String(raw.spec ?? '').trim(),
+    version,
+    version_num: Math.trunc(versionNum),
+    change_category: normalizeStPriceAdjustmentCategory(raw.change_category),
+    change_content: String(raw.change_content ?? '').trim(),
+    applied_date: appliedDate,
+    old_price: Number(oldPrice),
+    new_price: Number(newPrice),
+    change_rate: Number(changeRate),
+    registered_by: registeredBy,
+    confirmed_date: confirmedDate,
+    confirmed_by: confirmedBy,
+    updated_at: nowIso,
+  };
+}
+
+/**
+ * Khớp nối thông minh ở tầng lưu DB cho bản ghi đã sanitize:
+ * - Nếu đợt này chỉ có File 1 (hoặc `new_price === 0`) và DB đã có `new_price > 0`:
+ *   giữ nguyên `old_price`, `new_price`, `change_rate` đang có trong DB.
+ * - Nếu đợt này chỉ có File 2 và DB đã có bản ghi từ File 1:
+ *   giữ nguyên `change_category`, `change_content`, `registered_by`, `confirmed_date`, `confirmed_by` (và `applied_date` sẵn có).
+ */
+export function applySmartMergeToDbPayload(
+  built: SanitizedStPriceAdjustmentDbPayload,
+  existing: StPriceAdjustment | undefined | null,
+  importMode?: PriceAdjustmentImportMode
+): SanitizedStPriceAdjustmentDbPayload {
+  if (!existing) return built;
+
+  if (
+    (importMode === 'file1_only' || (!importMode && built.new_price <= 0)) &&
+    Number(existing.new_price) > 0
+  ) {
+    const keptOld = roundAdjustmentPrice(
+      coerceFiniteNumber(existing.old_price, 0)
+    );
+    const keptNew = roundAdjustmentPrice(
+      coerceFiniteNumber(existing.new_price, 0)
+    );
+    const keptRate = roundAdjustmentRate(
+      computePriceChangeRatePercent(keptOld, keptNew)
+    );
+    return {
+      ...built,
+      old_price: keptOld,
+      new_price: keptNew,
+      change_rate: Number.isFinite(keptRate) ? keptRate : 0,
+    };
+  }
+
+  if (importMode === 'file2_only') {
+    const existingApplied = toIsoDateOnly(existing.applied_date) || '';
+    const effectiveAppliedDate = existingApplied || built.applied_date;
+    const ym = getAdjustmentYearMonth(effectiveAppliedDate);
+    return {
+      ...built,
+      line: built.line || existing.line || '',
+      customer: built.customer || existing.customer || '',
+      product_name: built.product_name || existing.product_name || '',
+      spec: built.spec || existing.spec || '',
+      applied_date: effectiveAppliedDate,
+      report_month: ym?.month ?? built.report_month,
+      report_year: ym?.year ?? built.report_year,
+      change_category: normalizeStPriceAdjustmentCategory(
+        existing.change_category
+      ),
+      change_content: (existing.change_content || '').trim(),
+      registered_by: existing.registered_by?.trim() || null,
+      confirmed_date: toIsoDateOnly(existing.confirmed_date) || null,
+      confirmed_by: existing.confirmed_by?.trim() || null,
+    };
+  }
+
+  return built;
+}
+
+/**
+ * Trích xuất thông báo lỗi chi tiết thực tế (bao gồm JSON lỗi trả về từ Supabase PostgREST) để hiển thị rõ khi sự cố xảy ra.
+ */
+export function extractDetailedImportErrorMessage(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message: unknown }).message)
+      : String(err ?? '');
+
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return 'Không thể thực hiện thao tác. Vui lòng kiểm tra lại dữ liệu hoặc kết nối Supabase.';
+  }
+
+  const restMatch = trimmed.match(/^Supabase REST \((\d+)\):\s*(.+)$/s);
+  if (restMatch) {
+    const status = restMatch[1];
+    const bodyText = restMatch[2].trim();
+    try {
+      const parsed = JSON.parse(bodyText) as {
+        message?: string;
+        details?: string;
+        hint?: string;
+        code?: string;
+      };
+      const parts = [
+        parsed.code ? `[${parsed.code}]` : null,
+        parsed.message || bodyText,
+        parsed.details ? `Chi tiết: ${parsed.details}` : null,
+        parsed.hint ? `Gợi ý: ${parsed.hint}` : null,
+      ].filter(Boolean);
+      return `Lỗi lưu Supabase (HTTP ${status}): ${parts.join(' — ')}`;
+    } catch {
+      return `Lỗi lưu Supabase (HTTP ${status}): ${bodyText}`;
+    }
+  }
+
+  return trimmed;
 }

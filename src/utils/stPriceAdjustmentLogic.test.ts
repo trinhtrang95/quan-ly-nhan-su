@@ -4,14 +4,17 @@ import * as XLSX from 'xlsx';
 import {
   analyzePriceAdjustmentImportMatrices,
   analyzePriceAdjustmentImportWorkbooks,
+  applySmartMergeToDbPayload,
   buildSmartMergedAdjustmentUpsertInputs,
   computeNewPriceFromFile2Group,
+  extractDetailedImportErrorMessage,
   File2DetailRow,
   getCurrentLocalWeekRange,
   parseAdjustmentExcelDate,
   parseAdjustmentExcelNumber,
   parseFile1VersionsMatrix,
   parseFile2DetailsMatrix,
+  sanitizePriceAdjustmentDbRow,
 } from './stPriceAdjustmentLogic';
 import { StPriceAdjustment } from './stPriceAdjustmentsLogic';
 import { StNewProductStatus, StProduct } from './stWorkLogic';
@@ -721,4 +724,212 @@ test('Smart Merge Direction 2 (File 2 saved first, then file1_only) preserves Fi
   assert.equal(payloads[0].registered_by, 'lan');
   assert.equal(payloads[0].confirmed_date, '2026-08-28');
   assert.equal(payloads[0].confirmed_by, 'minh');
+});
+
+test('sanitizePriceAdjustmentDbRow whitelists valid 19 DB columns, converts empty confirmed_date to null, and prevents NaN', () => {
+  const dirtyInput = {
+    id: 'ui-temp-id',
+    line: ' S ',
+    customer: ' VINFAST ',
+    product_name: ' Stator ',
+    product_code: '  1421190-a01 ',
+    spec: ' Ø42 ',
+    version: 'a2',
+    version_num: Number.NaN,
+    report_month: Number.NaN,
+    report_year: Number.NaN,
+    change_category: 'Cải tiến ST',
+    change_content: ' Tối ưu ',
+    applied_date: '25/08/2026',
+    old_price: '24.5' as unknown as number,
+    new_price: 20,
+    change_rate: Number.NaN,
+    registered_by: '  ',
+    confirmed_date: '',
+    confirmed_by: '   ',
+    // Extra UI-only flags that must NOT be sent to Supabase:
+    missingOldPrice: true,
+    notInCatalog: false,
+    isUpdate: true,
+    waitingFile2: true,
+    selected: true,
+    oldPriceSourceLabel: 'A1',
+  };
+
+  const clean = sanitizePriceAdjustmentDbRow(
+    dirtyInput,
+    '2026-08-25T10:00:00.000Z'
+  );
+
+  assert.deepEqual(Object.keys(clean).sort(), [
+    'applied_date',
+    'change_category',
+    'change_content',
+    'change_rate',
+    'confirmed_by',
+    'confirmed_date',
+    'customer',
+    'line',
+    'new_price',
+    'old_price',
+    'product_code',
+    'product_name',
+    'registered_by',
+    'report_month',
+    'report_year',
+    'spec',
+    'updated_at',
+    'version',
+    'version_num',
+  ]);
+  assert.equal(clean.product_code, '1421190-A01');
+  assert.equal(clean.version, 'A2');
+  assert.equal(clean.version_num, 2);
+  assert.equal(clean.report_month, 8);
+  assert.equal(clean.report_year, 2026);
+  assert.equal(clean.applied_date, '2026-08-25');
+  assert.equal(clean.confirmed_date, null);
+  assert.equal(clean.registered_by, null);
+  assert.equal(clean.confirmed_by, null);
+  assert.equal(clean.old_price, 24.5);
+  assert.equal(clean.new_price, 20);
+  assert.equal(clean.change_rate, -22.5);
+  assert.equal('missingOldPrice' in clean, false);
+  assert.equal('selected' in clean, false);
+});
+
+test('applySmartMergeToDbPayload merges 1-file uploads safely against existing DB rows', () => {
+  const existingFromFile2: StPriceAdjustment = {
+    id: 'db-1',
+    report_month: 8,
+    report_year: 2026,
+    line: 'S',
+    customer: 'VINFAST',
+    product_name: 'Stator',
+    product_code: '1421190-A01',
+    spec: 'Ø42',
+    version: 'A2',
+    version_num: 2,
+    change_category: 'Thay đổi định kỳ',
+    change_content: '',
+    applied_date: '2026-08-24',
+    old_price: 24.5,
+    new_price: 19.6,
+    change_rate: -25,
+    registered_by: null,
+    confirmed_date: null,
+    confirmed_by: null,
+    created_at: '2026-08-24T00:00:00Z',
+    updated_at: '2026-08-24T00:00:00Z',
+  };
+
+  const incomingFile1Only = sanitizePriceAdjustmentDbRow(
+    {
+      product_code: '1421190-A01',
+      version: 'A2',
+      applied_date: '2026-08-25',
+      old_price: 24.5,
+      new_price: 0,
+      registered_by: 'lan',
+      confirmed_date: '2026-08-26',
+      confirmed_by: 'minh',
+    },
+    '2026-08-25T00:00:00Z'
+  );
+
+  const mergedF1OntoF2 = applySmartMergeToDbPayload(
+    incomingFile1Only,
+    existingFromFile2,
+    'file1_only'
+  );
+  assert.equal(mergedF1OntoF2.old_price, 24.5);
+  assert.equal(mergedF1OntoF2.new_price, 19.6);
+  assert.equal(mergedF1OntoF2.change_rate, -25);
+  assert.equal(mergedF1OntoF2.registered_by, 'lan');
+  assert.equal(mergedF1OntoF2.confirmed_date, '2026-08-26');
+
+  const existingFromFile1: StPriceAdjustment = {
+    ...existingFromFile2,
+    new_price: 0,
+    change_rate: 0,
+    change_category: 'Cải tiến ST',
+    change_content: 'Giữ nội dung File 1',
+    registered_by: 'hoa',
+    confirmed_date: '2026-08-25',
+    confirmed_by: 'sep',
+  };
+  const incomingFile2Only = sanitizePriceAdjustmentDbRow(
+    {
+      product_code: '1421190-A01',
+      version: 'A2',
+      applied_date: '2026-08-28',
+      old_price: 24.5,
+      new_price: 20,
+      change_category: 'Khác',
+      change_content: 'Sẽ bị bỏ qua',
+    },
+    '2026-08-28T00:00:00Z'
+  );
+  const mergedF2OntoF1 = applySmartMergeToDbPayload(
+    incomingFile2Only,
+    existingFromFile1,
+    'file2_only'
+  );
+  assert.equal(mergedF2OntoF1.new_price, 20);
+  assert.equal(mergedF2OntoF1.change_rate, -22.5);
+  assert.equal(mergedF2OntoF1.change_category, 'Cải tiến ST');
+  assert.equal(mergedF2OntoF1.change_content, 'Giữ nội dung File 1');
+  assert.equal(mergedF2OntoF1.registered_by, 'hoa');
+  assert.equal(mergedF2OntoF1.confirmed_date, '2026-08-25');
+  assert.equal(mergedF2OntoF1.confirmed_by, 'sep');
+});
+
+test('extractDetailedImportErrorMessage parses Supabase PostgREST JSON and raw error messages clearly', () => {
+  const pgErr = new Error(
+    'Supabase REST (400): {"code":"22007","message":"invalid input syntax for type date: \\"\\"","details":null,"hint":null}'
+  );
+  const formatted = extractDetailedImportErrorMessage(pgErr);
+  assert.ok(formatted.includes('HTTP 400'));
+  assert.ok(formatted.includes('22007'));
+  assert.ok(formatted.includes('invalid input syntax for type date'));
+  assert.equal(
+    extractDetailedImportErrorMessage(new Error('Kết nối bị gián đoạn')),
+    'Kết nối bị gián đoạn'
+  );
+});
+
+test('A1 baseline unit_price auto-populates oldPrice with missingOldPrice=false across suffixed & A3+ fallback when no prior st_price_adjustments exist', () => {
+  const productsWithSuffixDuplicate: StProduct[] = [
+    ...CATALOG_PRODUCTS,
+    {
+      id: 'cat-1-sol',
+      line_name: 'S',
+      customer_short_name: 'VINFAST',
+      product_name: 'Cuộn dây Stator VF8 - SOL',
+      product_code: '1421190-A01-SOL',
+      specification: 'Ø42',
+      image_url: null,
+      created_at: '2026-01-06T08:00:00Z',
+      updated_at: '2026-01-06T08:00:00Z',
+    },
+  ];
+  // Notice cat-1-sol itself has no status row, while base cat-1 has unit_price: 24.5!
+  const result = analyzePriceAdjustmentImportMatrices({
+    file2Matrix: [
+      ['Title'],
+      ['Mã Hàng', 'Phiên bản', 'Ngày bắt đầu áp dụng', 'Công đoạn', 'Giá'],
+      ['1421190-a01-SOL', 'A3', '25-08-2026', 'Hàn', 20.0],
+    ],
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    products: productsWithSuffixDuplicate,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments: [],
+  });
+
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].oldPrice, 24.5);
+  assert.equal(result.items[0].missingOldPrice, false);
+  assert.equal(result.items[0].newPrice, 20.0);
+  assert.equal(result.items[0].changeRate, -22.5);
 });

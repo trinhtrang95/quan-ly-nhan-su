@@ -59,6 +59,12 @@ import {
   upsertLocalStPriceAdjustment,
   writeLocalPriceAdjustmentCategories,
 } from '../utils/stPriceAdjustmentsLogic';
+import {
+  applySmartMergeToDbPayload,
+  PriceAdjustmentImportMode,
+  SanitizedStPriceAdjustmentDbPayload,
+  sanitizePriceAdjustmentDbRow,
+} from '../utils/stPriceAdjustmentLogic';
 
 export type { StPriceAdjustment };
 
@@ -3148,67 +3154,29 @@ export async function fetchPriceHistoryByProductCode(
 }
 
 export async function upsertStPriceAdjustment(
-  payload: UpsertStPriceAdjustmentInput
+  payload: UpsertStPriceAdjustmentInput,
+  options?: { allowPendingPrice?: boolean }
 ): Promise<StPriceAdjustment> {
-  const productCode = normalizeExactProductCode(payload.product_code);
-  if (!productCode) {
-    throw new Error('Vui lòng chọn hoặc nhập Mã hàng.');
-  }
-
-  const { version, versionNum } = normalizeAdjustmentVersion(payload.version);
-  if (!version || versionNum < 2) {
-    throw new Error(
-      'Phiên bản điều chỉnh phải từ A2 trở lên (ví dụ: A2, A3, A4...).'
-    );
-  }
-
-  const appliedDate = toIsoDateOnly(payload.applied_date);
-  if (!appliedDate) {
-    throw new Error('Vui lòng chọn Ngày áp dụng hợp lệ.');
-  }
-
-  const ym = getAdjustmentYearMonth(appliedDate);
-  if (!ym) {
-    throw new Error('Ngày áp dụng không hợp lệ.');
-  }
-
-  const oldPrice = roundAdjustmentPrice(Number(payload.old_price ?? 0));
-  const newPrice = roundAdjustmentPrice(Number(payload.new_price ?? 0));
-  if (!Number.isFinite(oldPrice) || oldPrice < 0) {
+  const rawOld = Number(payload.old_price ?? 0);
+  const rawNew = Number(payload.new_price ?? 0);
+  if (!Number.isFinite(rawOld) || rawOld < 0) {
     throw new Error('Đơn giá cũ phải là số hợp lệ (>= 0).');
   }
-  if (!Number.isFinite(newPrice) || newPrice <= 0) {
+  if (
+    !Number.isFinite(rawNew) ||
+    (options?.allowPendingPrice ? rawNew < 0 : rawNew <= 0)
+  ) {
     throw new Error('Đơn giá mới phải là số lớn hơn 0.');
   }
 
-  const changeRate = roundAdjustmentRate(
-    computePriceChangeRatePercent(oldPrice, newPrice)
-  );
   const nowIso = new Date().toISOString();
-
-  const dbPayload = {
-    report_month: ym.month,
-    report_year: ym.year,
-    line: (payload.line || '').trim(),
-    customer: (payload.customer || '').trim(),
-    product_name: (payload.product_name || '').trim(),
-    product_code: productCode,
-    spec: (payload.spec || '').trim(),
-    version,
-    version_num: versionNum,
-    change_category: normalizeStPriceAdjustmentCategory(
-      payload.change_category
-    ),
-    change_content: (payload.change_content || '').trim(),
-    applied_date: appliedDate,
-    old_price: oldPrice,
-    new_price: newPrice,
-    change_rate: changeRate,
-    registered_by: payload.registered_by?.trim() || null,
-    confirmed_date: toIsoDateOnly(payload.confirmed_date ?? null),
-    confirmed_by: payload.confirmed_by?.trim() || null,
-    updated_at: nowIso,
-  };
+  const dbPayload: SanitizedStPriceAdjustmentDbPayload =
+    sanitizePriceAdjustmentDbRow(
+      payload as unknown as Record<string, unknown> & UpsertStPriceAdjustmentInput,
+      nowIso
+    );
+  const productCode = dbPayload.product_code;
+  const version = dbPayload.version;
 
   const targetId = (payload.id || '').trim();
   const buildLocalCandidate = (): StPriceAdjustment => ({
@@ -3342,74 +3310,92 @@ export async function deleteStPriceAdjustment(id: string): Promise<void> {
   }
 }
 
+async function fetchExistingPriceAdjustmentsByCodes(
+  productCodes: ReadonlyArray<string>
+): Promise<Map<string, StPriceAdjustment>> {
+  const byKey = new Map<string, StPriceAdjustment>();
+  const uniqueCodes = Array.from(new Set(productCodes.filter(Boolean)));
+  if (uniqueCodes.length === 0) return byKey;
+
+  try {
+    for (const codeChunk of chunkArray(uniqueCodes, 40)) {
+      const inList = codeChunk
+        .map((c) => `"${c.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
+        .join(',');
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        `st_price_adjustments?product_code=in.(${encodeURIComponent(
+          inList
+        )})&select=*`
+      );
+      if (Array.isArray(rows)) {
+        for (const raw of rows) {
+          const norm = normalizeStPriceAdjustmentRow(raw);
+          byKey.set(`${norm.product_code}::${norm.version}`, norm);
+        }
+      }
+    }
+    return byKey;
+  } catch (err) {
+    if (isPriceAdjustmentsFallbackError(err)) {
+      const codeSet = new Set(uniqueCodes);
+      for (const local of readLocalStPriceAdjustments()) {
+        if (codeSet.has(local.product_code)) {
+          byKey.set(`${local.product_code}::${local.version}`, local);
+        }
+      }
+      return byKey;
+    }
+    throw err;
+  }
+}
+
 export async function batchUpsertStPriceAdjustments(
-  items: ReadonlyArray<UpsertStPriceAdjustmentInput>
+  items: ReadonlyArray<UpsertStPriceAdjustmentInput>,
+  options?: { importMode?: PriceAdjustmentImportMode }
 ): Promise<StPriceAdjustment[]> {
   if (items.length === 0) return [];
 
   const nowIso = new Date().toISOString();
-  const dedupedByKey = new Map<string, ReturnType<typeof buildDbPayload>>();
-
-  function buildDbPayload(item: UpsertStPriceAdjustmentInput) {
-    const productCode = normalizeExactProductCode(item.product_code);
-    if (!productCode) {
-      throw new Error('Thiếu Mã hàng trong dữ liệu điều chỉnh đơn giá.');
-    }
-    const { version, versionNum } = normalizeAdjustmentVersion(item.version);
-    if (!version || versionNum < 2) {
-      throw new Error(
-        `Phiên bản không hợp lệ cho mã ${productCode} (yêu cầu A2+).`
-      );
-    }
-    const appliedDate = toIsoDateOnly(item.applied_date);
-    if (!appliedDate) {
-      throw new Error(
-        `Ngày áp dụng không hợp lệ cho mã ${productCode} (${version}).`
-      );
-    }
-    const ym = getAdjustmentYearMonth(appliedDate);
-    if (!ym) {
-      throw new Error(`Ngày áp dụng không hợp lệ cho mã ${productCode}.`);
-    }
-    const oldPrice = roundAdjustmentPrice(Number(item.old_price ?? 0));
-    const newPrice = roundAdjustmentPrice(Number(item.new_price ?? 0));
-    const changeRate = roundAdjustmentRate(
-      computePriceChangeRatePercent(oldPrice, newPrice)
-    );
-
-    return {
-      report_month: ym.month,
-      report_year: ym.year,
-      line: (item.line || '').trim(),
-      customer: (item.customer || '').trim(),
-      product_name: (item.product_name || '').trim(),
-      product_code: productCode,
-      spec: (item.spec || '').trim(),
-      version,
-      version_num: versionNum,
-      change_category: normalizeStPriceAdjustmentCategory(item.change_category),
-      change_content: (item.change_content || '').trim(),
-      applied_date: appliedDate,
-      old_price: oldPrice,
-      new_price: newPrice,
-      change_rate: changeRate,
-      registered_by: item.registered_by?.trim() || null,
-      confirmed_date: toIsoDateOnly(item.confirmed_date ?? null),
-      confirmed_by: item.confirmed_by?.trim() || null,
-      updated_at: nowIso,
-    };
-  }
+  const dedupedByKey = new Map<string, SanitizedStPriceAdjustmentDbPayload>();
 
   for (const item of items) {
-    const built = buildDbPayload(item);
+    const built = sanitizePriceAdjustmentDbRow(
+      item as unknown as Record<string, unknown> & UpsertStPriceAdjustmentInput,
+      nowIso
+    );
     dedupedByKey.set(`${built.product_code}::${built.version}`, built);
   }
 
-  const payloads = Array.from(dedupedByKey.values());
+  let payloads = Array.from(dedupedByKey.values());
+  const importMode = options?.importMode;
+  const needsSmartMergeLookup =
+    importMode === 'file1_only' ||
+    importMode === 'file2_only' ||
+    payloads.some((p) => p.new_price <= 0);
+
+  if (needsSmartMergeLookup) {
+    try {
+      const existingByKey = await fetchExistingPriceAdjustmentsByCodes(
+        payloads.map((p) => p.product_code)
+      );
+      payloads = payloads.map((p) =>
+        applySmartMergeToDbPayload(
+          p,
+          existingByKey.get(`${p.product_code}::${p.version}`),
+          importMode
+        )
+      );
+    } catch (lookupErr) {
+      if (!isPriceAdjustmentsFallbackError(lookupErr)) {
+        throw lookupErr;
+      }
+    }
+  }
+
   const savedAll: StPriceAdjustment[] = [];
 
   try {
-    for (const chunk of chunkArray(payloads, 100)) {
+    for (const chunk of chunkArray(payloads, 50)) {
       try {
         const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
           'st_price_adjustments?on_conflict=product_code,version&select=*',
@@ -3429,7 +3415,9 @@ export async function batchUpsertStPriceAdjustments(
           throw chunkErr;
         }
         for (const row of chunk) {
-          const singleSaved = await upsertStPriceAdjustment(row);
+          const singleSaved = await upsertStPriceAdjustment(row, {
+            allowPendingPrice: true,
+          });
           savedAll.push(singleSaved);
         }
       }
@@ -3449,6 +3437,8 @@ export async function batchUpsertStPriceAdjustments(
     throw err;
   }
 }
+
+export const upsertStPriceAdjustments = batchUpsertStPriceAdjustments;
 
 const ST_PRICE_ADJUSTMENT_CATEGORIES_SETTING_KEY =
   'st_price_adjustment_categories';

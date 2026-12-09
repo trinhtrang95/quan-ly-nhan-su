@@ -363,7 +363,21 @@ export function buildCatalogLookupIndex(
 ): CatalogLookupIndex {
   const statusByProductId = new Map<string, StNewProductStatus>();
   for (const st of statuses) {
-    if (st.product_id && !statusByProductId.has(st.product_id)) {
+    if (!st.product_id) continue;
+    const prev = statusByProductId.get(st.product_id);
+    const nextPrice =
+      st.unit_price !== null && st.unit_price !== undefined
+        ? Number(st.unit_price)
+        : null;
+    const prevPrice =
+      prev?.unit_price !== null && prev?.unit_price !== undefined
+        ? Number(prev.unit_price)
+        : null;
+    const nextHasPrice =
+      nextPrice !== null && Number.isFinite(nextPrice) && nextPrice > 0;
+    const prevHasPrice =
+      prevPrice !== null && Number.isFinite(prevPrice) && prevPrice > 0;
+    if (!prev || (!prevHasPrice && nextHasPrice)) {
       statusByProductId.set(st.product_id, st);
     }
   }
@@ -401,11 +415,29 @@ export function buildCatalogLookupIndex(
     };
     entries.push(entry);
 
-    if (exactCodeKey && !byExactCode.has(exactCodeKey)) {
-      byExactCode.set(exactCodeKey, entry);
+    if (exactCodeKey) {
+      const existingExact = byExactCode.get(exactCodeKey);
+      if (
+        !existingExact ||
+        (existingExact.catalogUnitPrice === null && catalogUnitPrice !== null)
+      ) {
+        byExactCode.set(exactCodeKey, entry);
+      }
     }
-    if (baseCodeKey && !byBaseCode.has(baseCodeKey)) {
-      byBaseCode.set(baseCodeKey, entry);
+    if (baseCodeKey) {
+      const existingBase = byBaseCode.get(baseCodeKey);
+      const isExactBase = exactCodeKey === baseCodeKey;
+      const existingIsExactBase =
+        existingBase?.exactCodeKey === existingBase?.baseCodeKey;
+      const shouldReplaceBase =
+        !existingBase ||
+        (existingBase.catalogUnitPrice === null && catalogUnitPrice !== null) ||
+        (!existingIsExactBase &&
+          isExactBase &&
+          (catalogUnitPrice !== null || existingBase.catalogUnitPrice === null));
+      if (shouldReplaceBase) {
+        byBaseCode.set(baseCodeKey, entry);
+      }
     }
   }
 
@@ -419,17 +451,29 @@ export function findCatalogProductMatch(
   const exactKey = normalizeExactProductCode(rawProductCode);
   if (!exactKey) return null;
 
-  const exactHit = index.byExactCode.get(exactKey);
-  if (exactHit) return exactHit;
-
+  const exactHit = index.byExactCode.get(exactKey) || null;
   const baseKey = normalizeProductCodeForLookup(exactKey);
-  if (!baseKey) return null;
+  const baseHit = baseKey
+    ? index.byExactCode.get(baseKey) || index.byBaseCode.get(baseKey) || null
+    : null;
 
-  return (
-    index.byExactCode.get(baseKey) ||
-    index.byBaseCode.get(baseKey) ||
-    null
-  );
+  if (exactHit) {
+    if (
+      (exactHit.catalogUnitPrice === null || exactHit.catalogUnitPrice <= 0) &&
+      baseHit &&
+      baseHit.catalogUnitPrice !== null &&
+      baseHit.catalogUnitPrice > 0
+    ) {
+      return {
+        ...exactHit,
+        catalogUnitPrice: baseHit.catalogUnitPrice,
+        baselineDate: exactHit.baselineDate || baseHit.baselineDate,
+      };
+    }
+    return exactHit;
+  }
+
+  return baseHit;
 }
 
 /**
