@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -111,6 +111,15 @@ export const StChangeRequestCreateModal: React.FC<
     setNewDeptName('');
     setErrorMsg('');
   }, [isOpen, existingRequests, departmentOptions]);
+
+  const productByCodeMap = useMemo(() => {
+    const map = new Map<string, StProduct>();
+    for (const p of products) {
+      const key = p.product_code.trim().toLowerCase();
+      if (key && !map.has(key)) map.set(key, p);
+    }
+    return map;
+  }, [products]);
 
   if (!isOpen) return null;
 
@@ -483,9 +492,7 @@ export const StChangeRequestCreateModal: React.FC<
                       onChangeValue={(code) => {
                         const trimmed = code.trim().toLowerCase();
                         const matched = trimmed
-                          ? products.find(
-                              (p) => p.product_code.trim().toLowerCase() === trimmed
-                            )
+                          ? productByCodeMap.get(trimmed)
                           : undefined;
                         updateItem(item.localKey, {
                           product_code: code,

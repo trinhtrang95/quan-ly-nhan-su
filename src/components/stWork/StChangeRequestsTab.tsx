@@ -30,8 +30,12 @@ import {
 } from '../../utils/stWorkLogic';
 import {
   DEFAULT_COMPANY_DEPARTMENTS,
+  getCachedStChangeRequests,
+  getCachedStProducts,
   mergeCompanyDepartmentOptions,
   mergeGroupOptions,
+  ST_CACHE_KEYS,
+  subscribeStWorkCache,
 } from '../../services/stWorkService';
 import { isValidPublicImageUrl } from '../../services/externalImageStorage';
 import { LightboxModal } from '../LightboxModal';
@@ -63,8 +67,8 @@ export interface StChangeRequestsTabProps {
 type ChangeRequestStatusFilter = 'ALL' | StChangeRequestStatus;
 
 export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
-  changeRequests,
-  products,
+  changeRequests: propChangeRequests,
+  products: propProducts,
   companyDepartments = DEFAULT_COMPANY_DEPARTMENTS,
   groups = [],
   isLoading,
@@ -72,6 +76,35 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
   onRefresh,
   onShowToast,
 }) => {
+  const [cachedFallback, setCachedFallback] = useState(() => ({
+    changeRequests: getCachedStChangeRequests() ?? [],
+    products:
+      getCachedStProducts('summary') ?? getCachedStProducts('full') ?? [],
+  }));
+
+  useEffect(() => {
+    const syncFromCache = () => {
+      setCachedFallback({
+        changeRequests: getCachedStChangeRequests() ?? [],
+        products:
+          getCachedStProducts('summary') ?? getCachedStProducts('full') ?? [],
+      });
+    };
+    const unsubs = [
+      subscribeStWorkCache(ST_CACHE_KEYS.CHANGE_REQUESTS_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_SUMMARY, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_FULL, syncFromCache),
+    ];
+    return () => unsubs.forEach((off) => off());
+  }, []);
+
+  const changeRequests =
+    propChangeRequests.length > 0
+      ? propChangeRequests
+      : cachedFallback.changeRequests;
+  const products =
+    propProducts.length > 0 ? propProducts : cachedFallback.products;
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [yearFilter, setYearFilter] = useState<string>(() =>
     new Date().getFullYear().toString()

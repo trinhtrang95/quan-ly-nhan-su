@@ -27,7 +27,18 @@ import {
   fetchStPriceAdjustmentCategories,
   fetchStPriceAdjustments,
   fetchStVerifications,
+  getCachedStChangeRequests,
+  getCachedStCustomerQuotes,
+  getCachedStCustomers,
+  getCachedStLines,
+  getCachedStNewProductStatuses,
+  getCachedStPriceAdjustmentCategories,
+  getCachedStPriceAdjustments,
+  getCachedStProducts,
+  getCachedStVerifications,
+  ST_CACHE_KEYS,
   StPriceAdjustment,
+  subscribeStWorkCache,
 } from '../../services/stWorkService';
 import { ST_PRICE_ADJUSTMENT_CATEGORIES } from '../../utils/stPriceAdjustmentsLogic';
 import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
@@ -38,6 +49,35 @@ import { StPriceAdjustmentsTab } from './StPriceAdjustmentsTab';
 import { StOverviewTab } from './StOverviewTab';
 import { StProductCatalogTab } from './StProductCatalogTab';
 import { StReportTab } from './StReportTab';
+
+function haveEntityListsChanged<T>(
+  prev: ReadonlyArray<T>,
+  next: ReadonlyArray<T>,
+  getStamp: (item: T) => string
+): boolean {
+  if (prev === next) return false;
+  if (prev.length !== next.length) return true;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (getStamp(prev[i]) !== getStamp(next[i])) return true;
+  }
+  return false;
+}
+
+const lineStamp = (l: StLine) => `${l.id}|${l.name}|${l.description || ''}|${l.sort_order ?? 0}`;
+const customerStamp = (c: StCustomer) => `${c.id}|${c.short_name}|${c.full_name || ''}`;
+const productStamp = (p: StProduct) =>
+  `${p.id}|${p.product_code}|${p.line_name}|${p.customer_short_name}|${p.product_name}|${p.specification}|${p.updated_at || ''}`;
+const statusStamp = (s: StNewProductStatus) =>
+  `${s.id}|${s.product_id}|${s.has_process_erp ? 1 : 0}|${s.process_erp_date || ''}|${s.has_st ? 1 : 0}|${s.st_date || ''}|${s.unit_price ?? ''}|${s.updated_at || ''}`;
+const changeRequestStamp = (r: StChangeRequest) =>
+  `${r.id}|${r.request_code}|${r.product_code}|${r.status}|${r.processed_at || ''}|${r.updated_at || ''}`;
+const quoteStamp = (q: StCustomerQuote) =>
+  `${q.id}|${q.quote_code || ''}|${q.product_query}|${q.status}|${q.quoted_at || ''}|${q.assignee_name || ''}|${q.updated_at || ''}`;
+const verificationStamp = (v: StVerification) =>
+  `${v.id}|${v.product_id}|${v.st_status}|${v.lot1_result || ''}|${v.lot2_result || ''}|${v.lot3_result || ''}|${v.updated_at || ''}`;
+const adjustmentStamp = (a: StPriceAdjustment) =>
+  `${a.id}|${a.product_code}|${a.version}|${a.change_category}|${a.change_content}|${a.applied_date || ''}|${a.old_price ?? ''}|${a.new_price ?? ''}|${a.updated_at || ''}`;
+const stringListStamp = (s: string) => s;
 
 export interface StWorkQuickActionRequest {
   type: 'new_product' | 'change_request';
@@ -66,28 +106,60 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   const [internalTab, setInternalTab] = useState<StWorkSubTab>('overview');
   const activeTab = activeSubTab ?? internalTab;
 
-  const [lines, setLines] = useState<StLine[]>([]);
-  const [customers, setCustomers] = useState<StCustomer[]>([]);
-  const [products, setProducts] = useState<StProduct[]>([]);
+  // Hydrate tức thì 0ms từ Shared SWR Cache (Memory + localStorage) cho cả 7 tab
+  const [lines, setLines] = useState<StLine[]>(() => getCachedStLines() ?? []);
+  const [customers, setCustomers] = useState<StCustomer[]>(
+    () => getCachedStCustomers() ?? []
+  );
+  const [products, setProducts] = useState<StProduct[]>(
+    () =>
+      getCachedStProducts('full') ?? getCachedStProducts('summary') ?? []
+  );
   const [newProductStatuses, setNewProductStatuses] = useState<
     StNewProductStatus[]
-  >([]);
-  const [changeRequests, setChangeRequests] = useState<StChangeRequest[]>([]);
-  const [customerQuotes, setCustomerQuotes] = useState<StCustomerQuote[]>([]);
-  const [stVerifications, setStVerifications] = useState<StVerification[]>([]);
+  >(
+    () =>
+      getCachedStNewProductStatuses('full') ??
+      getCachedStNewProductStatuses('price_summary') ??
+      []
+  );
+  const [changeRequests, setChangeRequests] = useState<StChangeRequest[]>(
+    () => getCachedStChangeRequests() ?? []
+  );
+  const [customerQuotes, setCustomerQuotes] = useState<StCustomerQuote[]>(
+    () => getCachedStCustomerQuotes() ?? []
+  );
+  const [stVerifications, setStVerifications] = useState<StVerification[]>(
+    () => getCachedStVerifications() ?? []
+  );
   const [priceAdjustments, setPriceAdjustments] = useState<StPriceAdjustment[]>(
-    []
+    () => getCachedStPriceAdjustments() ?? []
   );
   const [priceAdjustmentCategories, setPriceAdjustmentCategories] = useState<
     string[]
-  >(() => [...ST_PRICE_ADJUSTMENT_CATEGORIES]);
+  >(() => {
+    const cached = getCachedStPriceAdjustmentCategories();
+    return cached.length > 0 ? cached : [...ST_PRICE_ADJUSTMENT_CATEGORIES];
+  });
   const [companyDepartments, setCompanyDepartments] = useState<
     CompanyDepartment[]
   >(DEFAULT_COMPANY_DEPARTMENTS);
   const [priceAdjustmentRealtimeTick, setPriceAdjustmentRealtimeTick] =
     useState<number>(0);
 
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(() => {
+    const hasAnyCachedData =
+      getCachedStLines() !== null ||
+      getCachedStCustomers() !== null ||
+      getCachedStProducts('full') !== null ||
+      getCachedStProducts('summary') !== null ||
+      getCachedStNewProductStatuses('full') !== null ||
+      getCachedStChangeRequests() !== null ||
+      getCachedStCustomerQuotes() !== null ||
+      getCachedStVerifications() !== null ||
+      getCachedStPriceAdjustments() !== null;
+    return !hasAnyCachedData;
+  });
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadSnapshot = useCallback(async (silent: boolean = false) => {
@@ -95,15 +167,55 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
 
     try {
       const snapshot = await fetchAllStWorkData();
-      setLines(snapshot.lines);
-      setCustomers(snapshot.customers);
-      setProducts(snapshot.products);
-      setNewProductStatuses(snapshot.newProductStatuses);
-      setChangeRequests(snapshot.changeRequests);
-      setCustomerQuotes(snapshot.customerQuotes);
-      setStVerifications(snapshot.stVerifications);
-      setPriceAdjustments(snapshot.priceAdjustments);
-      setPriceAdjustmentCategories(snapshot.priceAdjustmentCategories);
+      setLines((prev) =>
+        haveEntityListsChanged(prev, snapshot.lines, lineStamp)
+          ? snapshot.lines
+          : prev
+      );
+      setCustomers((prev) =>
+        haveEntityListsChanged(prev, snapshot.customers, customerStamp)
+          ? snapshot.customers
+          : prev
+      );
+      setProducts((prev) =>
+        haveEntityListsChanged(prev, snapshot.products, productStamp)
+          ? snapshot.products
+          : prev
+      );
+      setNewProductStatuses((prev) =>
+        haveEntityListsChanged(prev, snapshot.newProductStatuses, statusStamp)
+          ? snapshot.newProductStatuses
+          : prev
+      );
+      setChangeRequests((prev) =>
+        haveEntityListsChanged(prev, snapshot.changeRequests, changeRequestStamp)
+          ? snapshot.changeRequests
+          : prev
+      );
+      setCustomerQuotes((prev) =>
+        haveEntityListsChanged(prev, snapshot.customerQuotes, quoteStamp)
+          ? snapshot.customerQuotes
+          : prev
+      );
+      setStVerifications((prev) =>
+        haveEntityListsChanged(prev, snapshot.stVerifications, verificationStamp)
+          ? snapshot.stVerifications
+          : prev
+      );
+      setPriceAdjustments((prev) =>
+        haveEntityListsChanged(prev, snapshot.priceAdjustments, adjustmentStamp)
+          ? snapshot.priceAdjustments
+          : prev
+      );
+      setPriceAdjustmentCategories((prev) =>
+        haveEntityListsChanged(
+          prev,
+          snapshot.priceAdjustmentCategories,
+          stringListStamp
+        )
+          ? snapshot.priceAdjustmentCategories
+          : prev
+      );
       setLoadError(null);
     } catch (err) {
       setLoadError(getFriendlyErrorMessage(err));
@@ -120,8 +232,14 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
         fetchStLines(),
         fetchStCustomers(),
       ]);
-      setLines(freshLines);
-      setCustomers(freshCustomers);
+      setLines((prev) =>
+        haveEntityListsChanged(prev, freshLines, lineStamp) ? freshLines : prev
+      );
+      setCustomers((prev) =>
+        haveEntityListsChanged(prev, freshCustomers, customerStamp)
+          ? freshCustomers
+          : prev
+      );
     } catch {
       // Non-fatal background sync
     }
@@ -130,7 +248,11 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   const refreshVerificationsSilent = useCallback(async () => {
     try {
       const freshVerifications = await fetchStVerifications();
-      setStVerifications(freshVerifications);
+      setStVerifications((prev) =>
+        haveEntityListsChanged(prev, freshVerifications, verificationStamp)
+          ? freshVerifications
+          : prev
+      );
     } catch {
       // Non-fatal background sync
     }
@@ -139,7 +261,9 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   const refreshPriceAdjustmentsSilent = useCallback(async () => {
     try {
       const rows = await fetchStPriceAdjustments();
-      setPriceAdjustments(rows);
+      setPriceAdjustments((prev) =>
+        haveEntityListsChanged(prev, rows, adjustmentStamp) ? rows : prev
+      );
     } catch {
       // Non-fatal background sync
     }
@@ -148,18 +272,105 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   const refreshAdjustmentCategoriesSilent = useCallback(async () => {
     try {
       const cats = await fetchStPriceAdjustmentCategories();
-      setPriceAdjustmentCategories(cats);
+      setPriceAdjustmentCategories((prev) =>
+        haveEntityListsChanged(prev, cats, stringListStamp) ? cats : prev
+      );
     } catch {
       // Non-fatal background sync
     }
   }, []);
 
   useEffect(() => {
-    void loadSnapshot(false);
+    const hasInitialCache =
+      getCachedStLines() !== null ||
+      getCachedStCustomers() !== null ||
+      getCachedStProducts('full') !== null ||
+      getCachedStProducts('summary') !== null ||
+      getCachedStNewProductStatuses('full') !== null ||
+      getCachedStChangeRequests() !== null ||
+      getCachedStCustomerQuotes() !== null ||
+      getCachedStVerifications() !== null ||
+      getCachedStPriceAdjustments() !== null;
+    void loadSnapshot(hasInitialCache);
     let active = true;
     void fetchCompanyDepartments().then((list) => {
       if (active) setCompanyDepartments(list);
     });
+
+    const unsubCacheListeners = [
+      subscribeStWorkCache<StLine[]>(ST_CACHE_KEYS.LINES, (data) => {
+        if (!data) return;
+        setLines((prev) =>
+          haveEntityListsChanged(prev, data, lineStamp) ? data : prev
+        );
+      }),
+      subscribeStWorkCache<StCustomer[]>(ST_CACHE_KEYS.CUSTOMERS, (data) => {
+        if (!data) return;
+        setCustomers((prev) =>
+          haveEntityListsChanged(prev, data, customerStamp) ? data : prev
+        );
+      }),
+      subscribeStWorkCache<StProduct[]>(ST_CACHE_KEYS.PRODUCTS_FULL, (data) => {
+        if (!data) return;
+        setProducts((prev) =>
+          haveEntityListsChanged(prev, data, productStamp) ? data : prev
+        );
+      }),
+      subscribeStWorkCache<StNewProductStatus[]>(
+        ST_CACHE_KEYS.STATUSES_FULL,
+        (data) => {
+          if (!data) return;
+          setNewProductStatuses((prev) =>
+            haveEntityListsChanged(prev, data, statusStamp) ? data : prev
+          );
+        }
+      ),
+      subscribeStWorkCache<StChangeRequest[]>(
+        ST_CACHE_KEYS.CHANGE_REQUESTS_ALL,
+        (data) => {
+          if (!data) return;
+          setChangeRequests((prev) =>
+            haveEntityListsChanged(prev, data, changeRequestStamp) ? data : prev
+          );
+        }
+      ),
+      subscribeStWorkCache<StCustomerQuote[]>(
+        ST_CACHE_KEYS.CUSTOMER_QUOTES_ALL,
+        (data) => {
+          if (!data) return;
+          setCustomerQuotes((prev) =>
+            haveEntityListsChanged(prev, data, quoteStamp) ? data : prev
+          );
+        }
+      ),
+      subscribeStWorkCache<StVerification[]>(
+        ST_CACHE_KEYS.VERIFICATIONS,
+        (data) => {
+          if (!data) return;
+          setStVerifications((prev) =>
+            haveEntityListsChanged(prev, data, verificationStamp) ? data : prev
+          );
+        }
+      ),
+      subscribeStWorkCache<StPriceAdjustment[]>(
+        ST_CACHE_KEYS.PRICE_ADJUSTMENTS_ALL,
+        (data) => {
+          if (!data) return;
+          setPriceAdjustments((prev) =>
+            haveEntityListsChanged(prev, data, adjustmentStamp) ? data : prev
+          );
+        }
+      ),
+      subscribeStWorkCache<string[]>(
+        ST_CACHE_KEYS.PRICE_CATEGORIES,
+        (data) => {
+          if (!data || data.length === 0) return;
+          setPriceAdjustmentCategories((prev) =>
+            haveEntityListsChanged(prev, data, stringListStamp) ? data : prev
+          );
+        }
+      ),
+    ];
 
     const unsub = subscribeToSyncDomain(
       ['st_work', 'company_departments'],
@@ -207,6 +418,7 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     return () => {
       active = false;
       unsub();
+      unsubCacheListeners.forEach((off) => off());
     };
   }, [
     loadSnapshot,

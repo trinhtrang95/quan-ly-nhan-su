@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -12,8 +12,16 @@ import {
 import { CompanyDepartment, DepartmentGroup } from '../../types/hr';
 import {
   DEFAULT_COMPANY_DEPARTMENTS,
+  getCachedStChangeRequests,
+  getCachedStCustomerQuotes,
+  getCachedStNewProductStatuses,
+  getCachedStPriceAdjustmentCategories,
+  getCachedStPriceAdjustments,
+  getCachedStProducts,
   mergeCompanyDepartmentOptions,
+  ST_CACHE_KEYS,
   StPriceAdjustment,
+  subscribeStWorkCache,
 } from '../../services/stWorkService';
 import {
   computeStPriceAdjustmentPeriodAnalytics,
@@ -26,6 +34,7 @@ import {
   formatNumberVN,
   formatStDateVN,
   getLocalYearMonth,
+  mergeProductsWithStatus,
   resolveOverviewPeriodRange,
   ST_STATUS_BADGE_META,
   StChangeRequest,
@@ -49,15 +58,83 @@ export interface StOverviewTabProps {
 }
 
 export const StOverviewTab: React.FC<StOverviewTabProps> = ({
-  productsWithStatus,
-  changeRequests,
-  customerQuotes,
-  priceAdjustments = [],
-  priceAdjustmentCategories = [...ST_PRICE_ADJUSTMENT_CATEGORIES],
+  productsWithStatus: propProductsWithStatus,
+  changeRequests: propChangeRequests,
+  customerQuotes: propCustomerQuotes,
+  priceAdjustments: propPriceAdjustments = [],
+  priceAdjustmentCategories: propCategories = [...ST_PRICE_ADJUSTMENT_CATEGORIES],
   companyDepartments = DEFAULT_COMPANY_DEPARTMENTS,
   isLoading,
   onNavigateTab,
 }) => {
+  const [cachedFallback, setCachedFallback] = useState(() => ({
+    productsWithStatus: mergeProductsWithStatus(
+      getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [],
+      getCachedStNewProductStatuses('full') ??
+        getCachedStNewProductStatuses('price_summary') ??
+        []
+    ),
+    changeRequests: getCachedStChangeRequests() ?? [],
+    customerQuotes: getCachedStCustomerQuotes() ?? [],
+    priceAdjustments: getCachedStPriceAdjustments() ?? [],
+    priceAdjustmentCategories: getCachedStPriceAdjustmentCategories(),
+  }));
+
+  useEffect(() => {
+    const syncFromCache = () => {
+      setCachedFallback({
+        productsWithStatus: mergeProductsWithStatus(
+          getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [],
+          getCachedStNewProductStatuses('full') ??
+            getCachedStNewProductStatuses('price_summary') ??
+            []
+        ),
+        changeRequests: getCachedStChangeRequests() ?? [],
+        customerQuotes: getCachedStCustomerQuotes() ?? [],
+        priceAdjustments: getCachedStPriceAdjustments() ?? [],
+        priceAdjustmentCategories: getCachedStPriceAdjustmentCategories(),
+      });
+    };
+    const unsubs = [
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_FULL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_SUMMARY, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.STATUSES_FULL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.CHANGE_REQUESTS_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.CUSTOMER_QUOTES_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRICE_ADJUSTMENTS_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRICE_CATEGORIES, syncFromCache),
+    ];
+    return () => unsubs.forEach((off) => off());
+  }, []);
+
+  const productsWithStatus =
+    propProductsWithStatus.length > 0
+      ? propProductsWithStatus
+      : cachedFallback.productsWithStatus;
+  const changeRequests =
+    propChangeRequests.length > 0
+      ? propChangeRequests
+      : cachedFallback.changeRequests;
+  const customerQuotes =
+    propCustomerQuotes.length > 0
+      ? propCustomerQuotes
+      : cachedFallback.customerQuotes;
+  const priceAdjustments =
+    propPriceAdjustments.length > 0
+      ? propPriceAdjustments
+      : cachedFallback.priceAdjustments;
+  const priceAdjustmentCategories =
+    propCategories.length > 0
+      ? propCategories
+      : cachedFallback.priceAdjustmentCategories;
+
+  const showPlaceholder =
+    isLoading &&
+    productsWithStatus.length === 0 &&
+    changeRequests.length === 0 &&
+    customerQuotes.length === 0 &&
+    priceAdjustments.length === 0;
+
   const initialYM = useMemo(() => getLocalYearMonth(), []);
   const [periodMode, setPeriodMode] = useState<StOverviewPeriodMode>('last_month');
   const [customYear, setCustomYear] = useState<number>(initialYM.year);
@@ -219,7 +296,7 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
                 Đơn giá mới hoàn thành
               </div>
               <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5">
-                {isLoading ? '—' : formatNumberVN(metrics.completedInPeriodCount)}
+                {showPlaceholder ? '—' : formatNumberVN(metrics.completedInPeriodCount)}
               </div>
             </div>
             <span className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
@@ -267,7 +344,7 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
                 Mã hàng đang làm
               </div>
               <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums mt-1.5">
-                {isLoading ? '—' : formatNumberVN(metrics.inProgressTotalCount)}
+                {showPlaceholder ? '—' : formatNumberVN(metrics.inProgressTotalCount)}
               </div>
             </div>
             <span className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
@@ -302,7 +379,7 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
                 Thời gian xử lý trung bình (Ngày)
               </div>
               <div className="text-2xl font-bold text-[#14539E] font-mono tabular-nums mt-1.5">
-                {isLoading
+                {showPlaceholder
                   ? '—'
                   : metrics.avgCompletionDaysInPeriod !== null
                   ? `${formatNumberVN(metrics.avgCompletionDaysInPeriod)} ngày`
@@ -333,9 +410,9 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
               </div>
               <div className="flex items-baseline gap-2 mt-1.5">
                 <div className="text-2xl font-bold text-slate-900 font-mono tabular-nums">
-                  {isLoading ? '—' : formatNumberVN(metrics.requestsInPeriodCount)}
+                  {showPlaceholder ? '—' : formatNumberVN(metrics.requestsInPeriodCount)}
                 </div>
-                {!isLoading && (
+                {!showPlaceholder && (
                   <span className="text-[11px] font-medium text-slate-500">
                     hạng mục ({formatNumberVN(metrics.requestsUniqueInPeriodCount)} tờ phiếu)
                   </span>
@@ -395,7 +472,7 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
               data-testid="st-overview-pa-total"
               className="font-mono font-bold text-[#14539E] tabular-nums"
             >
-              {isLoading ? '—' : formatNumberVN(adjAnalytics.totalCount)}
+              {showPlaceholder ? '—' : formatNumberVN(adjAnalytics.totalCount)}
             </strong>
             <span className="text-[11px] text-slate-400 font-mono">
               ({formatNumberVN(adjAnalytics.uniqueProductCount)} SP)
@@ -405,14 +482,14 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold tabular-nums">
             <span>Giảm giá:</span>
             <strong data-testid="st-overview-pa-dec" className="font-mono">
-              {isLoading ? '—' : formatNumberVN(adjAnalytics.decreaseCount)}
+              {showPlaceholder ? '—' : formatNumberVN(adjAnalytics.decreaseCount)}
             </strong>
           </span>
 
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-semibold tabular-nums">
             <span>Tăng giá:</span>
             <strong data-testid="st-overview-pa-inc" className="font-mono">
-              {isLoading ? '—' : formatNumberVN(adjAnalytics.increaseCount)}
+              {showPlaceholder ? '—' : formatNumberVN(adjAnalytics.increaseCount)}
             </strong>
           </span>
 
@@ -428,7 +505,7 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
                   : 'text-slate-700'
               }`}
             >
-              {isLoading
+              {showPlaceholder
                 ? '—'
                 : formatAdjustmentPercentVN(
                     adjAnalytics.totalChangeRatePercent,

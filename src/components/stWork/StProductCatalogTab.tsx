@@ -34,6 +34,12 @@ import {
   createStLine,
   createStProduct,
   deleteStProduct,
+  getCachedStCustomers,
+  getCachedStLines,
+  getCachedStPriceAdjustmentCategories,
+  getCachedStProducts,
+  ST_CACHE_KEYS,
+  subscribeStWorkCache,
   updateStProduct,
   uploadImageToHrBucket,
 } from '../../services/stWorkService';
@@ -70,10 +76,10 @@ export interface StProductCatalogTabProps {
 }
 
 export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
-  lines,
-  customers,
-  products,
-  priceAdjustmentCategories,
+  lines: propLines,
+  customers: propCustomers,
+  products: propProducts,
+  priceAdjustmentCategories: propPriceAdjustmentCategories,
   isLoading,
   onLinesAndCustomersSynced,
   onProductsBatchSaved,
@@ -81,6 +87,44 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   onRefresh,
   onShowToast,
 }) => {
+  const [cachedFallback, setCachedFallback] = useState(() => ({
+    lines: getCachedStLines() ?? [],
+    customers: getCachedStCustomers() ?? [],
+    products:
+      getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [],
+    categories: getCachedStPriceAdjustmentCategories(),
+  }));
+
+  useEffect(() => {
+    const syncFromCache = () => {
+      setCachedFallback({
+        lines: getCachedStLines() ?? [],
+        customers: getCachedStCustomers() ?? [],
+        products:
+          getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [],
+        categories: getCachedStPriceAdjustmentCategories(),
+      });
+    };
+    const unsubs = [
+      subscribeStWorkCache(ST_CACHE_KEYS.LINES, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.CUSTOMERS, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_FULL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_SUMMARY, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRICE_CATEGORIES, syncFromCache),
+    ];
+    return () => unsubs.forEach((off) => off());
+  }, []);
+
+  const lines = propLines.length > 0 ? propLines : cachedFallback.lines;
+  const customers =
+    propCustomers.length > 0 ? propCustomers : cachedFallback.customers;
+  const products =
+    propProducts.length > 0 ? propProducts : cachedFallback.products;
+  const priceAdjustmentCategories =
+    propPriceAdjustmentCategories && propPriceAdjustmentCategories.length > 0
+      ? propPriceAdjustmentCategories
+      : cachedFallback.categories;
+
   const [catalogSubView, setCatalogSubView] =
     useState<CatalogSubView>('catalog');
 

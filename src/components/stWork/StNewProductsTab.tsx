@@ -33,6 +33,7 @@ import {
   getPendingWorkflowStep,
   getStNewProductWeekOptions,
   isNewProductCompleted,
+  mergeProductsWithStatus,
   mergeVerificationsWithProducts,
   sanitizeSequentialLotValues,
   sortNewProductsList,
@@ -55,6 +56,13 @@ import {
   createStCustomer,
   createStLine,
   ensureStVerificationForProduct,
+  getCachedStCustomers,
+  getCachedStLines,
+  getCachedStNewProductStatuses,
+  getCachedStProducts,
+  getCachedStVerifications,
+  ST_CACHE_KEYS,
+  subscribeStWorkCache,
   updateStProduct,
   uploadImageToHrBucket,
   upsertStNewProductStatus,
@@ -134,11 +142,11 @@ function toModalProgressState(
 }
 
 export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
-  lines,
-  customers,
-  products,
-  productsWithStatus,
-  verifications = [],
+  lines: propLines,
+  customers: propCustomers,
+  products: propProducts,
+  productsWithStatus: propProductsWithStatus,
+  verifications: propVerifications = [],
   isLoading,
   onStatusUpdated,
   onProductAndStatusCreated,
@@ -151,6 +159,65 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
   quickActionSeq = 0,
   onShowToast,
 }) => {
+  const [cachedFallback, setCachedFallback] = useState(() => {
+    const cachedProds =
+      getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [];
+    const cachedStatuses =
+      getCachedStNewProductStatuses('full') ??
+      getCachedStNewProductStatuses('price_summary') ??
+      [];
+    return {
+      lines: getCachedStLines() ?? [],
+      customers: getCachedStCustomers() ?? [],
+      products: cachedProds,
+      productsWithStatus: mergeProductsWithStatus(cachedProds, cachedStatuses),
+      verifications: getCachedStVerifications() ?? [],
+    };
+  });
+
+  useEffect(() => {
+    const syncFromCache = () => {
+      const cachedProds =
+        getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [];
+      const cachedStatuses =
+        getCachedStNewProductStatuses('full') ??
+        getCachedStNewProductStatuses('price_summary') ??
+        [];
+      setCachedFallback({
+        lines: getCachedStLines() ?? [],
+        customers: getCachedStCustomers() ?? [],
+        products: cachedProds,
+        productsWithStatus: mergeProductsWithStatus(cachedProds, cachedStatuses),
+        verifications: getCachedStVerifications() ?? [],
+      });
+    };
+    const unsubs = [
+      subscribeStWorkCache(ST_CACHE_KEYS.LINES, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.CUSTOMERS, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_FULL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_SUMMARY, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.STATUSES_FULL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.VERIFICATIONS, syncFromCache),
+    ];
+    return () => unsubs.forEach((off) => off());
+  }, []);
+
+  const lines = propLines.length > 0 ? propLines : cachedFallback.lines;
+  const customers =
+    propCustomers.length > 0 ? propCustomers : cachedFallback.customers;
+  const products =
+    propProducts && propProducts.length > 0
+      ? propProducts
+      : cachedFallback.products;
+  const productsWithStatus =
+    propProductsWithStatus.length > 0
+      ? propProductsWithStatus
+      : cachedFallback.productsWithStatus;
+  const verifications =
+    propVerifications.length > 0
+      ? propVerifications
+      : cachedFallback.verifications;
+
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   const [savingKanbanProductId, setSavingKanbanProductId] = useState<
     string | null
@@ -401,15 +468,21 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     };
   }, [miniState]);
 
-  // Keep open detail modal synchronized with latest Realtime data
+  const productWithStatusByIdMap = useMemo(() => {
+    const map = new Map<string, StProductWithStatus>();
+    for (const item of productsWithStatus) {
+      map.set(item.product.id, item);
+    }
+    return map;
+  }, [productsWithStatus]);
+
+  // Keep open detail modal synchronized with latest Realtime data (O(1) lookup)
   const liveDetailItem = useMemo(() => {
     if (!detailModalItem) return null;
     return (
-      productsWithStatus.find(
-        (x) => x.product.id === detailModalItem.product.id
-      ) || detailModalItem
+      productWithStatusByIdMap.get(detailModalItem.product.id) || detailModalItem
     );
-  }, [detailModalItem, productsWithStatus]);
+  }, [detailModalItem, productWithStatusByIdMap]);
 
   const handleOpenProgressModal = (item: StProductWithStatus) => {
     setProgressModalItem(item);

@@ -40,8 +40,11 @@ import {
   getCachedStPriceAdjustmentCategories,
   getCachedStPriceAdjustments,
   getCachedStProducts,
+  isStWorkCacheFresh,
   saveStPriceAdjustmentCategories,
+  ST_CACHE_KEYS,
   StPriceAdjustment,
+  subscribeStWorkCache,
   upsertStPriceAdjustment,
   UpsertStPriceAdjustmentInput,
 } from '../../services/stWorkService';
@@ -445,7 +448,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
     [propCategories]
   );
 
-  // Đồng bộ nền song song (Promise.all) khi mở tab hoặc chuyển Năm lọc
+  // Đồng bộ nền song song (Promise.all) khi mở tab hoặc chuyển Năm lọc (bỏ qua nếu SWR cache còn mới)
   useEffect(() => {
     const yearNum = parseYearFilterValue(yearFilter);
     const cached = getCachedStPriceAdjustments(yearNum);
@@ -455,8 +458,80 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
       );
       setIsLoadingAdjustments(false);
     }
-    void syncTabData(yearFilter, { showSpinnerIfEmpty: false });
+    const adjKey = `${ST_CACHE_KEYS.PRICE_ADJUSTMENTS_PREFIX}${
+      yearNum !== undefined ? yearNum : 'ALL'
+    }`;
+    const isAdjFresh =
+      isStWorkCacheFresh(adjKey) ||
+      (yearNum !== undefined &&
+        isStWorkCacheFresh(ST_CACHE_KEYS.PRICE_ADJUSTMENTS_ALL));
+    const isProductsFresh =
+      isStWorkCacheFresh(ST_CACHE_KEYS.PRODUCTS_SUMMARY) ||
+      isStWorkCacheFresh(ST_CACHE_KEYS.PRODUCTS_FULL);
+    const isStatusesFresh =
+      isStWorkCacheFresh(ST_CACHE_KEYS.STATUSES_PRICE_SUMMARY) ||
+      isStWorkCacheFresh(ST_CACHE_KEYS.STATUSES_FULL);
+    const isCategoriesFresh = isStWorkCacheFresh(ST_CACHE_KEYS.PRICE_CATEGORIES);
+
+    if (
+      !(isAdjFresh && isProductsFresh && isStatusesFresh && isCategoriesFresh)
+    ) {
+      void syncTabData(yearFilter, { showSpinnerIfEmpty: false });
+    }
   }, [yearFilter, syncTabData]);
+
+  // Lắng nghe cập nhật từ Shared SWR Cache (vd. khi tab khác thêm/sửa sản phẩm hoặc hạng mục)
+  useEffect(() => {
+    const yearNum = parseYearFilterValue(yearFilter);
+    const adjKey = `${ST_CACHE_KEYS.PRICE_ADJUSTMENTS_PREFIX}${
+      yearNum !== undefined ? yearNum : 'ALL'
+    }`;
+    const unsubs = [
+      subscribeStWorkCache<StProduct[]>(ST_CACHE_KEYS.PRODUCTS_SUMMARY, (data) => {
+        if (!data) return;
+        setCatalogProducts((prev) =>
+          haveProductRowsChanged(prev, data) ? data : prev
+        );
+      }),
+      subscribeStWorkCache<StProduct[]>(ST_CACHE_KEYS.PRODUCTS_FULL, (data) => {
+        if (!data) return;
+        setCatalogProducts((prev) =>
+          haveProductRowsChanged(prev, data) ? data : prev
+        );
+      }),
+      subscribeStWorkCache<StNewProductStatus[]>(
+        ST_CACHE_KEYS.STATUSES_PRICE_SUMMARY,
+        (data) => {
+          if (!data) return;
+          setCatalogStatuses((prev) =>
+            haveStatusRowsChanged(prev, data) ? data : prev
+          );
+        }
+      ),
+      subscribeStWorkCache<StNewProductStatus[]>(
+        ST_CACHE_KEYS.STATUSES_FULL,
+        (data) => {
+          if (!data) return;
+          setCatalogStatuses((prev) =>
+            haveStatusRowsChanged(prev, data) ? data : prev
+          );
+        }
+      ),
+      subscribeStWorkCache<string[]>(ST_CACHE_KEYS.PRICE_CATEGORIES, (data) => {
+        if (!data || data.length === 0) return;
+        setConfiguredCategories((prev) =>
+          haveCategoriesChanged(prev, data) ? data : prev
+        );
+      }),
+      subscribeStWorkCache<StPriceAdjustment[]>(adjKey, (data) => {
+        if (!data) return;
+        setRawAdjustments((prev) =>
+          haveAdjustmentRowsChanged(prev, data) ? data : prev
+        );
+      }),
+    ];
+    return () => unsubs.forEach((off) => off());
+  }, [yearFilter]);
 
   // Đồng bộ Realtime âm thầm khi bảng st_price_adjustments thay đổi
   useEffect(() => {

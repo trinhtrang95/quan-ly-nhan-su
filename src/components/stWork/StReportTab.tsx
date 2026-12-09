@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -9,7 +9,17 @@ import {
 } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import { exportStWorkReportExcel } from '../../utils/stWorkExportService';
-import { StPriceAdjustment } from '../../services/stWorkService';
+import {
+  getCachedStChangeRequests,
+  getCachedStCustomerQuotes,
+  getCachedStNewProductStatuses,
+  getCachedStPriceAdjustmentCategories,
+  getCachedStPriceAdjustments,
+  getCachedStProducts,
+  ST_CACHE_KEYS,
+  StPriceAdjustment,
+  subscribeStWorkCache,
+} from '../../services/stWorkService';
 import {
   computeStPriceAdjustmentPeriodAnalytics,
   formatAdjustmentDecimalVN,
@@ -23,6 +33,7 @@ import {
   getLocalIsoDateToday,
   getLocalYearMonth,
   getPreviousYearMonth,
+  mergeProductsWithStatus,
   resolveReportPeriodRange,
   shiftIsoDateByDays,
   StChangeRequest,
@@ -47,13 +58,74 @@ export interface StReportTabProps {
 }
 
 export const StReportTab: React.FC<StReportTabProps> = ({
-  productsWithStatus,
-  changeRequests,
-  customerQuotes,
-  priceAdjustments = [],
-  priceAdjustmentCategories = [...ST_PRICE_ADJUSTMENT_CATEGORIES],
+  productsWithStatus: propProductsWithStatus,
+  changeRequests: propChangeRequests,
+  customerQuotes: propCustomerQuotes,
+  priceAdjustments: propPriceAdjustments = [],
+  priceAdjustmentCategories: propCategories = [...ST_PRICE_ADJUSTMENT_CATEGORIES],
   onShowToast,
 }) => {
+  const [cachedFallback, setCachedFallback] = useState(() => ({
+    productsWithStatus: mergeProductsWithStatus(
+      getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [],
+      getCachedStNewProductStatuses('full') ??
+        getCachedStNewProductStatuses('price_summary') ??
+        []
+    ),
+    changeRequests: getCachedStChangeRequests() ?? [],
+    customerQuotes: getCachedStCustomerQuotes() ?? [],
+    priceAdjustments: getCachedStPriceAdjustments() ?? [],
+    priceAdjustmentCategories: getCachedStPriceAdjustmentCategories(),
+  }));
+
+  useEffect(() => {
+    const syncFromCache = () => {
+      setCachedFallback({
+        productsWithStatus: mergeProductsWithStatus(
+          getCachedStProducts('full') ?? getCachedStProducts('summary') ?? [],
+          getCachedStNewProductStatuses('full') ??
+            getCachedStNewProductStatuses('price_summary') ??
+            []
+        ),
+        changeRequests: getCachedStChangeRequests() ?? [],
+        customerQuotes: getCachedStCustomerQuotes() ?? [],
+        priceAdjustments: getCachedStPriceAdjustments() ?? [],
+        priceAdjustmentCategories: getCachedStPriceAdjustmentCategories(),
+      });
+    };
+    const unsubs = [
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_FULL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRODUCTS_SUMMARY, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.STATUSES_FULL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.CHANGE_REQUESTS_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.CUSTOMER_QUOTES_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRICE_ADJUSTMENTS_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.PRICE_CATEGORIES, syncFromCache),
+    ];
+    return () => unsubs.forEach((off) => off());
+  }, []);
+
+  const productsWithStatus =
+    propProductsWithStatus.length > 0
+      ? propProductsWithStatus
+      : cachedFallback.productsWithStatus;
+  const changeRequests =
+    propChangeRequests.length > 0
+      ? propChangeRequests
+      : cachedFallback.changeRequests;
+  const customerQuotes =
+    propCustomerQuotes.length > 0
+      ? propCustomerQuotes
+      : cachedFallback.customerQuotes;
+  const priceAdjustments =
+    propPriceAdjustments.length > 0
+      ? propPriceAdjustments
+      : cachedFallback.priceAdjustments;
+  const priceAdjustmentCategories =
+    propCategories.length > 0
+      ? propCategories
+      : cachedFallback.priceAdjustmentCategories;
+
   const nowYM = useMemo(() => getLocalYearMonth(), []);
   const lastMonthYM = useMemo(
     () => getPreviousYearMonth(nowYM.year, nowYM.month),

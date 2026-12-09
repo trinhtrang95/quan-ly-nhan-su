@@ -1910,6 +1910,190 @@ test('stWorkService SWR cache, selective column queries (no select=*), in-flight
   assert.equal(stWorkService.getCachedStPriceAdjustments(2026), null);
 });
 
+test('ALL 7 ST tables use selective columns (zero select=*), support DB year filter, and invalidate scoped caches on mutation', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const getPaths: string[] = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+    stWorkService.invalidateStWorkCache('all');
+  });
+
+  stWorkService.invalidateStWorkCache('all');
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const parsedBody =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+
+    if (method === 'GET') {
+      getPaths.push(path);
+      if (path.startsWith('st_lines')) {
+        return [{ id: 'l-1', name: 'S', description: null, sort_order: 1 }] as unknown as T;
+      }
+      if (path.startsWith('st_customers')) {
+        return [{ id: 'c-1', short_name: 'KYOCERA', full_name: null, notes: null }] as unknown as T;
+      }
+      if (path.startsWith('st_change_requests')) {
+        return [
+          {
+            id: 'cr-1',
+            request_code: 'YC-20261201-01',
+            department: 'Sản xuất',
+            assigned_group: 'ST',
+            process_stage: 'ASS',
+            content: 'Test CR',
+            received_at: '2026-12-01',
+            product_code: 'SWR-001',
+            specification: 'SPEC',
+            status: 'Đang kiểm tra',
+            processed_at: null,
+            applied_version: null,
+            notes: null,
+            attachment_url: null,
+            created_at: '2026-12-01T00:00:00Z',
+          },
+        ] as unknown as T;
+      }
+      if (path.startsWith('st_customer_quotes')) {
+        return [
+          {
+            id: 'cq-1',
+            quote_code: 'BG-20261201-01',
+            customer_short_name: 'KYOCERA',
+            source_department: 'Kinh doanh',
+            assignee_name: 'An',
+            attachment_url: null,
+            product_query: 'Q-01',
+            spec_info: 'SPEC-Q',
+            received_at: '2026-12-01',
+            due_date: '2026-12-03',
+            quoted_at: null,
+            status: 'Chờ báo giá',
+            notes: null,
+            created_at: '2026-12-01T00:00:00Z',
+          },
+        ] as unknown as T;
+      }
+      if (path.startsWith('st_verification')) {
+        return [
+          {
+            id: 'ver-1',
+            product_id: 'prod-1',
+            st_status: 'Chưa kiểm tra',
+            lot1_result: null,
+            lot2_result: null,
+            lot3_result: null,
+            lot1_note: null,
+            lot2_note: null,
+            lot3_note: null,
+            standard_st: null,
+            actual_st: null,
+            standard_workers: null,
+            actual_workers: null,
+            conclusion: null,
+            created_at: '2026-12-01T00:00:00Z',
+          },
+        ] as unknown as T;
+      }
+      return [] as unknown as T;
+    }
+
+    if (method === 'POST' && path.startsWith('st_lines')) {
+      return [{ id: 'l-new', ...(parsedBody as Record<string, unknown>) }] as unknown as T;
+    }
+    if (method === 'POST' && path.startsWith('st_change_requests')) {
+      return [
+        {
+          id: 'cr-new',
+          ...(parsedBody as Record<string, unknown>),
+          created_at: '2026-12-02T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    if (method === 'PATCH' && path.startsWith('st_customer_quotes')) {
+      return [
+        {
+          id: 'cq-1',
+          quote_code: 'BG-20261201-01',
+          customer_short_name: 'KYOCERA',
+          product_query: 'Q-01',
+          status: 'Đã báo giá',
+          quoted_at: '2026-12-02',
+          ...(parsedBody as Record<string, unknown>),
+          created_at: '2026-12-01T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const [lines, customers, crs2026, quotes2026, verifs] = await Promise.all([
+    stWorkService.fetchStLines(),
+    stWorkService.fetchStCustomers(),
+    stWorkService.fetchStChangeRequests(2026),
+    stWorkService.fetchStCustomerQuotes(2026),
+    stWorkService.fetchStVerifications(),
+  ]);
+
+  assert.equal(lines.length, 1);
+  assert.equal(customers.length, 1);
+  assert.equal(crs2026.length, 1);
+  assert.equal(quotes2026.length, 1);
+  assert.equal(verifs.length, 1);
+
+  for (const p of getPaths) {
+    assert.equal(p.includes('select=*'), false, `Unexpected select=* in ${p}`);
+  }
+  const crPath = getPaths.find((p) => p.startsWith('st_change_requests'));
+  const cqPath = getPaths.find((p) => p.startsWith('st_customer_quotes'));
+  assert.ok(crPath?.includes('received_at=gte.2026-01-01'));
+  assert.ok(crPath?.includes('received_at=lte.2026-12-31'));
+  assert.ok(cqPath?.includes('2026-01-01'));
+
+  assert.equal(stWorkService.getCachedStLines()?.length, 1);
+  assert.equal(stWorkService.getCachedStCustomers()?.length, 1);
+  assert.equal(stWorkService.getCachedStChangeRequests(2026)?.length, 1);
+  assert.equal(stWorkService.getCachedStCustomerQuotes(2026)?.length, 1);
+  assert.equal(stWorkService.getCachedStVerifications()?.length, 1);
+
+  // Scoped invalidation on createStLine keeps customers & quotes cached
+  await stWorkService.createStLine({ name: 'U1' });
+  assert.equal(stWorkService.getCachedStLines(), null);
+  assert.equal(stWorkService.getCachedStCustomers()?.length, 1);
+  assert.equal(stWorkService.getCachedStCustomerQuotes(2026)?.length, 1);
+
+  // Scoped invalidation on updateStCustomerQuote clears customer_quotes only
+  await stWorkService.updateStCustomerQuote('cq-1', {
+    product_query: 'Q-01',
+    received_at: '2026-12-01',
+    status: 'Đã báo giá',
+  });
+  assert.equal(stWorkService.getCachedStCustomerQuotes(2026), null);
+  assert.equal(stWorkService.getCachedStChangeRequests(2026)?.length, 1);
+
+  // Scoped invalidation on createStChangeRequest clears change_requests only
+  await stWorkService.createStChangeRequest({
+    request_code: 'YC-20261202-01',
+    received_at: '2026-12-02',
+    department: 'Sản xuất',
+    assigned_group: 'ST',
+    product_code: 'SWR-001',
+    specification: 'SPEC',
+    content: 'New CR',
+    status: 'Đang kiểm tra',
+    processed_at: null,
+    applied_version: null,
+    notes: null,
+  });
+  assert.equal(stWorkService.getCachedStChangeRequests(2026), null);
+  assert.equal(stWorkService.getCachedStVerifications()?.length, 1);
+});
+
+
 
 
 

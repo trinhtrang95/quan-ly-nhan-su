@@ -1,6 +1,15 @@
 import { getOvertimeSupabaseClient, overtimeSupabase } from './supabaseClient';
 import { sanitizePublicImageUrl } from './externalImageStorage';
 import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  invalidateCache,
+  isCacheFresh,
+  setCache,
+  subscribeCache,
+} from './appCache';
+import {
   encodeQuoteMetaIntoNotes,
   encodeStepsIntoNotes,
   extractEncodedStepsFromNotes,
@@ -108,18 +117,73 @@ export const ST_WORK_TABLES = [
 
 export type StWorkTableName = (typeof ST_WORK_TABLES)[number];
 
+export const ST_CACHE_KEYS = {
+  PREFIX: 'st:',
+  LINES: 'st:lines',
+  CUSTOMERS: 'st:customers',
+  PRODUCTS_PREFIX: 'st:products',
+  PRODUCTS_SUMMARY: 'st:products:summary',
+  PRODUCTS_FULL: 'st:products:full',
+  STATUSES_PREFIX: 'st:statuses',
+  STATUSES_PRICE_SUMMARY: 'st:statuses:price_summary',
+  STATUSES_FULL: 'st:statuses:full',
+  CHANGE_REQUESTS_PREFIX: 'st:change_requests:',
+  CHANGE_REQUESTS_ALL: 'st:change_requests:ALL',
+  CUSTOMER_QUOTES_PREFIX: 'st:customer_quotes:',
+  CUSTOMER_QUOTES_ALL: 'st:customer_quotes:ALL',
+  VERIFICATIONS: 'st:verifications',
+  PRICE_ADJUSTMENTS_PREFIX: 'st:price_adjustments:',
+  PRICE_ADJUSTMENTS_ALL: 'st:price_adjustments:ALL',
+  PRICE_CATEGORIES: 'st:price_categories',
+} as const;
+
+export const ST_LINES_SELECT_COLUMNS =
+  'id,name,description,sort_order,created_at';
+export const ST_CUSTOMERS_SELECT_COLUMNS =
+  'id,short_name,full_name,notes,created_at';
+export const ST_CHANGE_REQUESTS_SELECT_COLUMNS =
+  'id,request_code,department,assigned_group,process_stage,content,received_at,product_code,specification,status,processed_at,applied_version,notes,attachment_url,created_at,updated_at';
+export const ST_CUSTOMER_QUOTES_RICH_COLUMNS =
+  'id,quote_code,customer_short_name,source_department,assignee_name,attachment_url,product_query,spec_info,received_at,due_date,quoted_at,status,notes,created_at,updated_at';
+export const ST_CUSTOMER_QUOTES_MID_COLUMNS =
+  'id,quote_code,customer_short_name,product_query,spec_info,received_at,due_date,quoted_at,status,notes,created_at,updated_at';
+export const ST_CUSTOMER_QUOTES_CODE_COLUMNS =
+  'id,quote_code,customer_short_name,quoted_at,status,notes,created_at,updated_at';
+export const ST_CUSTOMER_QUOTES_MINIMAL_COLUMNS =
+  'id,customer_short_name,quoted_at,status,notes,created_at,updated_at';
+export const ST_VERIFICATION_SELECT_COLUMNS =
+  'id,product_id,st_status,lot1_result,lot2_result,lot3_result,lot1_note,lot2_note,lot3_note,standard_st,actual_st,standard_workers,actual_workers,conclusion,created_at,updated_at';
+export const ST_VERIFICATION_PRODUCT_EMBED_COLUMNS =
+  'st_products(id,line_name,customer_short_name,product_name,product_code,specification,created_at,updated_at)';
+
 export async function fetchStLines(): Promise<StLine[]> {
-  const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-    'st_lines?select=*&order=sort_order.asc,created_at.asc'
-  );
-  return Array.isArray(rows) ? rows.map(normalizeStLineRow) : [];
+  return dedupeCacheFetch(ST_CACHE_KEYS.LINES, async () => {
+    const startGen = getCacheGeneration(ST_CACHE_KEYS.LINES);
+    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+      `st_lines?select=${ST_LINES_SELECT_COLUMNS}&order=sort_order.asc,created_at.asc`
+    );
+    const normalized = Array.isArray(rows) ? rows.map(normalizeStLineRow) : [];
+    if (getCacheGeneration(ST_CACHE_KEYS.LINES) === startGen) {
+      setCache(ST_CACHE_KEYS.LINES, normalized, true);
+    }
+    return normalized;
+  });
 }
 
 export async function fetchStCustomers(): Promise<StCustomer[]> {
-  const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-    'st_customers?select=*&order=short_name.asc,created_at.desc'
-  );
-  return Array.isArray(rows) ? rows.map(normalizeStCustomerRow) : [];
+  return dedupeCacheFetch(ST_CACHE_KEYS.CUSTOMERS, async () => {
+    const startGen = getCacheGeneration(ST_CACHE_KEYS.CUSTOMERS);
+    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+      `st_customers?select=${ST_CUSTOMERS_SELECT_COLUMNS}&order=short_name.asc,created_at.desc`
+    );
+    const normalized = Array.isArray(rows)
+      ? rows.map(normalizeStCustomerRow)
+      : [];
+    if (getCacheGeneration(ST_CACHE_KEYS.CUSTOMERS) === startGen) {
+      setCache(ST_CACHE_KEYS.CUSTOMERS, normalized, true);
+    }
+    return normalized;
+  });
 }
 
 async function fetchAllPaginatedRows(
@@ -169,88 +233,6 @@ export const ST_PRICE_ADJUSTMENTS_SELECT_COLUMNS =
 export type StProductsSelectMode = 'full' | 'summary';
 export type StNewProductStatusesSelectMode = 'full' | 'price_summary';
 
-interface StSwrCacheEntry<T> {
-  rows: T;
-  updatedAt: number;
-}
-
-const ST_SWR_PRODUCTS_STORAGE_KEY = 'st_work_swr_products_summary_v1';
-const ST_SWR_STATUSES_STORAGE_KEY = 'st_work_swr_statuses_price_summary_v1';
-const ST_SWR_ADJUSTMENTS_STORAGE_PREFIX = 'st_work_swr_price_adjustments_v1_';
-
-let productsMemoryCache: Partial<
-  Record<StProductsSelectMode, StSwrCacheEntry<StProduct[]>>
-> = {};
-let statusesMemoryCache: Partial<
-  Record<StNewProductStatusesSelectMode, StSwrCacheEntry<StNewProductStatus[]>>
-> = {};
-const adjustmentsMemoryCache = new Map<
-  string,
-  StSwrCacheEntry<StPriceAdjustment[]>
->();
-let categoriesMemoryCache: StSwrCacheEntry<string[]> | null = null;
-const inFlightFetchMap = new Map<string, Promise<unknown>>();
-
-const cacheGeneration = {
-  products: 0,
-  statuses: 0,
-  adjustments: 0,
-  categories: 0,
-};
-
-function getBrowserLocalStorage(): Storage | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function readLightSwrStorage<T>(key: string): StSwrCacheEntry<T> | null {
-  const storage = getBrowserLocalStorage();
-  if (!storage) return null;
-  try {
-    const raw = storage.getItem(key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StSwrCacheEntry<T>>;
-    if (!parsed || !Array.isArray(parsed.rows)) return null;
-    return {
-      rows: parsed.rows as T,
-      updatedAt:
-        typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function writeLightSwrStorage<T>(key: string, rows: T): void {
-  const storage = getBrowserLocalStorage();
-  if (!storage) return;
-  try {
-    storage.setItem(
-      key,
-      JSON.stringify({
-        rows,
-        updatedAt: Date.now(),
-      })
-    );
-  } catch {
-    // Bỏ qua lỗi vượt quota localStorage (memory cache vẫn hoạt động bình thường)
-  }
-}
-
-function removeLightSwrStorage(key: string): void {
-  const storage = getBrowserLocalStorage();
-  if (!storage) return;
-  try {
-    storage.removeItem(key);
-  } catch {
-    // Ignore storage removal errors
-  }
-}
-
 function stripProductImagesForCache(
   products: ReadonlyArray<StProduct>
 ): StProduct[] {
@@ -259,75 +241,32 @@ function stripProductImagesForCache(
   );
 }
 
-interface CompactStatusCacheRow {
-  id: string;
-  product_id: string;
-  unit_price: number | null;
-  st_date: string | null;
-  price_applied_at: string | null;
-  price_created_at: string | null;
-  updated_at: string;
+function normalizeOptionalYear(year?: number | null): number | null {
+  if (typeof year !== 'number' || !Number.isFinite(year)) return null;
+  const truncated = Math.trunc(year);
+  return truncated >= 2000 && truncated <= 2100 ? truncated : null;
 }
 
-function toCompactStatusSummaryRows(
-  statuses: ReadonlyArray<StNewProductStatus>
-): CompactStatusCacheRow[] {
-  return statuses.map((s) => ({
-    id: s.id,
-    product_id: s.product_id,
-    unit_price: s.unit_price ?? null,
-    st_date: s.st_date ?? null,
-    price_applied_at: s.price_applied_at ?? null,
-    price_created_at: s.price_created_at ?? null,
-    updated_at: s.updated_at || '',
-  }));
+export function getCachedStLines(): StLine[] | null {
+  return getCache<StLine[]>(ST_CACHE_KEYS.LINES);
 }
 
-function expandCompactStatusSummaryRows(
-  rows: ReadonlyArray<Record<string, unknown>>
-): StNewProductStatus[] {
-  return rows.map((r) => normalizeStNewProductStatusRow(r));
-}
-
-function deduplicateInFlight<T>(
-  key: string,
-  fetcher: () => Promise<T>
-): Promise<T> {
-  const existing = inFlightFetchMap.get(key);
-  if (existing) {
-    return existing as Promise<T>;
-  }
-  const promise = fetcher().finally(() => {
-    if (inFlightFetchMap.get(key) === promise) {
-      inFlightFetchMap.delete(key);
-    }
-  });
-  inFlightFetchMap.set(key, promise);
-  return promise;
-}
-
-function clearInFlightByPrefix(prefix: string): void {
-  for (const key of Array.from(inFlightFetchMap.keys())) {
-    if (key.startsWith(prefix)) {
-      inFlightFetchMap.delete(key);
-    }
-  }
+export function getCachedStCustomers(): StCustomer[] | null {
+  return getCache<StCustomer[]>(ST_CACHE_KEYS.CUSTOMERS);
 }
 
 export function getCachedStProducts(
   selectMode: StProductsSelectMode = 'summary'
 ): StProduct[] | null {
-  const exact = productsMemoryCache[selectMode];
-  if (exact) return exact.rows;
-  if (selectMode === 'summary' && productsMemoryCache.full) {
-    return productsMemoryCache.full.rows;
-  }
+  const exactKey =
+    selectMode === 'full'
+      ? ST_CACHE_KEYS.PRODUCTS_FULL
+      : ST_CACHE_KEYS.PRODUCTS_SUMMARY;
+  const exact = getCache<StProduct[]>(exactKey);
+  if (exact !== null) return exact;
   if (selectMode === 'summary') {
-    const stored = readLightSwrStorage<StProduct[]>(ST_SWR_PRODUCTS_STORAGE_KEY);
-    if (stored) {
-      productsMemoryCache.summary = stored;
-      return stored.rows;
-    }
+    const full = getCache<StProduct[]>(ST_CACHE_KEYS.PRODUCTS_FULL);
+    if (full !== null) return full;
   }
   return null;
 }
@@ -335,71 +274,92 @@ export function getCachedStProducts(
 export function getCachedStNewProductStatuses(
   selectMode: StNewProductStatusesSelectMode = 'price_summary'
 ): StNewProductStatus[] | null {
-  const exact = statusesMemoryCache[selectMode];
-  if (exact) return exact.rows;
-  if (selectMode === 'price_summary' && statusesMemoryCache.full) {
-    return statusesMemoryCache.full.rows;
-  }
+  const exactKey =
+    selectMode === 'full'
+      ? ST_CACHE_KEYS.STATUSES_FULL
+      : ST_CACHE_KEYS.STATUSES_PRICE_SUMMARY;
+  const exact = getCache<StNewProductStatus[]>(exactKey);
+  if (exact !== null) return exact;
   if (selectMode === 'price_summary') {
-    const stored = readLightSwrStorage<Record<string, unknown>[]>(
-      ST_SWR_STATUSES_STORAGE_KEY
-    );
-    if (stored) {
-      const normalized = expandCompactStatusSummaryRows(stored.rows);
-      statusesMemoryCache.price_summary = {
-        rows: normalized,
-        updatedAt: stored.updatedAt,
-      };
-      return normalized;
-    }
+    const full = getCache<StNewProductStatus[]>(ST_CACHE_KEYS.STATUSES_FULL);
+    if (full !== null) return full;
   }
   return null;
 }
 
 export const getCachedStNewProducts = getCachedStNewProductStatuses;
 
+export function getCachedStChangeRequests(
+  year?: number | null
+): StChangeRequest[] | null {
+  const yearNum = normalizeOptionalYear(year);
+  const key =
+    yearNum !== null
+      ? `${ST_CACHE_KEYS.CHANGE_REQUESTS_PREFIX}${yearNum}`
+      : ST_CACHE_KEYS.CHANGE_REQUESTS_ALL;
+  const exact = getCache<StChangeRequest[]>(key);
+  if (exact !== null) return exact;
+
+  if (yearNum !== null) {
+    const all = getCache<StChangeRequest[]>(ST_CACHE_KEYS.CHANGE_REQUESTS_ALL);
+    if (all !== null) {
+      const prefix = `${yearNum}-`;
+      return all.filter((r) => (r.received_at || '').startsWith(prefix));
+    }
+  }
+  return null;
+}
+
+export function getCachedStCustomerQuotes(
+  year?: number | null
+): StCustomerQuote[] | null {
+  const yearNum = normalizeOptionalYear(year);
+  const key =
+    yearNum !== null
+      ? `${ST_CACHE_KEYS.CUSTOMER_QUOTES_PREFIX}${yearNum}`
+      : ST_CACHE_KEYS.CUSTOMER_QUOTES_ALL;
+  const exact = getCache<StCustomerQuote[]>(key);
+  if (exact !== null) return exact;
+
+  if (yearNum !== null) {
+    const all = getCache<StCustomerQuote[]>(ST_CACHE_KEYS.CUSTOMER_QUOTES_ALL);
+    if (all !== null) {
+      const prefix = `${yearNum}-`;
+      return all.filter((q) => {
+        const refDate = toIsoDateOnly(q.received_at) || toIsoDateOnly(q.created_at);
+        return refDate.startsWith(prefix);
+      });
+    }
+  }
+  return null;
+}
+
+export const getCachedStCustomerQuotations = getCachedStCustomerQuotes;
+
+export function getCachedStVerifications(): StVerification[] | null {
+  return getCache<StVerification[]>(ST_CACHE_KEYS.VERIFICATIONS);
+}
+
 export function getCachedStPriceAdjustments(
   year?: number | null
 ): StPriceAdjustment[] | null {
-  const hasYear = typeof year === 'number' && Number.isFinite(year);
-  const yearNum = hasYear ? Math.trunc(year as number) : null;
-  const cacheKey = yearNum !== null ? String(yearNum) : 'ALL';
+  const yearNum = normalizeOptionalYear(year);
+  const cacheKeySuffix = yearNum !== null ? String(yearNum) : 'ALL';
+  const exactKey = `${ST_CACHE_KEYS.PRICE_ADJUSTMENTS_PREFIX}${cacheKeySuffix}`;
 
-  const exactMem = adjustmentsMemoryCache.get(cacheKey);
-  if (exactMem) {
-    return exactMem.rows;
+  const exactMem = getCache<StPriceAdjustment[]>(exactKey);
+  if (exactMem !== null) {
+    return sortStPriceAdjustmentsDesc(exactMem);
   }
 
   if (yearNum !== null) {
-    const allMem = adjustmentsMemoryCache.get('ALL');
-    if (allMem) {
-      return allMem.rows.filter((r) => r.report_year === yearNum);
-    }
-  }
-
-  const stored = readLightSwrStorage<StPriceAdjustment[]>(
-    `${ST_SWR_ADJUSTMENTS_STORAGE_PREFIX}${cacheKey}`
-  );
-  if (stored) {
-    const normalized = sortStPriceAdjustmentsDesc(stored.rows);
-    adjustmentsMemoryCache.set(cacheKey, {
-      rows: normalized,
-      updatedAt: stored.updatedAt,
-    });
-    return normalized;
-  }
-
-  if (yearNum !== null) {
-    const storedAll = readLightSwrStorage<StPriceAdjustment[]>(
-      `${ST_SWR_ADJUSTMENTS_STORAGE_PREFIX}ALL`
+    const allRows = getCache<StPriceAdjustment[]>(
+      ST_CACHE_KEYS.PRICE_ADJUSTMENTS_ALL
     );
-    if (storedAll) {
-      const normalizedAll = sortStPriceAdjustmentsDesc(storedAll.rows);
-      adjustmentsMemoryCache.set('ALL', {
-        rows: normalizedAll,
-        updatedAt: storedAll.updatedAt,
-      });
-      return normalizedAll.filter((r) => r.report_year === yearNum);
+    if (allRows !== null) {
+      return sortStPriceAdjustmentsDesc(
+        allRows.filter((r) => r.report_year === yearNum)
+      );
     }
   }
 
@@ -407,55 +367,79 @@ export function getCachedStPriceAdjustments(
 }
 
 export function getCachedStPriceAdjustmentCategories(): string[] {
-  if (categoriesMemoryCache && categoriesMemoryCache.rows.length > 0) {
-    return categoriesMemoryCache.rows;
+  const cached = getCache<string[]>(ST_CACHE_KEYS.PRICE_CATEGORIES);
+  if (cached && cached.length > 0) {
+    return cached;
   }
   const local = readLocalPriceAdjustmentCategories();
   return local.length > 0 ? local : getDefaultPriceAdjustmentCategories();
 }
 
+export function subscribeStWorkCache<T = unknown>(
+  key: string,
+  callback: (data: T | null) => void
+): () => void {
+  return subscribeCache<T>(key, callback);
+}
+
+export function isStWorkCacheFresh(
+  key: string,
+  ttlMs?: number
+): boolean {
+  return isCacheFresh(key, ttlMs);
+}
+
 export type StWorkCacheScope =
   | 'all'
+  | 'lines'
+  | 'customers'
   | 'products'
   | 'statuses'
+  | 'change_requests'
+  | 'customer_quotes'
+  | 'verifications'
   | 'adjustments'
   | 'categories';
 
 export function invalidateStWorkCache(scope: StWorkCacheScope = 'all'): void {
-  if (scope === 'all' || scope === 'products') {
-    cacheGeneration.products += 1;
-    productsMemoryCache = {};
-    clearInFlightByPrefix('products:');
-    removeLightSwrStorage(ST_SWR_PRODUCTS_STORAGE_KEY);
+  if (scope === 'all') {
+    invalidateCache(ST_CACHE_KEYS.PREFIX);
+    return;
   }
-  if (scope === 'all' || scope === 'statuses') {
-    cacheGeneration.statuses += 1;
-    statusesMemoryCache = {};
-    clearInFlightByPrefix('statuses:');
-    removeLightSwrStorage(ST_SWR_STATUSES_STORAGE_KEY);
+  if (scope === 'lines') {
+    invalidateCache(ST_CACHE_KEYS.LINES);
+    return;
   }
-  if (scope === 'all' || scope === 'adjustments') {
-    cacheGeneration.adjustments += 1;
-    adjustmentsMemoryCache.clear();
-    clearInFlightByPrefix('adjustments:');
-    const storage = getBrowserLocalStorage();
-    if (storage) {
-      try {
-        for (let i = storage.length - 1; i >= 0; i -= 1) {
-          const k = storage.key(i);
-          if (k && k.startsWith(ST_SWR_ADJUSTMENTS_STORAGE_PREFIX)) {
-            storage.removeItem(k);
-          }
-        }
-      } catch {
-        // Ignore storage iteration failures
-      }
-    }
+  if (scope === 'customers') {
+    invalidateCache(ST_CACHE_KEYS.CUSTOMERS);
+    return;
   }
-  if (scope === 'all' || scope === 'categories') {
-    cacheGeneration.categories += 1;
-    categoriesMemoryCache = null;
-    clearInFlightByPrefix('categories:');
+  if (scope === 'products') {
+    invalidateCache(ST_CACHE_KEYS.PRODUCTS_PREFIX);
+    return;
+  }
+  if (scope === 'statuses') {
+    invalidateCache(ST_CACHE_KEYS.STATUSES_PREFIX);
+    return;
+  }
+  if (scope === 'change_requests') {
+    invalidateCache(ST_CACHE_KEYS.CHANGE_REQUESTS_PREFIX);
+    return;
+  }
+  if (scope === 'customer_quotes') {
+    invalidateCache(ST_CACHE_KEYS.CUSTOMER_QUOTES_PREFIX);
+    return;
+  }
+  if (scope === 'verifications') {
+    invalidateCache(ST_CACHE_KEYS.VERIFICATIONS);
+    return;
+  }
+  if (scope === 'adjustments') {
+    invalidateCache(ST_CACHE_KEYS.PRICE_ADJUSTMENTS_PREFIX);
+    return;
+  }
+  if (scope === 'categories') {
+    invalidateCache(ST_CACHE_KEYS.PRICE_CATEGORIES);
   }
 }
 
@@ -467,24 +451,30 @@ export async function fetchStProducts(options?: {
     selectMode === 'summary'
       ? ST_PRODUCTS_SUMMARY_COLUMNS
       : ST_PRODUCTS_FULL_COLUMNS;
+  const cacheKey =
+    selectMode === 'full'
+      ? ST_CACHE_KEYS.PRODUCTS_FULL
+      : ST_CACHE_KEYS.PRODUCTS_SUMMARY;
 
-  return deduplicateInFlight(`products:${selectMode}`, async () => {
-    const startGen = cacheGeneration.products;
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
     const rows = await fetchAllPaginatedRows(
       `st_products?select=${selectColumns}&order=created_at.desc,product_code.asc`
     );
     const normalized = rows.map(normalizeStProductRow);
-    if (cacheGeneration.products === startGen) {
-      const now = Date.now();
-      productsMemoryCache[selectMode] = { rows: normalized, updatedAt: now };
+    if (getCacheGeneration(cacheKey) === startGen) {
       if (selectMode === 'full') {
-        const summaryRows = stripProductImagesForCache(normalized);
-        productsMemoryCache.summary = { rows: summaryRows, updatedAt: now };
-        writeLightSwrStorage(ST_SWR_PRODUCTS_STORAGE_KEY, summaryRows);
+        setCache(ST_CACHE_KEYS.PRODUCTS_FULL, normalized, false);
+        setCache(
+          ST_CACHE_KEYS.PRODUCTS_SUMMARY,
+          stripProductImagesForCache(normalized),
+          true
+        );
       } else {
-        writeLightSwrStorage(
-          ST_SWR_PRODUCTS_STORAGE_KEY,
-          stripProductImagesForCache(normalized)
+        setCache(
+          ST_CACHE_KEYS.PRODUCTS_SUMMARY,
+          stripProductImagesForCache(normalized),
+          true
         );
       }
     }
@@ -494,13 +484,26 @@ export async function fetchStProducts(options?: {
 
 export async function fetchStNewProductStatuses(options?: {
   selectMode?: StNewProductStatusesSelectMode;
+  year?: number | null;
 }): Promise<StNewProductStatus[]> {
   const selectMode: StNewProductStatusesSelectMode =
     options?.selectMode ?? 'full';
+  const yearNum = normalizeOptionalYear(options?.year);
+  const baseCacheKey =
+    selectMode === 'full'
+      ? ST_CACHE_KEYS.STATUSES_FULL
+      : ST_CACHE_KEYS.STATUSES_PRICE_SUMMARY;
+  const cacheKey =
+    yearNum !== null ? `${baseCacheKey}:${yearNum}` : baseCacheKey;
 
-  return deduplicateInFlight(`statuses:${selectMode}`, async () => {
-    const startGen = cacheGeneration.statuses;
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
     let rows: Record<string, unknown>[] = [];
+
+    const yearFilterParam =
+      yearNum !== null
+        ? `&or=(updated_at.gte.${yearNum}-01-01T00:00:00Z,price_applied_at.gte.${yearNum}-01-01,updated_at.is.null)`
+        : '';
 
     if (selectMode === 'price_summary') {
       const summaryColumns =
@@ -509,7 +512,7 @@ export async function fetchStNewProductStatuses(options?: {
           : ST_NEW_PRODUCT_STATUS_PRICE_SUMMARY_COLUMNS;
       try {
         rows = await fetchAllPaginatedRows(
-          `st_new_product_status?select=${summaryColumns}&order=updated_at.desc`
+          `st_new_product_status?select=${summaryColumns}${yearFilterParam}&order=updated_at.desc`
         );
       } catch (err) {
         if (
@@ -518,7 +521,7 @@ export async function fetchStNewProductStatuses(options?: {
         ) {
           supportsNativeTwoStepColumns = false;
           rows = await fetchAllPaginatedRows(
-            `st_new_product_status?select=${ST_NEW_PRODUCT_STATUS_PRICE_SUMMARY_COLUMNS}&order=updated_at.desc`
+            `st_new_product_status?select=${ST_NEW_PRODUCT_STATUS_PRICE_SUMMARY_COLUMNS}${yearFilterParam}&order=updated_at.desc`
           );
         } else {
           throw err;
@@ -526,23 +529,15 @@ export async function fetchStNewProductStatuses(options?: {
       }
 
       const normalized = rows.map(normalizeStNewProductStatusRow);
-      if (cacheGeneration.statuses === startGen) {
-        const now = Date.now();
-        statusesMemoryCache.price_summary = {
-          rows: normalized,
-          updatedAt: now,
-        };
-        writeLightSwrStorage(
-          ST_SWR_STATUSES_STORAGE_KEY,
-          toCompactStatusSummaryRows(normalized)
-        );
+      if (getCacheGeneration(cacheKey) === startGen) {
+        setCache(cacheKey, normalized, yearNum === null);
       }
       return normalized;
     }
 
     const fetchWithCols = (cols: string) =>
       fetchAllPaginatedRows(
-        `st_new_product_status?select=${cols}&order=updated_at.desc`
+        `st_new_product_status?select=${cols}${yearFilterParam}&order=updated_at.desc`
       );
 
     if (
@@ -596,14 +591,13 @@ export async function fetchStNewProductStatuses(options?: {
     }
 
     const normalized = rows.map(normalizeStNewProductStatusRow);
-    if (cacheGeneration.statuses === startGen) {
-      const now = Date.now();
-      statusesMemoryCache.full = { rows: normalized, updatedAt: now };
-      statusesMemoryCache.price_summary = { rows: normalized, updatedAt: now };
-      writeLightSwrStorage(
-        ST_SWR_STATUSES_STORAGE_KEY,
-        toCompactStatusSummaryRows(normalized)
-      );
+    if (getCacheGeneration(cacheKey) === startGen) {
+      if (yearNum === null) {
+        setCache(ST_CACHE_KEYS.STATUSES_FULL, normalized, true);
+        setCache(ST_CACHE_KEYS.STATUSES_PRICE_SUMMARY, normalized, false);
+      } else {
+        setCache(cacheKey, normalized, false);
+      }
     }
     return normalized;
   });
@@ -611,32 +605,133 @@ export async function fetchStNewProductStatuses(options?: {
 
 export const fetchStNewProducts = fetchStNewProductStatuses;
 
-export async function fetchStChangeRequests(): Promise<StChangeRequest[]> {
-  const rows = await fetchAllPaginatedRows(
-    'st_change_requests?select=*&order=received_at.desc,created_at.desc'
-  );
-  return rows.map(normalizeStChangeRequestRow);
+export async function fetchStChangeRequests(
+  year?: number | null
+): Promise<StChangeRequest[]> {
+  const yearNum = normalizeOptionalYear(year);
+  const cacheKey =
+    yearNum !== null
+      ? `${ST_CACHE_KEYS.CHANGE_REQUESTS_PREFIX}${yearNum}`
+      : ST_CACHE_KEYS.CHANGE_REQUESTS_ALL;
+
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
+    const yearFilter =
+      yearNum !== null
+        ? `&received_at=gte.${yearNum}-01-01&received_at=lte.${yearNum}-12-31`
+        : '';
+    const rows = await fetchAllPaginatedRows(
+      `st_change_requests?select=${ST_CHANGE_REQUESTS_SELECT_COLUMNS}${yearFilter}&order=received_at.desc,created_at.desc`
+    );
+    const normalized = rows.map(normalizeStChangeRequestRow);
+    if (getCacheGeneration(cacheKey) === startGen) {
+      setCache(cacheKey, normalized, yearNum === null);
+    }
+    return normalized;
+  });
 }
 
-export async function fetchStCustomerQuotes(): Promise<StCustomerQuote[]> {
-  const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-    'st_customer_quotes?select=*&order=created_at.desc'
-  );
-  return Array.isArray(rows) ? rows.map(normalizeStCustomerQuoteRow) : [];
+export async function fetchStCustomerQuotes(
+  year?: number | null
+): Promise<StCustomerQuote[]> {
+  const yearNum = normalizeOptionalYear(year);
+  const cacheKey =
+    yearNum !== null
+      ? `${ST_CACHE_KEYS.CUSTOMER_QUOTES_PREFIX}${yearNum}`
+      : ST_CACHE_KEYS.CUSTOMER_QUOTES_ALL;
+
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
+
+    const requestWithCols = async (
+      cols: string,
+      includeReceivedAtFilter: boolean
+    ): Promise<Record<string, unknown>[]> => {
+      const yearExpr =
+        yearNum !== null
+          ? includeReceivedAtFilter
+            ? `&or=(and(received_at.gte.${yearNum}-01-01,received_at.lte.${yearNum}-12-31),and(received_at.is.null,created_at.gte.${yearNum}-01-01T00:00:00Z,created_at.lte.${yearNum}-12-31T23:59:59Z))`
+            : `&created_at=gte.${yearNum}-01-01T00:00:00Z&created_at=lte.${yearNum}-12-31T23:59:59Z`
+          : '';
+      return fetchAllPaginatedRows(
+        `st_customer_quotes?select=${cols}${yearExpr}&order=created_at.desc`
+      );
+    };
+
+    let rows: Record<string, unknown>[] = [];
+    let resolved = false;
+
+    if (supportsQuoteRichColumns !== false) {
+      try {
+        rows = await requestWithCols(ST_CUSTOMER_QUOTES_RICH_COLUMNS, true);
+        supportsQuoteRichColumns = true;
+        supportsQuoteExtendedColumns = true;
+        supportsQuoteCodeColumn = true;
+        resolved = true;
+      } catch (err) {
+        if (!isMissingWorkflowColumnError(err)) throw err;
+        supportsQuoteRichColumns = false;
+      }
+    }
+
+    if (!resolved && supportsQuoteExtendedColumns !== false) {
+      try {
+        rows = await requestWithCols(ST_CUSTOMER_QUOTES_MID_COLUMNS, true);
+        supportsQuoteExtendedColumns = true;
+        supportsQuoteCodeColumn = true;
+        resolved = true;
+      } catch (err) {
+        if (!isMissingWorkflowColumnError(err)) throw err;
+        supportsQuoteExtendedColumns = false;
+      }
+    }
+
+    if (!resolved && supportsQuoteCodeColumn !== false) {
+      try {
+        rows = await requestWithCols(ST_CUSTOMER_QUOTES_CODE_COLUMNS, false);
+        supportsQuoteCodeColumn = true;
+        resolved = true;
+      } catch (err) {
+        if (!isMissingWorkflowColumnError(err)) throw err;
+        supportsQuoteCodeColumn = false;
+      }
+    }
+
+    if (!resolved) {
+      rows = await requestWithCols(ST_CUSTOMER_QUOTES_MINIMAL_COLUMNS, false);
+    }
+
+    const normalized = Array.isArray(rows)
+      ? rows.map(normalizeStCustomerQuoteRow)
+      : [];
+    if (getCacheGeneration(cacheKey) === startGen) {
+      setCache(cacheKey, normalized, yearNum === null);
+    }
+    return normalized;
+  });
 }
+
+export const fetchStCustomerQuotations = fetchStCustomerQuotes;
 
 export async function fetchStVerifications(): Promise<StVerification[]> {
-  try {
-    const rows = await fetchAllPaginatedRows(
-      'st_verification?select=*,st_products(id,line_name,customer_short_name,product_name,product_code,specification,image_url,created_at,updated_at)&order=created_at.desc'
-    );
-    return rows.map(normalizeStVerificationRow);
-  } catch {
-    const rows = await fetchAllPaginatedRows(
-      'st_verification?select=*&order=created_at.desc'
-    );
-    return rows.map(normalizeStVerificationRow);
-  }
+  return dedupeCacheFetch(ST_CACHE_KEYS.VERIFICATIONS, async () => {
+    const startGen = getCacheGeneration(ST_CACHE_KEYS.VERIFICATIONS);
+    let rows: Record<string, unknown>[];
+    try {
+      rows = await fetchAllPaginatedRows(
+        `st_verification?select=${ST_VERIFICATION_SELECT_COLUMNS},${ST_VERIFICATION_PRODUCT_EMBED_COLUMNS}&order=created_at.desc`
+      );
+    } catch {
+      rows = await fetchAllPaginatedRows(
+        `st_verification?select=${ST_VERIFICATION_SELECT_COLUMNS}&order=created_at.desc`
+      );
+    }
+    const normalized = rows.map(normalizeStVerificationRow);
+    if (getCacheGeneration(ST_CACHE_KEYS.VERIFICATIONS) === startGen) {
+      setCache(ST_CACHE_KEYS.VERIFICATIONS, normalized, true);
+    }
+    return normalized;
+  });
 }
 
 export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
@@ -672,6 +767,8 @@ export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
     );
     if (missingCreated.length > 0) {
       syncedStatuses = [...missingCreated, ...newProductStatuses];
+      setCache(ST_CACHE_KEYS.STATUSES_FULL, syncedStatuses, true);
+      setCache(ST_CACHE_KEYS.STATUSES_PRICE_SUMMARY, syncedStatuses, false);
     }
   } catch {
     // Non-fatal: UI still renders every st_products row via mergeProductsWithStatus
@@ -718,6 +815,7 @@ export async function createStLine(input: {
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không thể tạo Line mới trên Supabase.');
   }
+  invalidateStWorkCache('lines');
   return normalizeStLineRow(rows[0]);
 }
 
@@ -750,6 +848,7 @@ export async function updateStLine(
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không tìm thấy Line cần cập nhật.');
   }
+  invalidateStWorkCache('lines');
   return normalizeStLineRow(rows[0]);
 }
 
@@ -760,6 +859,7 @@ export async function deleteStLine(id: string): Promise<void> {
       method: 'DELETE',
     }
   );
+  invalidateStWorkCache('lines');
 }
 
 // ==========================================
@@ -791,6 +891,7 @@ export async function createStCustomer(input: {
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không thể tạo Khách hàng mới trên Supabase.');
   }
+  invalidateStWorkCache('customers');
   return normalizeStCustomerRow(rows[0]);
 }
 
@@ -822,6 +923,7 @@ export async function updateStCustomer(
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không tìm thấy Khách hàng cần cập nhật.');
   }
+  invalidateStWorkCache('customers');
   return normalizeStCustomerRow(rows[0]);
 }
 
@@ -832,6 +934,7 @@ export async function deleteStCustomer(id: string): Promise<void> {
       method: 'DELETE',
     }
   );
+  invalidateStWorkCache('customers');
 }
 
 // ==========================================
@@ -982,6 +1085,12 @@ export async function syncLinesAndCustomersFromProducts(
     }
   }
 
+  if (syncedLines.length > 0) {
+    invalidateStWorkCache('lines');
+  }
+  if (syncedCustomers.length > 0) {
+    invalidateStWorkCache('customers');
+  }
   return { syncedLines, syncedCustomers };
 }
 
@@ -1298,6 +1407,7 @@ export async function updateStProduct(
     throw new Error('Không tìm thấy sản phẩm cần cập nhật.');
   }
   invalidateStWorkCache('products');
+  invalidateStWorkCache('verifications');
   return normalizeStProductRow(rows[0]);
 }
 
@@ -1313,6 +1423,7 @@ export async function deleteStProduct(id: string): Promise<void> {
   );
   invalidateStWorkCache('products');
   invalidateStWorkCache('statuses');
+  invalidateStWorkCache('verifications');
 }
 
 export interface StProductBatchImportItem {
@@ -1859,6 +1970,9 @@ export async function batchImportStProducts(input: {
 
   invalidateStWorkCache('products');
   invalidateStWorkCache('statuses');
+  if (createdVerificationsAll.length > 0) {
+    invalidateStWorkCache('verifications');
+  }
 
   return {
     insertedCount: insertedProducts.length,
@@ -2642,6 +2756,7 @@ export async function batchCreateAndUpsertFromPaste(input: {
 
   invalidateStWorkCache('products');
   invalidateStWorkCache('statuses');
+  invalidateStWorkCache('verifications');
 
   return {
     createdProductsCount: insertedProducts.length,
@@ -2725,6 +2840,7 @@ export async function createStChangeRequest(
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không thể tạo Phiếu yêu cầu trên Supabase.');
   }
+  invalidateStWorkCache('change_requests');
   return normalizeStChangeRequestRow(rows[0]);
 }
 
@@ -2751,6 +2867,7 @@ export async function batchCreateStChangeRequests(
     createdAll.push(...rows.map(normalizeStChangeRequestRow));
   }
 
+  invalidateStWorkCache('change_requests');
   return createdAll;
 }
 
@@ -2774,6 +2891,7 @@ export async function updateStChangeRequest(
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không tìm thấy Phiếu yêu cầu cần cập nhật.');
   }
+  invalidateStWorkCache('change_requests');
   return normalizeStChangeRequestRow(rows[0]);
 }
 
@@ -2803,6 +2921,7 @@ export async function updateStChangeRequestAttachment(
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không tìm thấy Phiếu yêu cầu cần gán ảnh.');
   }
+  invalidateStWorkCache('change_requests');
   return normalizeStChangeRequestRow(rows[0]);
 }
 
@@ -2813,6 +2932,7 @@ export async function deleteStChangeRequest(id: string): Promise<void> {
       method: 'DELETE',
     }
   );
+  invalidateStWorkCache('change_requests');
 }
 
 // ==========================================
@@ -3023,6 +3143,7 @@ export async function batchCreateStCustomerQuotes(
       supportsQuoteRichColumns = true;
       supportsQuoteExtendedColumns = true;
       supportsQuoteCodeColumn = true;
+      invalidateStWorkCache('customer_quotes');
       return created;
     } catch (err) {
       if (!isMissingWorkflowColumnError(err)) throw err;
@@ -3035,6 +3156,7 @@ export async function batchCreateStCustomerQuotes(
       const created = await postBatch(built.map((b) => b.midExtendedPayload));
       supportsQuoteExtendedColumns = true;
       supportsQuoteCodeColumn = true;
+      invalidateStWorkCache('customer_quotes');
       return created;
     } catch (err) {
       if (!isMissingWorkflowColumnError(err)) throw err;
@@ -3046,6 +3168,7 @@ export async function batchCreateStCustomerQuotes(
     try {
       const created = await postBatch(built.map((b) => b.compatWithCodePayload));
       supportsQuoteCodeColumn = true;
+      invalidateStWorkCache('customer_quotes');
       return created;
     } catch (err) {
       if (!isMissingWorkflowColumnError(err)) throw err;
@@ -3053,7 +3176,9 @@ export async function batchCreateStCustomerQuotes(
     }
   }
 
-  return postBatch(built.map((b) => b.minimalCompatPayload));
+  const created = await postBatch(built.map((b) => b.minimalCompatPayload));
+  invalidateStWorkCache('customer_quotes');
+  return created;
 }
 
 export async function createStCustomerQuote(
@@ -3117,6 +3242,7 @@ export async function updateStCustomerQuote(
       supportsQuoteRichColumns = true;
       supportsQuoteExtendedColumns = true;
       supportsQuoteCodeColumn = true;
+      invalidateStWorkCache('customer_quotes');
       return updated;
     } catch (err) {
       if (!isMissingWorkflowColumnError(err)) throw err;
@@ -3129,6 +3255,7 @@ export async function updateStCustomerQuote(
       const updated = await patchRow(midExtendedPayload);
       supportsQuoteExtendedColumns = true;
       supportsQuoteCodeColumn = true;
+      invalidateStWorkCache('customer_quotes');
       return updated;
     } catch (err) {
       if (!isMissingWorkflowColumnError(err)) throw err;
@@ -3140,6 +3267,7 @@ export async function updateStCustomerQuote(
     try {
       const updated = await patchRow(compatWithCodePayload);
       supportsQuoteCodeColumn = true;
+      invalidateStWorkCache('customer_quotes');
       return updated;
     } catch (err) {
       if (!isMissingWorkflowColumnError(err)) throw err;
@@ -3147,7 +3275,9 @@ export async function updateStCustomerQuote(
     }
   }
 
-  return patchRow(minimalCompatPayload);
+  const updated = await patchRow(minimalCompatPayload);
+  invalidateStWorkCache('customer_quotes');
+  return updated;
 }
 
 export async function saveStCustomerQuoteBatch(params: {
@@ -3166,6 +3296,7 @@ export async function saveStCustomerQuoteBatch(params: {
     params.creates.length > 0
       ? await batchCreateStCustomerQuotes(params.creates)
       : [];
+  invalidateStWorkCache('customer_quotes');
   return { updated, created };
 }
 
@@ -3176,6 +3307,7 @@ export async function deleteStCustomerQuote(id: string): Promise<void> {
       method: 'DELETE',
     }
   );
+  invalidateStWorkCache('customer_quotes');
 }
 
 export async function deleteStCustomerQuotes(
@@ -3196,6 +3328,7 @@ export async function deleteStCustomerQuotes(
       method: 'DELETE',
     }
   );
+  invalidateStWorkCache('customer_quotes');
 }
 
 // ==========================================
@@ -3304,6 +3437,9 @@ export async function ensureStVerificationForProducts(
     }
   }
 
+  if (created.length > 0) {
+    invalidateStWorkCache('verifications');
+  }
   return created;
 }
 
@@ -3371,6 +3507,7 @@ export async function updateStVerification(
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Không tìm thấy bản ghi kiểm chứng ST cần cập nhật.');
   }
+  invalidateStWorkCache('verifications');
   return normalizeStVerificationRow(rows[0]);
 }
 
@@ -3429,6 +3566,7 @@ export async function saveStVerificationForProduct(
       }
     );
     if (Array.isArray(rows) && rows[0]) {
+      invalidateStWorkCache('verifications');
       return normalizeStVerificationRow(rows[0]);
     }
   } catch (err) {
@@ -3458,6 +3596,7 @@ export async function saveStVerificationForProduct(
   if (!Array.isArray(rows) || !rows[0]) {
     throw new Error('Supabase không trả về bản ghi kiểm chứng ST sau khi lưu.');
   }
+  invalidateStWorkCache('verifications');
   return normalizeStVerificationRow(rows[0]);
 }
 
@@ -3551,12 +3690,12 @@ export interface UpsertStPriceAdjustmentInput {
 export async function fetchStPriceAdjustments(
   year?: number
 ): Promise<StPriceAdjustment[]> {
-  const hasYear = typeof year === 'number' && Number.isFinite(year);
-  const yearNum = hasYear ? Math.trunc(year as number) : null;
-  const cacheKey = yearNum !== null ? String(yearNum) : 'ALL';
+  const yearNum = normalizeOptionalYear(year);
+  const cacheKeySuffix = yearNum !== null ? String(yearNum) : 'ALL';
+  const cacheKey = `${ST_CACHE_KEYS.PRICE_ADJUSTMENTS_PREFIX}${cacheKeySuffix}`;
 
-  return deduplicateInFlight(`adjustments:${cacheKey}`, async () => {
-    const startGen = cacheGeneration.adjustments;
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
     try {
       const query =
         yearNum !== null
@@ -3566,15 +3705,8 @@ export async function fetchStPriceAdjustments(
       const normalized = sortStPriceAdjustmentsDesc(
         rows.map(normalizeStPriceAdjustmentRow)
       );
-      if (cacheGeneration.adjustments === startGen) {
-        adjustmentsMemoryCache.set(cacheKey, {
-          rows: normalized,
-          updatedAt: Date.now(),
-        });
-        writeLightSwrStorage(
-          `${ST_SWR_ADJUSTMENTS_STORAGE_PREFIX}${cacheKey}`,
-          normalized
-        );
+      if (getCacheGeneration(cacheKey) === startGen) {
+        setCache(cacheKey, normalized, true);
       }
       return normalized;
     } catch (err) {
@@ -3584,11 +3716,8 @@ export async function fetchStPriceAdjustments(
           yearNum !== null
             ? localRows.filter((r) => r.report_year === yearNum)
             : localRows;
-        if (cacheGeneration.adjustments === startGen) {
-          adjustmentsMemoryCache.set(cacheKey, {
-            rows: filtered,
-            updatedAt: Date.now(),
-          });
+        if (getCacheGeneration(cacheKey) === startGen) {
+          setCache(cacheKey, filtered, false);
         }
         return filtered;
       }
@@ -3915,8 +4044,8 @@ const ST_PRICE_ADJUSTMENT_CATEGORIES_SETTING_KEY =
   'st_price_adjustment_categories';
 
 export async function fetchStPriceAdjustmentCategories(): Promise<string[]> {
-  return deduplicateInFlight('categories:list', async () => {
-    const startGen = cacheGeneration.categories;
+  return dedupeCacheFetch(ST_CACHE_KEYS.PRICE_CATEGORIES, async () => {
+    const startGen = getCacheGeneration(ST_CACHE_KEYS.PRICE_CATEGORIES);
     try {
       const rows = await overtimeSupabase.request<
         Array<{ setting_value?: unknown }>
@@ -3935,8 +4064,10 @@ export async function fetchStPriceAdjustmentCategories(): Promise<string[]> {
             : (val as Record<string, unknown>)?.categories ?? val;
         const list = sanitizePriceAdjustmentCategories(parsed);
         writeLocalPriceAdjustmentCategories(list);
-        if (cacheGeneration.categories === startGen) {
-          categoriesMemoryCache = { rows: list, updatedAt: Date.now() };
+        if (
+          getCacheGeneration(ST_CACHE_KEYS.PRICE_CATEGORIES) === startGen
+        ) {
+          setCache(ST_CACHE_KEYS.PRICE_CATEGORIES, list, true);
         }
         return list;
       }
@@ -3946,8 +4077,8 @@ export async function fetchStPriceAdjustmentCategories(): Promise<string[]> {
     const local = readLocalPriceAdjustmentCategories();
     const resolved =
       local.length > 0 ? local : getDefaultPriceAdjustmentCategories();
-    if (cacheGeneration.categories === startGen) {
-      categoriesMemoryCache = { rows: resolved, updatedAt: Date.now() };
+    if (getCacheGeneration(ST_CACHE_KEYS.PRICE_CATEGORIES) === startGen) {
+      setCache(ST_CACHE_KEYS.PRICE_CATEGORIES, resolved, false);
     }
     return resolved;
   });
@@ -3957,7 +4088,7 @@ export async function saveStPriceAdjustmentCategories(
   categories: ReadonlyArray<string>
 ): Promise<string[]> {
   const sanitized = writeLocalPriceAdjustmentCategories(categories);
-  categoriesMemoryCache = { rows: sanitized, updatedAt: Date.now() };
+  setCache(ST_CACHE_KEYS.PRICE_CATEGORIES, sanitized, true);
   try {
     await overtimeSupabase.request<unknown>(
       'app_settings?on_conflict=setting_key',

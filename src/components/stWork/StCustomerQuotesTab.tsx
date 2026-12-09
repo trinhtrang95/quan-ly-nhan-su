@@ -31,8 +31,12 @@ import {
   batchCreateStCustomerQuotes,
   deleteStCustomerQuote,
   deleteStCustomerQuotes,
+  getCachedStCustomerQuotes,
+  getCachedStCustomers,
   saveStCustomerQuoteBatch,
+  ST_CACHE_KEYS,
   StCustomerQuoteWriteInput,
+  subscribeStWorkCache,
   updateStCustomerQuote,
 } from '../../services/stWorkService';
 import { CompanyDepartment, Employee, UserAccount } from '../../types/hr';
@@ -157,8 +161,8 @@ function isImageUrlLikely(url: string): boolean {
 type StatusFilterValue = 'ALL' | StCustomerQuoteStatus;
 
 export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
-  customerQuotes = [],
-  customers = [],
+  customerQuotes: propCustomerQuotes = [],
+  customers: propCustomers = [],
   companyDepartments = [],
   employees = [],
   currentUser = null,
@@ -171,6 +175,32 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
   onQuotesDeleted,
   onShowToast,
 }) => {
+  const [cachedFallback, setCachedFallback] = useState(() => ({
+    customerQuotes: getCachedStCustomerQuotes() ?? [],
+    customers: getCachedStCustomers() ?? [],
+  }));
+
+  useEffect(() => {
+    const syncFromCache = () => {
+      setCachedFallback({
+        customerQuotes: getCachedStCustomerQuotes() ?? [],
+        customers: getCachedStCustomers() ?? [],
+      });
+    };
+    const unsubs = [
+      subscribeStWorkCache(ST_CACHE_KEYS.CUSTOMER_QUOTES_ALL, syncFromCache),
+      subscribeStWorkCache(ST_CACHE_KEYS.CUSTOMERS, syncFromCache),
+    ];
+    return () => unsubs.forEach((off) => off());
+  }, []);
+
+  const customerQuotes =
+    propCustomerQuotes.length > 0
+      ? propCustomerQuotes
+      : cachedFallback.customerQuotes;
+  const customers =
+    propCustomers.length > 0 ? propCustomers : cachedFallback.customers;
+
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [yearFilter, setYearFilter] = useState<number>(() =>
     new Date().getFullYear()
@@ -639,11 +669,26 @@ export const StCustomerQuotesTab: React.FC<StCustomerQuotesTabProps> = ({
     }
   };
 
+  const quotesByCodeMap = useMemo(() => {
+    const map = new Map<string, StCustomerQuote[]>();
+    for (const q of customerQuotes) {
+      const code = (q.quote_code || '').trim().toUpperCase();
+      if (!code) continue;
+      const list = map.get(code);
+      if (list) list.push(q);
+      else map.set(code, [q]);
+    }
+    return map;
+  }, [customerQuotes]);
+
   // =========================================================================
   // EDIT BATCH MODAL HANDLERS ("Cập nhật đợt báo giá: [Mã đợt]")
   // =========================================================================
   const openEditBatchModal = (quote: StCustomerQuote) => {
-    const batchRows = getQuotesInBatch(customerQuotes, quote);
+    const normalizedCode = (quote.quote_code || '').trim().toUpperCase();
+    const batchRows = normalizedCode
+      ? quotesByCodeMap.get(normalizedCode) || getQuotesInBatch(customerQuotes, quote)
+      : getQuotesInBatch(customerQuotes, quote);
     const firstNonEmpty = <T extends string | null | undefined>(
       getter: (item: StCustomerQuote) => T
     ): string => {
