@@ -7,12 +7,20 @@ import {
   Clock,
   FileSpreadsheet,
   Minus,
+  TrendingDown,
 } from 'lucide-react';
 import { CompanyDepartment, DepartmentGroup } from '../../types/hr';
 import {
   DEFAULT_COMPANY_DEPARTMENTS,
   mergeCompanyDepartmentOptions,
+  StPriceAdjustment,
 } from '../../services/stWorkService';
+import {
+  computeStPriceAdjustmentPeriodAnalytics,
+  formatAdjustmentDecimalVN,
+  formatAdjustmentPercentVN,
+  ST_PRICE_ADJUSTMENT_CATEGORIES,
+} from '../../utils/stPriceAdjustmentsLogic';
 import {
   computeStOverviewMetrics,
   formatNumberVN,
@@ -32,6 +40,8 @@ export interface StOverviewTabProps {
   productsWithStatus: StProductWithStatus[];
   changeRequests: StChangeRequest[];
   customerQuotes: StCustomerQuote[];
+  priceAdjustments?: StPriceAdjustment[];
+  priceAdjustmentCategories?: string[];
   companyDepartments?: CompanyDepartment[];
   groups?: DepartmentGroup[];
   isLoading: boolean;
@@ -42,6 +52,8 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
   productsWithStatus,
   changeRequests,
   customerQuotes,
+  priceAdjustments = [],
+  priceAdjustmentCategories = [...ST_PRICE_ADJUSTMENT_CATEGORIES],
   companyDepartments = DEFAULT_COMPANY_DEPARTMENTS,
   isLoading,
   onNavigateTab,
@@ -84,6 +96,19 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
       departmentNames,
       periodRange,
     ]
+  );
+
+  const adjAnalytics = useMemo(
+    () =>
+      computeStPriceAdjustmentPeriodAnalytics({
+        adjustments: priceAdjustments,
+        currentStart: periodRange.currentStart,
+        currentEnd: periodRange.currentEnd,
+        prevStart: periodRange.prevStart,
+        prevEnd: periodRange.prevEnd,
+        configuredCategories: priceAdjustmentCategories,
+      }),
+    [priceAdjustments, priceAdjustmentCategories, periodRange]
   );
 
   const yearOptions = useMemo(() => {
@@ -337,6 +362,90 @@ export const StOverviewTab: React.FC<StOverviewTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Quick Summary Block: Điều chỉnh đơn giá (A2+) */}
+      <button
+        type="button"
+        data-testid="st-overview-price-adjustments-card"
+        onClick={() => onNavigateTab('price_adjustments')}
+        className="w-full text-left bg-white border border-slate-200 hover:border-[#14539E]/50 rounded-xl px-4 py-3 transition-colors cursor-pointer flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="w-8 h-8 rounded-lg bg-blue-50 text-[#14539E] border border-blue-200 flex items-center justify-center shrink-0">
+            <TrendingDown className="w-4 h-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-slate-900">
+              Điều chỉnh đơn giá (A2+) — {periodRange.currentLabel}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Kỳ trước: {formatNumberVN(adjAnalytics.prevTotalCount)} mã ·{' '}
+              {adjAnalytics.countDelta > 0
+                ? `+${formatNumberVN(adjAnalytics.countDelta)}`
+                : formatNumberVN(adjAnalytics.countDelta)}{' '}
+              so với kỳ trước
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <div className="inline-flex items-center gap-1.5 text-slate-700">
+            <span>Tổng mã điều chỉnh:</span>
+            <strong
+              data-testid="st-overview-pa-total"
+              className="font-mono font-bold text-[#14539E] tabular-nums"
+            >
+              {isLoading ? '—' : formatNumberVN(adjAnalytics.totalCount)}
+            </strong>
+            <span className="text-[11px] text-slate-400 font-mono">
+              ({formatNumberVN(adjAnalytics.uniqueProductCount)} SP)
+            </span>
+          </div>
+
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold tabular-nums">
+            <span>Giảm giá:</span>
+            <strong data-testid="st-overview-pa-dec" className="font-mono">
+              {isLoading ? '—' : formatNumberVN(adjAnalytics.decreaseCount)}
+            </strong>
+          </span>
+
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-semibold tabular-nums">
+            <span>Tăng giá:</span>
+            <strong data-testid="st-overview-pa-inc" className="font-mono">
+              {isLoading ? '—' : formatNumberVN(adjAnalytics.increaseCount)}
+            </strong>
+          </span>
+
+          <div className="inline-flex items-center gap-1.5 text-slate-700">
+            <span>Biến động tổng:</span>
+            <strong
+              data-testid="st-overview-pa-rate"
+              className={`font-mono font-bold tabular-nums ${
+                adjAnalytics.totalChangeRatePercent < -0.001
+                  ? 'text-emerald-700'
+                  : adjAnalytics.totalChangeRatePercent > 0.001
+                  ? 'text-rose-600'
+                  : 'text-slate-700'
+              }`}
+            >
+              {isLoading
+                ? '—'
+                : formatAdjustmentPercentVN(
+                    adjAnalytics.totalChangeRatePercent,
+                    { signed: true }
+                  )}
+            </strong>
+            <span className="hidden xl:inline text-[11px] font-mono text-slate-400">
+              ({formatAdjustmentDecimalVN(adjAnalytics.totalOldPrice)} →{' '}
+              {formatAdjustmentDecimalVN(adjAnalytics.totalNewPrice)})
+            </span>
+          </div>
+
+          <span className="text-xs font-semibold text-[#14539E]">
+            Xem chi tiết
+          </span>
+        </div>
+      </button>
 
       {/* Bottom Analytical Row: Tình hình xử lý Phiếu yêu cầu (Theo Bộ phận & Tình trạng) + Báo giá khách hàng */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

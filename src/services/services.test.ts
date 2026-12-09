@@ -1446,4 +1446,163 @@ test('change requests clear processed_at when status is Đang kiểm tra, reject
   assert.equal(calls[2].path, 'st_change_requests?id=eq.cr-clean-1');
 });
 
+test('stWorkService exposes st_price_adjustments CRUD, SQL schema, version normalization, and date/rate calculation', async (t) => {
+  assert.ok(stWorkService.ST_WORK_TABLES.includes('st_price_adjustments'));
+  assert.ok(
+    stWorkService.SUPABASE_ST_PRICE_ADJUSTMENTS_SQL.includes(
+      'idx_st_price_adj_code_version'
+    )
+  );
+  assert.ok(
+    stWorkService.SUPABASE_ST_PRICE_ADJUSTMENTS_SQL.includes(
+      'idx_st_price_adj_year_month'
+    )
+  );
+
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const calls: Array<{
+    method: string;
+    path: string;
+    prefer?: string;
+    body: Record<string, unknown> | null;
+  }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const headers = (options.headers || {}) as Record<string, string>;
+    const body =
+      typeof options.body === 'string'
+        ? (JSON.parse(options.body) as Record<string, unknown>)
+        : null;
+    calls.push({ method, path, prefer: headers.Prefer, body });
+
+    if (method === 'GET' && path.startsWith('st_price_adjustments')) {
+      return [
+        {
+          id: 'pa-1',
+          report_month: 5,
+          report_year: 2026,
+          line: 'S',
+          customer: 'VINFAST',
+          product_name: 'Coil A',
+          product_code: '1421190-A01',
+          spec: 'Ø42',
+          version: 'A2',
+          version_num: 2,
+          change_category: 'Cải tiến ST',
+          change_content: 'Tối ưu quấn dây',
+          applied_date: '2026-05-14',
+          old_price: 20,
+          new_price: 18,
+          change_rate: -11.1,
+          created_at: '2026-05-14T00:00:00Z',
+          updated_at: '2026-05-14T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    if (method === 'POST' && path.startsWith('st_price_adjustments')) {
+      return [
+        {
+          id: 'pa-created-1',
+          ...body,
+          created_at: '2026-06-10T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    if (method === 'PATCH' && path.startsWith('st_price_adjustments')) {
+      return [
+        {
+          id: 'pa-created-1',
+          ...body,
+          created_at: '2026-06-10T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    return undefined as unknown as T;
+  }) as typeof originalRequest;
+
+  const list = await stWorkService.fetchStPriceAdjustments(2026);
+  assert.equal(list.length, 1);
+  assert.ok(calls[0].path.includes('report_year=eq.2026'));
+  assert.ok(calls[0].path.includes('order=applied_date.desc,version_num.desc'));
+
+  const history = await stWorkService.fetchPriceHistoryByProductCode(
+    '1421190-A01'
+  );
+  assert.equal(history.length, 1);
+  assert.ok(calls[1].path.includes('order=version_num.asc,applied_date.asc'));
+
+  const created = await stWorkService.upsertStPriceAdjustment({
+    product_code: ' 1421190-a01 ',
+    line: 'S',
+    customer: 'VINFAST',
+    product_name: 'Coil A',
+    spec: 'Ø42',
+    version: 'a3',
+    change_category: 'Cải tiến ST',
+    change_content: 'Cải tiến đồ gá mới',
+    applied_date: '2026-06-18',
+    old_price: 18.004,
+    new_price: 15.004,
+  });
+
+  assert.equal(calls[2].method, 'POST');
+  assert.equal(
+    calls[2].path,
+    'st_price_adjustments?on_conflict=product_code,version&select=*'
+  );
+  assert.equal(
+    calls[2].prefer,
+    'resolution=merge-duplicates,return=representation'
+  );
+  assert.equal(created.product_code, '1421190-A01');
+  assert.equal(created.version, 'A3');
+  assert.equal(created.version_num, 3);
+  assert.equal(created.report_year, 2026);
+  assert.equal(created.report_month, 6);
+  assert.equal(created.old_price, 18);
+  assert.equal(created.new_price, 15);
+  assert.equal(created.change_rate, -20);
+
+  const patched = await stWorkService.upsertStPriceAdjustment({
+    id: 'pa-created-1',
+    product_code: '1421190-A01',
+    version: 'A3',
+    applied_date: '2026-07-02',
+    old_price: 18,
+    new_price: 20,
+  });
+  assert.equal(calls[3].method, 'PATCH');
+  assert.equal(patched.report_month, 7);
+  assert.equal(patched.change_rate, 10);
+
+  await stWorkService.deleteStPriceAdjustment('pa-created-1');
+  assert.equal(calls[4].method, 'DELETE');
+  assert.equal(calls[4].path, 'st_price_adjustments?id=eq.pa-created-1');
+
+  // Verify version A1 is rejected for adjustments
+  await assert.rejects(
+    () =>
+      stWorkService.upsertStPriceAdjustment({
+        product_code: '1421190-A01',
+        version: 'A1',
+        applied_date: '2026-01-10',
+        old_price: 10,
+        new_price: 10,
+      }),
+    /A2 trở lên/
+  );
+});
+
+
 

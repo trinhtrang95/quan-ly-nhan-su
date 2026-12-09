@@ -178,6 +178,13 @@ export const PERMISSIONS_REGISTRY: ReadonlyArray<ModuleConfig> = [
             supportsScope: true,
           },
           {
+            key: 'st.price_adjustments',
+            label: 'Điều chỉnh đơn giá',
+            description: 'Quản lý thay đổi và điều chỉnh đơn giá ST từ phiên bản A2 trở lên',
+            actions: ['view', 'create', 'edit', 'delete', 'approve'],
+            supportsScope: true,
+          },
+          {
             key: 'st.requests',
             label: 'Phiếu yêu cầu',
             description: 'Tiếp nhận, xử lý và duyệt phiếu yêu cầu thay đổi ST',

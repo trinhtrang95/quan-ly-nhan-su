@@ -16,6 +16,18 @@ import {
   StResolvedPeriodRange,
   toIsoDateOnly,
 } from './stWorkLogic';
+import {
+  computeStPriceAdjustmentPeriodAnalytics,
+  EnrichedStPriceAdjustmentRecord,
+  formatAdjustmentDateVN,
+  formatAdjustmentMonthNumber,
+  formatAdjustmentPercentVN,
+  roundAdjustmentPrice,
+  roundAdjustmentRate,
+  StPriceAdjustment,
+  StPriceAdjustmentKpis,
+  StPriceAdjustmentMatrixRow,
+} from './stPriceAdjustmentsLogic';
 
 export interface StWorkExcelExportPayload {
   periodRange: StResolvedPeriodRange;
@@ -23,6 +35,8 @@ export interface StWorkExcelExportPayload {
   productsWithStatus: StProductWithStatus[];
   changeRequests: StChangeRequest[];
   customerQuotes: StCustomerQuote[];
+  priceAdjustments?: StPriceAdjustment[];
+  adjustmentCategories?: string[];
 }
 
 const FONT_NAME = 'Arial';
@@ -637,7 +651,119 @@ export function buildStReportWorkbook(
   quoteTotalRow.getCell(10).value = `Đã báo giá: ${quotedCount} | Còn lại: ${quoteRemaining}`;
   styleTotalRow(quoteTotalRow, 11, []);
 
-  // Tự động căn độ rộng cột cho toàn bộ 4 sheet
+  // ==========================================
+  // SHEET 5 (tùy chọn): Điều chỉnh đơn giá (A2+)
+  // ==========================================
+  if (payload.priceAdjustments) {
+    const adjustments = payload.priceAdjustments;
+    const adjAnalytics = computeStPriceAdjustmentPeriodAnalytics({
+      adjustments,
+      currentStart: periodRange.currentStart,
+      currentEnd: periodRange.currentEnd,
+      prevStart: periodRange.prevStart,
+      prevEnd: periodRange.prevEnd,
+      configuredCategories: payload.adjustmentCategories,
+    });
+    const inPeriodRows = adjustments.filter(
+      (r) =>
+        r.version_num >= 2 &&
+        r.applied_date >= periodRange.currentStart &&
+        r.applied_date <= periodRange.currentEnd
+    );
+    const adjSheet = workbook.addWorksheet('Điều chỉnh đơn giá', {
+      views: [{ state: 'frozen', ySplit: 3 }],
+    });
+    adjSheet.columns = [
+      { key: 'stt', width: 7 },
+      { key: 'month', width: 8 },
+      { key: 'line', width: 10 },
+      { key: 'customer', width: 16 },
+      { key: 'productName', width: 24 },
+      { key: 'productCode', width: 20 },
+      { key: 'spec', width: 20 },
+      { key: 'version', width: 11 },
+      { key: 'category', width: 22 },
+      { key: 'changeContent', width: 32 },
+      { key: 'appliedDate', width: 14 },
+      { key: 'oldPrice', width: 14 },
+      { key: 'newPrice', width: 14 },
+      { key: 'changeRate', width: 16 },
+    ];
+    styleTitleBanner(
+      adjSheet,
+      'CHI TIẾT ĐIỀU CHỈNH ĐƠN GIÁ ST (A2+)',
+      `${subtitle} | Tổng kỳ này: ${adjAnalytics.totalCount} mã (${adjAnalytics.decreaseCount} giảm / ${adjAnalytics.increaseCount} tăng) | Biến động: ${formatAdjustmentPercentVN(adjAnalytics.totalChangeRatePercent, { signed: true })}`,
+      14
+    );
+    styleHeaderRow(adjSheet, 3, [
+      'STT',
+      'Tháng',
+      'Line',
+      'Khách hàng',
+      'Tên hàng',
+      'Mã hàng',
+      'Quy cách',
+      'Phiên bản',
+      'Hạng mục thay đổi',
+      'Nội dung thay đổi',
+      'Ngày áp dụng',
+      'Đơn giá cũ',
+      'Đơn giá mới',
+      'Tỷ lệ % thay đổi',
+    ]);
+
+    let adjRowIdx = 4;
+    inPeriodRows.forEach((item, index) => {
+      const r = adjSheet.getRow(adjRowIdx);
+      r.getCell(1).value = index + 1;
+      r.getCell(2).value = item.report_month;
+      r.getCell(3).value = item.line || '';
+      r.getCell(4).value = item.customer || '';
+      r.getCell(5).value = item.product_name || '';
+      r.getCell(6).value = item.product_code;
+      r.getCell(7).value = item.spec || '';
+      r.getCell(8).value = item.version;
+      r.getCell(9).value = item.change_category || 'Khác';
+      r.getCell(10).value = item.change_content || '';
+      r.getCell(11).value = formatAdjustmentDateVN(item.applied_date);
+      r.getCell(12).value = roundAdjustmentPrice(item.old_price);
+      r.getCell(13).value = roundAdjustmentPrice(item.new_price);
+      r.getCell(14).value = roundAdjustmentRate(item.change_rate);
+      applyDataRowBorderAndFont(r, 14, [1, 2, 12, 13, 14]);
+      r.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(11).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(12).numFmt = '#,##0.00';
+      r.getCell(13).numFmt = '#,##0.00';
+      r.getCell(14).numFmt = '+0.0"%";-0.0"%";0.0"%"';
+      adjRowIdx += 1;
+    });
+
+    const adjLastRow = Math.max(3, adjRowIdx - 1);
+    adjSheet.autoFilter = {
+      from: { row: 3, column: 1 },
+      to: { row: adjLastRow, column: 14 },
+    };
+
+    const adjTotalRow = adjSheet.getRow(adjRowIdx);
+    adjTotalRow.getCell(1).value = '';
+    adjTotalRow.getCell(2).value = 'Tổng';
+    adjTotalRow.getCell(6).value = `${adjAnalytics.totalCount} lần sửa (${adjAnalytics.uniqueProductCount} SP)`;
+    adjTotalRow.getCell(9).value = `Giảm: ${adjAnalytics.decreaseCount} | Tăng: ${adjAnalytics.increaseCount}`;
+    adjTotalRow.getCell(12).value = roundAdjustmentPrice(adjAnalytics.totalOldPrice);
+    adjTotalRow.getCell(13).value = roundAdjustmentPrice(adjAnalytics.totalNewPrice);
+    adjTotalRow.getCell(14).value = roundAdjustmentRate(
+      adjAnalytics.totalChangeRatePercent
+    );
+    styleTotalRow(adjTotalRow, 14, [12, 13, 14]);
+    adjTotalRow.getCell(12).numFmt = '#,##0.00';
+    adjTotalRow.getCell(13).numFmt = '#,##0.00';
+    adjTotalRow.getCell(14).numFmt = '+0.0"%";-0.0"%";0.0"%"';
+    autoFitWorksheetColumns(adjSheet, 7, 46);
+  }
+
+  // Tự động căn độ rộng cột cho toàn bộ các sheet
   autoFitWorksheetColumns(summarySheet, 8, 52);
   autoFitWorksheetColumns(productsSheet, 8, 42);
   autoFitWorksheetColumns(requestsSheet, 8, 48);
@@ -806,6 +932,303 @@ export async function exportStWorkReportExcel(
     .replace(/[^\p{L}\p{N}_-]+/gu, '_')
     .replace(/^_+|_+$/g, '');
   const filename = `Bao_cao_cong_viec_ST_${safeLabel || 'export'}.xlsx`;
+  await downloadWorkbookBlob(workbook, filename);
+  return filename;
+}
+
+export function buildPriceAdjustmentsDetailWorkbook(
+  records: ReadonlyArray<EnrichedStPriceAdjustmentRecord>,
+  kpis: StPriceAdjustmentKpis,
+  yearLabel: string = 'ALL'
+): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'HR Pro & ST Work System';
+  workbook.created = new Date();
+
+  const sheet = workbook.addWorksheet('Điều chỉnh đơn giá', {
+    views: [{ state: 'frozen', ySplit: 3 }],
+  });
+
+  sheet.columns = [
+    { key: 'stt', width: 7 },
+    { key: 'month', width: 8 },
+    { key: 'line', width: 10 },
+    { key: 'customer', width: 16 },
+    { key: 'productName', width: 24 },
+    { key: 'productCode', width: 20 },
+    { key: 'spec', width: 20 },
+    { key: 'version', width: 11 },
+    { key: 'category', width: 22 },
+    { key: 'changeContent', width: 36 },
+    { key: 'appliedDate', width: 14 },
+    { key: 'oldPrice', width: 14 },
+    { key: 'newPrice', width: 14 },
+    { key: 'changeRate', width: 16 },
+  ];
+
+  const yearDisplay =
+    yearLabel && yearLabel !== 'ALL' ? `Năm ${yearLabel}` : 'Tất cả các năm';
+  const subtitle = `Phạm vi: ${yearDisplay} | Tổng mã sửa: ${formatNumberVN(
+    kpis.totalChangedItems
+  )} (${formatNumberVN(kpis.uniqueProductCount)} SP) | Giảm giá: ${formatNumberVN(
+    kpis.decreaseCount
+  )} | Tăng giá: ${formatNumberVN(
+    kpis.increaseCount
+  )} | Biến động tổng: ${formatAdjustmentPercentVN(kpis.totalChangeRatePercent, {
+    signed: true,
+  })}`;
+
+  styleTitleBanner(
+    sheet,
+    'BẢNG THEO DÕI ĐIỀU CHỈNH ĐƠN GIÁ ST (A2+)',
+    subtitle,
+    14
+  );
+  styleHeaderRow(sheet, 3, [
+    'STT',
+    'Tháng',
+    'Line',
+    'Khách hàng',
+    'Tên hàng',
+    'Mã hàng',
+    'Quy cách',
+    'Phiên bản',
+    'Hạng mục thay đổi',
+    'Nội dung thay đổi',
+    'Ngày áp dụng',
+    'Đơn giá cũ',
+    'Đơn giá mới',
+    'Tỷ lệ % thay đổi',
+  ]);
+
+  let rowIdx = 4;
+  records.forEach((item, index) => {
+    const excelRow = sheet.getRow(rowIdx);
+    const monthNum = Number(formatAdjustmentMonthNumber(item.appliedDate));
+    excelRow.getCell(1).value = index + 1;
+    excelRow.getCell(2).value =
+      Number.isFinite(monthNum) && monthNum > 0
+        ? monthNum
+        : formatAdjustmentMonthNumber(item.appliedDate);
+    excelRow.getCell(3).value = item.line === '—' ? '' : item.line;
+    excelRow.getCell(4).value = item.customer === '—' ? '' : item.customer;
+    excelRow.getCell(5).value = item.productName === '—' ? '' : item.productName;
+    excelRow.getCell(6).value = item.productCode;
+    excelRow.getCell(7).value = item.spec === '—' ? '' : item.spec;
+    excelRow.getCell(8).value = item.version;
+    excelRow.getCell(9).value = item.category;
+    excelRow.getCell(10).value =
+      item.changeContent === '—' ? '' : item.changeContent;
+    excelRow.getCell(11).value = formatAdjustmentDateVN(item.appliedDate);
+    excelRow.getCell(12).value = roundAdjustmentPrice(item.oldPrice);
+    excelRow.getCell(13).value = roundAdjustmentPrice(item.newPrice);
+    excelRow.getCell(14).value = roundAdjustmentRate(item.changeRate);
+
+    applyDataRowBorderAndFont(excelRow, 14, [1, 2, 12, 13, 14]);
+    excelRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(11).alignment = { vertical: 'middle', horizontal: 'center' };
+    excelRow.getCell(12).numFmt = '#,##0.00';
+    excelRow.getCell(13).numFmt = '#,##0.00';
+    excelRow.getCell(14).numFmt = '+0.0"%";-0.0"%";0.0"%"';
+
+    if (item.changeRate < -0.001) {
+      excelRow.getCell(14).font = {
+        name: FONT_NAME,
+        size: 10,
+        bold: true,
+        color: { argb: 'FF047857' },
+      };
+    } else if (item.changeRate > 0.001) {
+      excelRow.getCell(14).font = {
+        name: FONT_NAME,
+        size: 10,
+        bold: true,
+        color: { argb: 'FFDC2626' },
+      };
+    }
+
+    rowIdx += 1;
+  });
+
+  const lastDataRow = Math.max(3, rowIdx - 1);
+  sheet.autoFilter = {
+    from: { row: 3, column: 1 },
+    to: { row: lastDataRow, column: 14 },
+  };
+
+  const totalRow = sheet.getRow(rowIdx);
+  totalRow.getCell(1).value = '';
+  totalRow.getCell(2).value = 'Tổng';
+  totalRow.getCell(6).value = `${formatNumberVN(
+    kpis.totalChangedItems
+  )} mã sửa (${formatNumberVN(kpis.uniqueProductCount)} SP)`;
+  totalRow.getCell(9).value = `Giảm: ${formatNumberVN(
+    kpis.decreaseCount
+  )} | Tăng: ${formatNumberVN(kpis.increaseCount)}`;
+  totalRow.getCell(12).value = roundAdjustmentPrice(kpis.totalOldPrice);
+  totalRow.getCell(13).value = roundAdjustmentPrice(kpis.totalNewPrice);
+  totalRow.getCell(14).value = roundAdjustmentRate(kpis.totalChangeRatePercent);
+  styleTotalRow(totalRow, 14, [12, 13, 14]);
+  totalRow.getCell(12).numFmt = '#,##0.00';
+  totalRow.getCell(13).numFmt = '#,##0.00';
+  totalRow.getCell(14).numFmt = '+0.0"%";-0.0"%";0.0"%"';
+
+  autoFitWorksheetColumns(sheet, 7, 46);
+  return workbook;
+}
+
+export async function exportPriceAdjustmentsDetailExcel(
+  records: ReadonlyArray<EnrichedStPriceAdjustmentRecord>,
+  kpis: StPriceAdjustmentKpis,
+  yearLabel: string = 'ALL'
+): Promise<string> {
+  const workbook = buildPriceAdjustmentsDetailWorkbook(
+    records,
+    kpis,
+    yearLabel
+  );
+  const safeYear =
+    yearLabel && yearLabel !== 'ALL'
+      ? yearLabel.replace(/[^0-9A-Za-z_-]+/g, '')
+      : 'ALL';
+  const filename = `CHANGE_${safeYear || 'ALL'}.xlsx`;
+  await downloadWorkbookBlob(workbook, filename);
+  return filename;
+}
+
+export function buildPriceAdjustmentsMatrixWorkbook(
+  matrixRows: ReadonlyArray<StPriceAdjustmentMatrixRow>,
+  year: number
+): ExcelJS.Workbook {
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'HR Pro & ST Work System';
+  workbook.created = new Date();
+
+  const sheet = workbook.addWorksheet(`Ma trận ${year}`, {
+    views: [{ state: 'frozen', xSplit: 4, ySplit: 3 }],
+  });
+
+  const colCount = 19;
+  sheet.columns = [
+    { key: 'stt', width: 7 },
+    { key: 'line', width: 10 },
+    { key: 'customer', width: 15 },
+    { key: 'productCode', width: 20 },
+    { key: 'productName', width: 24 },
+    { key: 'spec', width: 20 },
+    ...Array.from({ length: 12 }, (_, idx) => ({
+      key: `m${idx + 1}`,
+      width: 14,
+    })),
+    { key: 'total', width: 14 },
+  ];
+
+  const totalRevisions = matrixRows.reduce(
+    (sum, r) => sum + r.totalAdjustments,
+    0
+  );
+  const subtitle = `Năm ${year} | Tổng số mã hàng: ${formatNumberVN(
+    matrixRows.length
+  )} | Tổng lần điều chỉnh (A2+): ${formatNumberVN(totalRevisions)}`;
+
+  styleTitleBanner(
+    sheet,
+    `MA TRẬN THEO DÕI ĐIỀU CHỈNH ĐƠN GIÁ ST NĂM ${year}`,
+    subtitle,
+    colCount
+  );
+  styleHeaderRow(sheet, 3, [
+    'STT',
+    'Line',
+    'Khách hàng',
+    'Mã hàng',
+    'Tên hàng',
+    'Quy cách',
+    ...Array.from(
+      { length: 12 },
+      (_, idx) => `Tháng ${String(idx + 1).padStart(2, '0')}`
+    ),
+    'Tổng lần sửa',
+  ]);
+
+  let rowIdx = 4;
+  matrixRows.forEach((row, index) => {
+    const excelRow = sheet.getRow(rowIdx);
+    excelRow.getCell(1).value = index + 1;
+    excelRow.getCell(2).value = row.line === '—' ? '' : row.line;
+    excelRow.getCell(3).value = row.customer === '—' ? '' : row.customer;
+    excelRow.getCell(4).value = row.productCode;
+    excelRow.getCell(5).value = row.productName === '—' ? '' : row.productName;
+    excelRow.getCell(6).value = row.spec === '—' ? '' : row.spec;
+
+    for (let m = 1; m <= 12; m++) {
+      const list = row.months[m] || [];
+      const cellText =
+        list.length === 0
+          ? '—'
+          : list
+              .map((ver) =>
+                ver.versionNumber === 1
+                  ? `${ver.version} (Gốc)`
+                  : `${ver.version} (${formatAdjustmentPercentVN(ver.changeRate, {
+                      signed: true,
+                    })})`
+              )
+              .join(', ');
+      excelRow.getCell(6 + m).value = cellText;
+    }
+
+    excelRow.getCell(19).value = row.totalAdjustments;
+    applyDataRowBorderAndFont(excelRow, colCount, [1, 19]);
+    excelRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+    for (let m = 1; m <= 12; m++) {
+      excelRow.getCell(6 + m).alignment = {
+        vertical: 'middle',
+        horizontal: 'center',
+        wrapText: true,
+      };
+    }
+    excelRow.getCell(19).alignment = {
+      vertical: 'middle',
+      horizontal: 'center',
+    };
+    excelRow.getCell(19).font = {
+      name: FONT_NAME,
+      size: 10,
+      bold: true,
+      color: { argb: BRAND_FILL_HEX },
+    };
+
+    rowIdx += 1;
+  });
+
+  const lastDataRow = Math.max(3, rowIdx - 1);
+  sheet.autoFilter = {
+    from: { row: 3, column: 1 },
+    to: { row: lastDataRow, column: colCount },
+  };
+
+  const totalRow = sheet.getRow(rowIdx);
+  totalRow.getCell(1).value = '';
+  totalRow.getCell(2).value = 'Tổng';
+  totalRow.getCell(4).value = `${formatNumberVN(matrixRows.length)} mã hàng`;
+  totalRow.getCell(19).value =
+    matrixRows.length > 0 ? { formula: `SUM(S4:S${lastDataRow})` } : 0;
+  styleTotalRow(totalRow, colCount, [19]);
+  totalRow.getCell(19).alignment = { vertical: 'middle', horizontal: 'center' };
+
+  autoFitWorksheetColumns(sheet, 7, 36);
+  return workbook;
+}
+
+export async function exportPriceAdjustmentsMatrixExcel(
+  matrixRows: ReadonlyArray<StPriceAdjustmentMatrixRow>,
+  year: number
+): Promise<string> {
+  const workbook = buildPriceAdjustmentsMatrixWorkbook(matrixRows, year);
+  const filename = `CHANGE_MATRIX_${year}.xlsx`;
   await downloadWorkbookBlob(workbook, filename);
   return filename;
 }

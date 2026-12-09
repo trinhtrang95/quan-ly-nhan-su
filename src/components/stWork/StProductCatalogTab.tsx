@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Tags,
   Trash2,
   Upload,
   X,
@@ -45,12 +46,13 @@ import {
 } from '../common/DataTableCardShell';
 import { ViewModeSwitcherBar } from '../common/ViewModeSwitcherBar';
 
-type CatalogSubView = 'catalog' | 'lines' | 'customers';
+type CatalogSubView = 'catalog' | 'lines' | 'customers' | 'change_categories';
 
 export interface StProductCatalogTabProps {
   lines: StLine[];
   customers: StCustomer[];
   products: StProduct[];
+  priceAdjustmentCategories?: string[];
   isLoading: boolean;
   onLinesAndCustomersSynced?: (payload: {
     lines?: StLine[];
@@ -62,6 +64,7 @@ export interface StProductCatalogTabProps {
     savedStatuses?: StNewProductStatus[];
     createdVerifications?: StVerification[];
   }) => void;
+  onCategoriesChanged?: (nextCategories: string[]) => void;
   onRefresh: () => Promise<void>;
   onShowToast?: (message: string) => void;
 }
@@ -70,9 +73,11 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
   lines,
   customers,
   products,
+  priceAdjustmentCategories,
   isLoading,
   onLinesAndCustomersSynced,
   onProductsBatchSaved,
+  onCategoriesChanged,
   onRefresh,
   onShowToast,
 }) => {
@@ -423,6 +428,13 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
             count: customers.length,
             testId: 'st-catalog-subview-customers',
           },
+          {
+            id: 'change_categories',
+            label: 'Hạng mục ĐC đơn giá',
+            icon: <Tags className="w-3.5 h-3.5" />,
+            count: priceAdjustmentCategories?.length,
+            testId: 'st-catalog-subview-change-categories',
+          },
         ]}
       />
 
@@ -441,6 +453,17 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           lines={lines}
           customers={customers}
           isLoading={isLoading}
+          onRefresh={onRefresh}
+          onShowToast={onShowToast}
+        />
+      ) : catalogSubView === 'change_categories' ? (
+        <StGeneralSetupTab
+          forcedMode="change_categories"
+          lines={lines}
+          customers={customers}
+          priceAdjustmentCategories={priceAdjustmentCategories}
+          isLoading={isLoading}
+          onCategoriesChanged={onCategoriesChanged}
           onRefresh={onRefresh}
           onShowToast={onShowToast}
         />

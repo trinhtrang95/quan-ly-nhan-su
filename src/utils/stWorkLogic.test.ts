@@ -2105,6 +2105,69 @@ describe('stWorkLogic 2-milestone workflow calculations (Quy trình ERP -> ST)',
       'Đã BG · Quá hạn'
     );
   });
+
+  it('resolves weekly ST report period range (Mon-Sun) and includes 5th Điều chỉnh đơn giá sheet when provided', () => {
+    const weekRange = resolveReportPeriodRange('week', {
+      singleDay: '2026-08-26',
+      year: 2026,
+      month: 8,
+    });
+    assert.equal(weekRange.currentStart, '2026-08-24');
+    assert.equal(weekRange.currentEnd, '2026-08-30');
+    assert.equal(weekRange.prevStart, '2026-08-17');
+    assert.equal(weekRange.prevEnd, '2026-08-23');
+    assert.ok(weekRange.currentLabel.includes('24/08/2026'));
+
+    const wbWithAdj = buildStReportWorkbook({
+      periodRange: weekRange,
+      comparisonRows: [],
+      productsWithStatus: [],
+      changeRequests: [],
+      customerQuotes: [],
+      priceAdjustments: [
+        {
+          id: 'adj-w1',
+          report_month: 8,
+          report_year: 2026,
+          line: 'S',
+          customer: 'VINFAST',
+          product_name: 'Stator',
+          product_code: '1421190-A01',
+          spec: 'Spec',
+          version: 'A2',
+          version_num: 2,
+          change_category: 'Cải tiến ST',
+          change_content: 'Tối ưu quấn',
+          applied_date: '2026-08-25',
+          old_price: 20,
+          new_price: 18,
+          change_rate: -11.1,
+          registered_by: null,
+          confirmed_date: null,
+          confirmed_by: null,
+          created_at: '2026-08-25T00:00:00Z',
+          updated_at: '2026-08-25T00:00:00Z',
+        },
+      ],
+      adjustmentCategories: ['Cải tiến ST', 'Thay đổi định kỳ'],
+    });
+
+    assert.deepEqual(
+      wbWithAdj.worksheets.map((ws) => ws.name),
+      [
+        'Tổng hợp',
+        'Đơn giá mới',
+        'Phiếu yêu cầu',
+        'Báo giá khách hàng',
+        'Điều chỉnh đơn giá',
+      ]
+    );
+    const adjSheet = wbWithAdj.getWorksheet('Điều chỉnh đơn giá');
+    assert.ok(adjSheet);
+    assert.equal(adjSheet.columnCount, 14);
+    assert.equal(adjSheet.getRow(4).getCell(6).value, '1421190-A01');
+  });
 });
+
 
 

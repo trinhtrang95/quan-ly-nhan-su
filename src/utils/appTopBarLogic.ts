@@ -124,6 +124,7 @@ const ST_SUBTAB_LABELS: Record<StWorkSubTab, string> = {
   overview: 'Tổng quan ST',
   products_catalog: 'Danh mục sản phẩm',
   new_products: 'Đơn giá mới',
+  price_adjustments: 'Điều chỉnh đơn giá',
   change_requests: 'Phiếu yêu cầu',
   customer_quotes: 'Báo giá khách hàng',
   reports: 'Báo cáo ST',
@@ -324,6 +325,11 @@ const ST_SIBLING_ITEMS: Array<{
     stWorkSubTab: 'products_catalog',
   },
   { id: 'new_products', label: 'Đơn giá mới', stWorkSubTab: 'new_products' },
+  {
+    id: 'price_adjustments',
+    label: 'Điều chỉnh đơn giá',
+    stWorkSubTab: 'price_adjustments',
+  },
   {
     id: 'change_requests',
     label: 'Phiếu yêu cầu',

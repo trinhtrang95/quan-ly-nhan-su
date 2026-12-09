@@ -1,0 +1,724 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
+import {
+  analyzePriceAdjustmentImportMatrices,
+  analyzePriceAdjustmentImportWorkbooks,
+  buildSmartMergedAdjustmentUpsertInputs,
+  computeNewPriceFromFile2Group,
+  File2DetailRow,
+  getCurrentLocalWeekRange,
+  parseAdjustmentExcelDate,
+  parseAdjustmentExcelNumber,
+  parseFile1VersionsMatrix,
+  parseFile2DetailsMatrix,
+} from './stPriceAdjustmentLogic';
+import { StPriceAdjustment } from './stPriceAdjustmentsLogic';
+import { StNewProductStatus, StProduct } from './stWorkLogic';
+
+const CATALOG_PRODUCTS: StProduct[] = [
+  {
+    id: 'cat-1',
+    line_name: 'S',
+    customer_short_name: 'VINFAST',
+    product_name: 'Cuộn dây Stator VF8',
+    product_code: '1421190-A01',
+    specification: 'Ø42 x 18.5mm',
+    image_url: null,
+    created_at: '2026-01-05T08:00:00Z',
+    updated_at: '2026-01-05T08:00:00Z',
+  },
+  {
+    id: 'cat-2',
+    line_name: 'U1',
+    customer_short_name: 'SAMSUNG',
+    product_name: 'Biến áp xung AA-0148',
+    product_code: 'AA-0148',
+    specification: 'EE25 · 12V',
+    image_url: null,
+    created_at: '2026-01-10T08:00:00Z',
+    updated_at: '2026-01-10T08:00:00Z',
+  },
+  {
+    id: 'cat-3',
+    line_name: 'C1',
+    customer_short_name: 'PANASONIC',
+    product_name: 'Cuộn cảm lọc PFC',
+    product_code: 'PN-320',
+    specification: 'Toroid Ø28',
+    image_url: null,
+    created_at: '2026-02-01T08:00:00Z',
+    updated_at: '2026-02-01T08:00:00Z',
+  },
+];
+
+const CATALOG_STATUSES: StNewProductStatus[] = [
+  {
+    id: 'st-cat-1',
+    product_id: 'cat-1',
+    has_process_erp: true,
+    process_erp_date: '2026-01-08',
+    has_st: true,
+    st_date: '2026-01-12',
+    unit_price: 24.5,
+    currency: 'VND',
+    notes: null,
+    updated_at: '2026-01-12T00:00:00Z',
+  },
+];
+
+function buildXlsxArrayBuffer(rows: unknown[][], sheetName = 'Sheet1'): ArrayBuffer {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  const raw = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayLike<number> | ArrayBuffer;
+  const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw);
+  const out = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(out).set(bytes);
+  return out;
+}
+
+test('parseAdjustmentExcelDate handles DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD, Date, and Excel serials', () => {
+  assert.equal(parseAdjustmentExcelDate('24-08-2026'), '2026-08-24');
+  assert.equal(parseAdjustmentExcelDate('24/08/2026'), '2026-08-24');
+  assert.equal(parseAdjustmentExcelDate('2026-08-24'), '2026-08-24');
+  assert.equal(parseAdjustmentExcelDate('24-08-2026 14:30:00'), '2026-08-24');
+  assert.equal(parseAdjustmentExcelDate(new Date(2026, 7, 24)), '2026-08-24');
+  // 46258 in Excel 1900 date system is 2026-08-24
+  assert.equal(parseAdjustmentExcelDate(46258), '2026-08-24');
+  assert.equal(parseAdjustmentExcelDate('46258'), '2026-08-24');
+  assert.equal(parseAdjustmentExcelDate('31-02-2026'), null);
+  assert.equal(parseAdjustmentExcelDate('invalid'), null);
+  assert.equal(parseAdjustmentExcelDate(''), null);
+});
+
+test('parseAdjustmentExcelNumber handles numeric, comma thousands, and Vietnamese decimal formats', () => {
+  assert.equal(parseAdjustmentExcelNumber(12.345), 12.345);
+  assert.equal(parseAdjustmentExcelNumber('1,250.75'), 1250.75);
+  assert.equal(parseAdjustmentExcelNumber('1.250,75'), 1250.75);
+  assert.equal(parseAdjustmentExcelNumber('15,25'), 15.25);
+  assert.equal(parseAdjustmentExcelNumber('  $ 42.5 '), 42.5);
+  assert.equal(parseAdjustmentExcelNumber(''), 0);
+});
+
+test('getCurrentLocalWeekRange returns Monday through Sunday span (7 days)', () => {
+  const { fromDate, toDate } = getCurrentLocalWeekRange(new Date(2026, 7, 26)); // Wed 2026-08-26
+  assert.equal(fromDate, '2026-08-24');
+  assert.equal(toDate, '2026-08-30');
+});
+
+test('parseFile1VersionsMatrix skips A1, filters date range, and supports per_version vs per_product dedupe', () => {
+  const matrix: unknown[][] = [
+    [
+      'Khách hàng',
+      'Tên hàng',
+      'Mã Hàng',
+      'Quy cách',
+      'Phiên bản',
+      'Ngày lập',
+      'Ngày bắt đầu áp dụng',
+      'Người đăng ký',
+      'Ngày xác nhận',
+      'Người xác nhận',
+    ],
+    ['VF', 'Sp1', '1421190-A01', 'Spec1', 'A1', '01-01-2026', '24-08-2026', 'u1', '', ''],
+    ['SS', 'Sp2', 'AA-0148', 'Spec2', 'A12', '20-08-2026', '24-08-2026', 'u1', '25-08-2026', 'lead1'],
+    ['SS', 'Sp2', 'AA-0148', 'Spec2', 'A13', '25-08-2026', '27-08-2026', 'u2', '28-08-2026', 'lead1'],
+    ['PN', 'Sp3', 'PN-320', 'Spec3', 'A2', '01-08-2026', '15-08-2026', 'u1', '', ''], // out of range
+  ];
+
+  const perVersion = parseFile1VersionsMatrix(matrix, {
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    dedupeMode: 'per_version',
+  });
+  assert.equal(perVersion.missingRequiredColumns.length, 0);
+  assert.equal(perVersion.skippedA1Count, 1);
+  assert.equal(perVersion.outOfRangeCount, 1);
+  assert.equal(perVersion.rows.length, 2);
+  assert.deepEqual(
+    perVersion.rows.map((r) => r.version),
+    ['A12', 'A13']
+  );
+
+  const perProduct = parseFile1VersionsMatrix(matrix, {
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    dedupeMode: 'per_product',
+  });
+  assert.equal(perProduct.rows.length, 1);
+  assert.equal(perProduct.rows[0].version, 'A13');
+  assert.equal(perProduct.dedupedRemovedCount, 1);
+});
+
+test('parseFile2DetailsMatrix detects Row 2 headers and computeNewPriceFromFile2Group applies ST Auto YES > ST Manual YES', () => {
+  const file2Matrix: unknown[][] = [
+    ['Trạng thái đơn giá tiêu chuẩn chi tiết'],
+    [
+      'Khách hàng',
+      'Tên hàng',
+      'Mã Hàng',
+      'Quy cách',
+      'Phiên bản',
+      'Ngày bắt đầu áp dụng',
+      'Loại công đoạn',
+      'Công đoạn',
+      'Điều kiện làm việc',
+      'Số người',
+      'Thời gian TC',
+      'Giá',
+      'ST Chi tiết',
+      'ST Auto',
+      'ST Manual',
+      'Số sản phẩm',
+    ],
+    // Stage 1: only 1 row -> take Giá directly (5.125)
+    ['SS', 'Sp', 'AA-0148', 'Spec', 'A12', '24-08-2026', 'Q', 'Quấn dây', 'Bình thường', 1, 10, 5.125, '', '', '', 1],
+    // Stage 2: case-insensitive "Mài core" vs "Mài Core" with ST Auto YES -> sum ONLY ST Auto YES (4.205 + 0.67 = 4.875)
+    ['SS', 'Sp', 'AA-0148', 'Spec', 'A12', '24-08-2026', 'M', 'Mài core', 'Máy 1', 1, 8, 4.205, '', 'YES', 'NO', 1],
+    ['SS', 'Sp', 'AA-0148', 'Spec', 'A12', '24-08-2026', 'M', 'Mài Core', 'Máy 2', 1, 9, 0.67, '', 'YES', '', 1],
+    ['SS', 'Sp', 'AA-0148', 'Spec', 'A12', '24-08-2026', 'M', 'mài core', 'Thủ công', 1, 15, 99.99, '', 'NO', 'YES', 1],
+    // Stage 3: multiple rows with NO ST Auto YES -> sum ONLY ST Manual YES (2.5)
+    ['SS', 'Sp', 'AA-0148', 'Spec', 'A12', '24-08-2026', 'K', 'Kiểm tra', 'Bàn 1', 1, 4, 2.5, '', 'NO', 'YES', 1],
+    ['SS', 'Sp', 'AA-0148', 'Spec', 'A12', '24-08-2026', 'K', 'kiểm tra', 'Bàn 2', 1, 4, 9.99, '', '', 'NO', 1],
+  ];
+
+  const parsed = parseFile2DetailsMatrix(file2Matrix);
+  assert.equal(parsed.headerRowIndex, 1);
+  assert.equal(parsed.missingRequiredColumns.length, 0);
+  assert.equal(parsed.rows.length, 6);
+
+  const calc = computeNewPriceFromFile2Group(parsed.rows);
+  // 5.125 + (4.205 + 0.67) + 2.5 = 12.5
+  assert.equal(calc.hasDetails, true);
+  assert.equal(calc.stageGroupCount, 3);
+  assert.equal(calc.newPrice, 12.5);
+
+  const singleGroup: File2DetailRow[] = [
+    {
+      rowNumber: 3,
+      customerFromFile: '',
+      productNameFromFile: '',
+      productCode: 'X',
+      specFromFile: '',
+      version: 'A2',
+      versionNum: 2,
+      appliedDate: null,
+      stageKey: 'cắt',
+      stageRaw: 'Cắt',
+      workingCondition: '',
+      price: 3.336,
+      stAuto: 'NO',
+      stManual: 'NO',
+    },
+  ];
+  assert.equal(computeNewPriceFromFile2Group(singleGroup).newPrice, 3.34);
+});
+
+test('analyzePriceAdjustmentImportWorkbooks chains consecutive A12->A13 prices, syncs catalog with suffixes, and flags missing old_price / notInCatalog', () => {
+  const file1Rows: unknown[][] = [
+    [
+      'Khách hàng',
+      'Tên hàng',
+      'Mã Hàng',
+      'Quy cách',
+      'Phiên bản',
+      'Ngày lập',
+      'Ngày bắt đầu áp dụng',
+      'Người đăng ký',
+      'Ngày xác nhận',
+      'Người xác nhận',
+    ],
+    // Same-batch consecutive versions A12 -> A13 for AA-0148 (existing A11 has new_price = 14.0)
+    // Put A13 row BEFORE A12 row to prove ascending version_num sorting still chains A12 -> A13!
+    ['WRONG CUST', 'Wrong Name', 'AA-0148', 'Wrong Spec', 'A13', '26-08-2026', '27-08-2026', 'lan', '28-08-2026', 'minh'],
+    ['WRONG CUST', 'Wrong Name', 'AA-0148', 'Wrong Spec', 'A12', '23-08-2026', '24-08-2026', 'lan', '24-08-2026', 'minh'],
+    // Catalog match via stage suffix -SOL and A2 -> gets A1 baseline unit_price (24.5)
+    ['VF OLD', 'VF OLD NAME', '1421190-A01-SOL', 'OLD SPEC', 'A2', '24-08-2026', '25-08-2026', 'hoa', '', ''],
+    // Catalog match PN-320 A3 with NO A2/A1 baseline -> missingOldPrice = true
+    ['PN', 'PFC', 'PN-320', 'Toroid', 'A3', '24-08-2026', '26-08-2026', 'nam', '', ''],
+    // Not in catalog -> notInCatalog = true, takes File 1 metadata
+    ['CUSTOM CO', 'Sản phẩm ngoài DM', 'NEW-EXT-99', 'Spec Ext', 'A2', '25-08-2026', '28-08-2026', 'anh', '', ''],
+  ];
+
+  const file2Rows: unknown[][] = [
+    ['Trạng thái đơn giá tiêu chuẩn chi tiết'],
+    [
+      'Khách hàng',
+      'Tên hàng',
+      'Mã Hàng',
+      'Quy cách',
+      'Phiên bản',
+      'Ngày bắt đầu áp dụng',
+      'Loại công đoạn',
+      'Công đoạn',
+      'Điều kiện làm việc',
+      'Số người',
+      'Thời gian TC',
+      'Giá',
+      'ST Chi tiết',
+      'ST Auto',
+      'ST Manual',
+      'Số sản phẩm',
+    ],
+    ['SS', 'Biến áp', 'AA-0148', 'EE25', 'A12', '24-08-2026', 'Q', 'Quấn dây', 'BT', 1, 10, 12.5, '', 'YES', '', 1],
+    ['SS', 'Biến áp', 'AA-0148', 'EE25', 'A13', '27-08-2026', 'Q', 'Quấn dây', 'BT', 1, 9, 10.0, '', 'YES', '', 1],
+    ['VF', 'Stator', '1421190-A01-SOL', 'S', 'A2', '25-08-2026', 'S', 'Hàn', 'BT', 1, 12, 20.0, '', '', '', 1],
+    ['PN', 'PFC', 'PN-320', 'T', 'A3', '26-08-2026', 'K', 'Kiểm tra', 'BT', 1, 6, 8.0, '', '', '', 1],
+    ['CUSTOM', 'Ext', 'NEW-EXT-99', 'Spec Ext', 'A2', '28-08-2026', 'C', 'Cắt', 'BT', 1, 5, 15.0, '', '', '', 1],
+  ];
+
+  const existingAdjustments: StPriceAdjustment[] = [
+    {
+      id: 'db-a11',
+      report_month: 7,
+      report_year: 2026,
+      line: 'U1',
+      customer: 'SAMSUNG',
+      product_name: 'Biến áp xung AA-0148',
+      product_code: 'AA-0148',
+      spec: 'EE25 · 12V',
+      version: 'A11',
+      version_num: 11,
+      change_category: 'Thay đổi định kỳ',
+      change_content: 'Prev',
+      applied_date: '2026-07-10',
+      old_price: 15.0,
+      new_price: 14.0,
+      change_rate: -7.1,
+      registered_by: 'minh',
+      confirmed_date: null,
+      confirmed_by: null,
+      created_at: '2026-07-10T00:00:00Z',
+      updated_at: '2026-07-10T00:00:00Z',
+    },
+    // Existing A3 for PN-320 -> triggers 'update' action
+    {
+      id: 'db-pn-a3',
+      report_month: 8,
+      report_year: 2026,
+      line: 'C1',
+      customer: 'PANASONIC',
+      product_name: 'Cuộn cảm lọc PFC',
+      product_code: 'PN-320',
+      spec: 'Toroid Ø28',
+      version: 'A3',
+      version_num: 3,
+      change_category: 'Cải tiến ST',
+      change_content: 'Existing content',
+      applied_date: '2026-08-20',
+      old_price: 9.0,
+      new_price: 8.5,
+      change_rate: -5.9,
+      registered_by: 'nam',
+      confirmed_date: null,
+      confirmed_by: null,
+      created_at: '2026-08-20T00:00:00Z',
+      updated_at: '2026-08-20T00:00:00Z',
+    },
+  ];
+
+  const file1Buffer = buildXlsxArrayBuffer(file1Rows);
+  const file2Buffer = buildXlsxArrayBuffer(file2Rows);
+
+  const result = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer,
+    file2Buffer,
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    dedupeMode: 'per_version',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments,
+    defaultCategory: 'Thay đổi định kỳ',
+  });
+
+  assert.equal(result.summary.totalApplicableCount, 5);
+  assert.equal(result.summary.insertCount, 4);
+  assert.equal(result.summary.updateCount, 1);
+  assert.equal(result.summary.missingOldPriceCount, 2); // PN-320 A3 + NEW-EXT-99 A2
+  assert.equal(result.summary.notInCatalogCount, 1); // NEW-EXT-99
+
+  const a12 = result.items.find((i) => i.key === 'AA-0148::A12');
+  const a13 = result.items.find((i) => i.key === 'AA-0148::A13');
+  assert.ok(a12 && a13);
+  // Catalog synced values win over File 1
+  assert.equal(a12.line, 'U1');
+  assert.equal(a12.customer, 'SAMSUNG');
+  assert.equal(a12.productName, 'Biến áp xung AA-0148');
+  assert.equal(a12.oldPrice, 14.0);
+  assert.equal(a12.newPrice, 12.5);
+  assert.equal(a12.changeRate, -12);
+  // A13 chains directly from A12 in the same batch!
+  assert.equal(a13.oldPrice, 12.5);
+  assert.equal(a13.newPrice, 10.0);
+  assert.equal(a13.changeRate, -25);
+  assert.ok(a13.oldPriceSourceLabel.includes('A12'));
+
+  const vf = result.items.find((i) => i.key === '1421190-A01-SOL::A2');
+  assert.ok(vf);
+  assert.equal(vf.notInCatalog, false);
+  assert.equal(vf.line, 'S');
+  assert.equal(vf.customer, 'VINFAST');
+  assert.equal(vf.oldPrice, 24.5); // Catalog A1 unit_price
+  assert.equal(vf.newPrice, 20.0);
+  assert.equal(vf.changeRate, -22.5);
+
+  const pn = result.items.find((i) => i.key === 'PN-320::A3');
+  assert.ok(pn);
+  assert.equal(pn.importAction, 'update');
+  assert.equal(pn.changeCategory, 'Cải tiến ST');
+  assert.equal(pn.changeContent, 'Existing content');
+  assert.equal(pn.missingOldPrice, true);
+  assert.equal(pn.oldPrice, 0);
+
+  const ext = result.items.find((i) => i.key === 'NEW-EXT-99::A2');
+  assert.ok(ext);
+  assert.equal(ext.notInCatalog, true);
+  assert.equal(ext.customer, 'CUSTOM CO');
+  assert.equal(ext.productName, 'Sản phẩm ngoài DM');
+  assert.equal(ext.missingOldPrice, true);
+});
+
+test('analyzePriceAdjustmentImportMatrices handles missingFile2Detail gracefully', () => {
+  const result = analyzePriceAdjustmentImportMatrices({
+    file1Matrix: [
+      ['Mã Hàng', 'Phiên bản', 'Ngày bắt đầu áp dụng'],
+      ['AA-0148', 'A2', '25-08-2026'],
+    ],
+    file2Matrix: [
+      ['Title'],
+      ['Mã Hàng', 'Phiên bản', 'Công đoạn', 'Giá'],
+    ],
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    products: CATALOG_PRODUCTS,
+    existingAdjustments: [],
+  });
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].missingFile2Detail, true);
+  assert.equal(result.items[0].newPrice, 0);
+  assert.equal(result.summary.missingFile2DetailCount, 1);
+});
+
+test('analyzePriceAdjustmentImportMatrices throws when neither File 1 nor File 2 is provided', () => {
+  assert.throws(
+    () =>
+      analyzePriceAdjustmentImportMatrices({
+        file1Matrix: null,
+        file2Matrix: [],
+        fromDate: '2026-08-24',
+        toDate: '2026-08-30',
+        products: CATALOG_PRODUCTS,
+        existingAdjustments: [],
+      }),
+    /Vui lòng tải lên ít nhất 1 file Excel/
+  );
+});
+
+test('Scenario A (file1_only) marks Chờ File 2 with newPrice=0, changeRate=0, and ignores pending DB rows during old_price chaining', () => {
+  const existingAdjustments: StPriceAdjustment[] = [
+    {
+      id: 'db-a12',
+      report_month: 7,
+      report_year: 2026,
+      line: 'U1',
+      customer: 'SAMSUNG',
+      product_name: 'Biến áp xung AA-0148',
+      product_code: 'AA-0148',
+      spec: 'EE25 · 12V',
+      version: 'A12',
+      version_num: 12,
+      change_category: 'Thay đổi định kỳ',
+      change_content: 'Done A12',
+      applied_date: '2026-07-10',
+      old_price: 15.0,
+      new_price: 14.0,
+      change_rate: -7.1,
+      registered_by: 'minh',
+      confirmed_date: null,
+      confirmed_by: null,
+      created_at: '2026-07-10T00:00:00Z',
+      updated_at: '2026-07-10T00:00:00Z',
+    },
+    {
+      // Pending File-1-only A13 (new_price === 0) must be skipped when chaining A14!
+      id: 'db-a13-pending',
+      report_month: 8,
+      report_year: 2026,
+      line: 'U1',
+      customer: 'SAMSUNG',
+      product_name: 'Biến áp xung AA-0148',
+      product_code: 'AA-0148',
+      spec: 'EE25 · 12V',
+      version: 'A13',
+      version_num: 13,
+      change_category: 'Cải tiến ST',
+      change_content: 'Chờ File 2',
+      applied_date: '2026-08-15',
+      old_price: 14.0,
+      new_price: 0,
+      change_rate: 0,
+      registered_by: 'lan',
+      confirmed_date: null,
+      confirmed_by: null,
+      created_at: '2026-08-15T00:00:00Z',
+      updated_at: '2026-08-15T00:00:00Z',
+    },
+  ];
+
+  const file1Rows: unknown[][] = [
+    [
+      'Khách hàng',
+      'Tên hàng',
+      'Mã Hàng',
+      'Quy cách',
+      'Phiên bản',
+      'Ngày lập',
+      'Ngày bắt đầu áp dụng',
+      'Người đăng ký',
+      'Ngày xác nhận',
+      'Người xác nhận',
+    ],
+    ['SS', 'Sp', 'AA-0148', 'Spec', 'A14', '24-08-2026', '26-08-2026', 'linh', '27-08-2026', 'hung'],
+    ['VF', 'Sp1', '1421190-A01', 'Spec1', 'A2', '24-08-2026', '25-08-2026', 'hoa', '', ''],
+  ];
+
+  const result = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer: buildXlsxArrayBuffer(file1Rows),
+    file2Buffer: null,
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments,
+  });
+
+  assert.equal(result.importMode, 'file1_only');
+  assert.equal(result.summary.importMode, 'file1_only');
+  assert.equal(result.summary.waitingForFile2Count, 2);
+  assert.equal(result.items.length, 2);
+
+  const a14 = result.items.find((i) => i.key === 'AA-0148::A14');
+  assert.ok(a14);
+  assert.equal(a14.waitingForFile2, true);
+  assert.equal(a14.missingFile2Detail, true);
+  assert.equal(a14.newPrice, 0);
+  assert.equal(a14.changeRate, 0);
+  // Skipped A13 (new_price=0) and chained from A12 (14.0)
+  assert.equal(a14.oldPrice, 14.0);
+  assert.ok(a14.oldPriceSourceLabel.includes('A12'));
+  assert.equal(a14.registeredBy, 'linh');
+  assert.equal(a14.confirmedDate, '2026-08-27');
+  assert.equal(a14.confirmedBy, 'hung');
+
+  const a2 = result.items.find((i) => i.key === '1421190-A01::A2');
+  assert.ok(a2);
+  assert.equal(a2.oldPrice, 24.5);
+  assert.equal(a2.newPrice, 0);
+  assert.equal(a2.changeRate, 0);
+  assert.equal(a2.waitingForFile2, true);
+});
+
+test('Scenario B (file2_only) extracts versions/dates from File 2, filters A1 & out-of-range, computes prices & chains', () => {
+  const file2Rows: unknown[][] = [
+    ['Trạng thái đơn giá tiêu chuẩn chi tiết'],
+    [
+      'Khách hàng',
+      'Tên hàng',
+      'Mã Hàng',
+      'Quy cách',
+      'Phiên bản',
+      'Ngày bắt đầu áp dụng',
+      'Loại công đoạn',
+      'Công đoạn',
+      'Điều kiện làm việc',
+      'Số người',
+      'Thời gian TC',
+      'Giá',
+      'ST Chi tiết',
+      'ST Auto',
+      'ST Manual',
+      'Số sản phẩm',
+    ],
+    // A1 must be skipped
+    ['VF', 'VF8', '1421190-A01', 'Spec', 'A1', '25-08-2026', 'Q', 'Quấn', 'BT', 1, 10, 24.5, '', '', '', 1],
+    // Out of date range -> skipped
+    ['PN', 'PFC', 'PN-320', 'Spec', 'A2', '10-08-2026', 'K', 'Kiểm tra', 'BT', 1, 5, 9.0, '', '', '', 1],
+    // Valid A2 for 1421190-A01 (catalog A1 = 24.5) with ST Auto YES > ST Manual YES
+    ['VF', 'VF8', '1421190-A01', 'Spec', 'A2', '25-08-2026', 'Q', 'Quấn dây', 'Máy', 1, 8, 12.0, '', 'YES', '', 1],
+    ['VF', 'VF8', '1421190-A01', 'Spec', 'A2', '25-08-2026', 'Q', 'Quấn dây', 'Tay', 1, 12, 99.0, '', 'NO', 'YES', 1],
+    ['VF', 'VF8', '1421190-A01', 'Spec', 'A2', '25-08-2026', 'H', 'Hàn', 'BT', 1, 5, 8.0, '', '', '', 1],
+    // Valid A3 chaining from A2 (20.0) in the same File 2
+    ['VF', 'VF8', '1421190-A01', 'Spec', 'A3', '27-08-2026', 'Q', 'Quấn dây', 'Máy', 1, 7, 18.0, '', '', '', 1],
+  ];
+
+  const result = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer: null,
+    file2Buffer: buildXlsxArrayBuffer(file2Rows),
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    dedupeMode: 'per_version',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments: [],
+  });
+
+  assert.equal(result.importMode, 'file2_only');
+  assert.equal(result.summary.skippedA1Count, 1);
+  assert.equal(result.summary.outOfRangeCount, 1);
+  assert.equal(result.items.length, 2);
+
+  const a2 = result.items.find((i) => i.key === '1421190-A01::A2');
+  const a3 = result.items.find((i) => i.key === '1421190-A01::A3');
+  assert.ok(a2 && a3);
+  assert.equal(a2.appliedDate, '2026-08-25');
+  assert.equal(a2.oldPrice, 24.5);
+  assert.equal(a2.newPrice, 20.0);
+  assert.equal(a2.changeRate, -22.5);
+  assert.equal(a2.waitingForFile2, false);
+
+  assert.equal(a3.oldPrice, 20.0);
+  assert.equal(a3.newPrice, 18.0);
+  assert.equal(a3.changeRate, -11.1);
+});
+
+test('Smart Merge Direction 1 (File 1 saved first, then file2_only) updates prices while strictly preserving File 1 metadata', () => {
+  const existingFile1Row: StPriceAdjustment = {
+    id: 'db-file1-first',
+    report_month: 8,
+    report_year: 2026,
+    line: 'S',
+    customer: 'VINFAST',
+    product_name: 'Cuộn dây Stator VF8',
+    product_code: '1421190-A01',
+    spec: 'Ø42 x 18.5mm',
+    version: 'A2',
+    version_num: 2,
+    change_category: 'Cải tiến ST',
+    change_content: 'Nội dung đã nhập ở File 1',
+    applied_date: '2026-08-25',
+    old_price: 24.5,
+    new_price: 0,
+    change_rate: 0,
+    registered_by: null, // explicitly null to verify currentUserName is NOT injected over it
+    confirmed_date: '2026-08-26',
+    confirmed_by: 'Trưởng nhóm A',
+    created_at: '2026-08-25T00:00:00Z',
+    updated_at: '2026-08-25T00:00:00Z',
+  };
+
+  // File 2 does not even include an appliedDate column value -> falls back to existing.applied_date
+  const file2Rows: unknown[][] = [
+    ['Trạng thái đơn giá tiêu chuẩn chi tiết'],
+    ['Mã Hàng', 'Phiên bản', 'Công đoạn', 'Giá'],
+    ['1421190-A01', 'A2', 'Quấn dây', 20.0],
+  ];
+
+  const analysis = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer: null,
+    file2Buffer: buildXlsxArrayBuffer(file2Rows),
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments: [existingFile1Row],
+  });
+
+  assert.equal(analysis.importMode, 'file2_only');
+  assert.equal(analysis.summary.smartMergedCount, 1);
+  assert.equal(analysis.items.length, 1);
+
+  const item = analysis.items[0];
+  assert.equal(item.importAction, 'update');
+  assert.equal(item.preservedExistingMetadata, true);
+  assert.equal(item.newPrice, 20.0);
+  assert.equal(item.oldPrice, 24.5);
+  assert.equal(item.changeCategory, 'Cải tiến ST');
+  assert.equal(item.changeContent, 'Nội dung đã nhập ở File 1');
+
+  const payloads = buildSmartMergedAdjustmentUpsertInputs({
+    previewItems: analysis.items,
+    existingAdjustments: [existingFile1Row],
+    importMode: 'file2_only',
+    currentUserName: 'Uploader User',
+  });
+
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0].old_price, 24.5);
+  assert.equal(payloads[0].new_price, 20.0);
+  assert.equal(payloads[0].applied_date, '2026-08-25');
+  assert.equal(payloads[0].change_category, 'Cải tiến ST');
+  assert.equal(payloads[0].change_content, 'Nội dung đã nhập ở File 1');
+  assert.equal(payloads[0].registered_by, null);
+  assert.equal(payloads[0].confirmed_date, '2026-08-26');
+  assert.equal(payloads[0].confirmed_by, 'Trưởng nhóm A');
+});
+
+test('Smart Merge Direction 2 (File 2 saved first, then file1_only) preserves File 2 prices while updating File 1 metadata', () => {
+  const existingFile2Row: StPriceAdjustment = {
+    id: 'db-file2-first',
+    report_month: 8,
+    report_year: 2026,
+    line: 'S',
+    customer: 'VINFAST',
+    product_name: 'Cuộn dây Stator VF8',
+    product_code: '1421190-A01',
+    spec: 'Ø42 x 18.5mm',
+    version: 'A2',
+    version_num: 2,
+    change_category: 'Thay đổi định kỳ',
+    change_content: '',
+    applied_date: '2026-08-24',
+    old_price: 24.5,
+    new_price: 19.6,
+    change_rate: -25.0,
+    registered_by: null,
+    confirmed_date: null,
+    confirmed_by: null,
+    created_at: '2026-08-24T00:00:00Z',
+    updated_at: '2026-08-24T00:00:00Z',
+  };
+
+  const file1Rows: unknown[][] = [
+    ['Mã Hàng', 'Phiên bản', 'Ngày bắt đầu áp dụng', 'Người đăng ký', 'Ngày xác nhận', 'Người xác nhận'],
+    ['1421190-A01', 'A2', '26-08-2026', 'lan', '28-08-2026', 'minh'],
+  ];
+
+  const analysis = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer: buildXlsxArrayBuffer(file1Rows),
+    file2Buffer: null,
+    fromDate: '2026-08-24',
+    toDate: '2026-08-30',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments: [existingFile2Row],
+  });
+
+  assert.equal(analysis.importMode, 'file1_only');
+  assert.equal(analysis.summary.smartMergedCount, 1);
+  assert.equal(analysis.items.length, 1);
+
+  const item = analysis.items[0];
+  assert.equal(item.preservedExistingPrices, true);
+  assert.equal(item.waitingForFile2, false);
+  assert.equal(item.oldPrice, 24.5);
+  assert.equal(item.newPrice, 19.6);
+  assert.equal(item.changeRate, -25.0);
+  assert.equal(item.appliedDate, '2026-08-26');
+
+  const payloads = buildSmartMergedAdjustmentUpsertInputs({
+    previewItems: analysis.items,
+    existingAdjustments: [existingFile2Row],
+    importMode: 'file1_only',
+    currentUserName: 'Uploader User',
+  });
+
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0].old_price, 24.5);
+  assert.equal(payloads[0].new_price, 19.6);
+  assert.equal(payloads[0].applied_date, '2026-08-26');
+  assert.equal(payloads[0].registered_by, 'lan');
+  assert.equal(payloads[0].confirmed_date, '2026-08-28');
+  assert.equal(payloads[0].confirmed_by, 'minh');
+});

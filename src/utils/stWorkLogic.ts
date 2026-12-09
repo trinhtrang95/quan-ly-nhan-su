@@ -6,11 +6,12 @@ export type StWorkSubTab =
   | 'overview'
   | 'products_catalog'
   | 'new_products'
+  | 'price_adjustments'
   | 'change_requests'
   | 'customer_quotes'
   | 'reports';
 
-export type StSetupSubTab = 'lines' | 'customers';
+export type StSetupSubTab = 'lines' | 'customers' | 'change_categories';
 
 export type StChangeRequestStatus =
   | 'Đang kiểm tra'
@@ -544,7 +545,7 @@ export interface StVerificationWithProduct {
 }
 
 export type StOverviewPeriodMode = 'last_month' | 'this_month' | 'custom';
-export type StReportPeriodMode = 'day' | 'month' | 'year';
+export type StReportPeriodMode = 'day' | 'week' | 'month' | 'year';
 
 export interface StResolvedPeriodRange {
   currentStart: string;
@@ -896,6 +897,34 @@ export function resolveReportPeriodRange(
         prevStart === prevEnd
           ? `Ngày ${formatStDateVN(prevStart)}`
           : `${formatStDateVN(prevStart)} – ${formatStDateVN(prevEnd)}`,
+    };
+  }
+
+  if (mode === 'week') {
+    const anchorIso =
+      toIsoDateOnly(params.singleDay) ||
+      toIsoDateOnly(params.rangeStart) ||
+      getLocalIsoDateToday(referenceDate);
+    const [ay, am, ad] = anchorIso.split('-').map(Number);
+    const anchorDate = new Date(Date.UTC(ay, am - 1, ad));
+    const dayOfWeek = anchorDate.getUTCDay(); // 0 = Sun, 1 = Mon ...
+    const offsetToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const currentStart = shiftIsoDateByDays(anchorIso, offsetToMonday);
+    const currentEnd = shiftIsoDateByDays(currentStart, 6);
+    const prevStart = shiftIsoDateByDays(currentStart, -7);
+    const prevEnd = shiftIsoDateByDays(currentStart, -1);
+
+    return {
+      currentStart,
+      currentEnd,
+      prevStart,
+      prevEnd,
+      currentLabel: `Tuần (${formatStDateVN(currentStart)} – ${formatStDateVN(
+        currentEnd
+      )})`,
+      prevLabel: `Tuần trước (${formatStDateVN(prevStart)} – ${formatStDateVN(
+        prevEnd
+      )})`,
     };
   }
 

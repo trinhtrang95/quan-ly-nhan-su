@@ -17,12 +17,12 @@ import {
   upsertRoleDefinition,
 } from './permissionStorage';
 
-test('PERMISSIONS_REGISTRY exposes all 4 modules and 17 unique resources', () => {
+test('PERMISSIONS_REGISTRY exposes all 4 modules and 18 unique resources', () => {
   assert.equal(PERMISSIONS_REGISTRY.length, 4);
   const all = getAllResources();
   const keys = all.map((r) => r.resource.key);
-  assert.equal(keys.length, 17);
-  assert.equal(new Set(keys).size, 17);
+  assert.equal(keys.length, 18);
+  assert.equal(new Set(keys).size, 18);
 
   for (const requiredKey of [
     'dashboard.overview',
@@ -36,6 +36,7 @@ test('PERMISSIONS_REGISTRY exposes all 4 modules and 17 unique resources', () =>
     'st.overview',
     'st.products',
     'st.new_products',
+    'st.price_adjustments',
     'st.requests',
     'st.quotes',
     'st.reports',

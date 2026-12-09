@@ -76,6 +76,9 @@ export class HRRouteManager {
     if (clean === '/st-don-gia-moi' || clean === '/st-ma-hang') {
       return { ...base, module: 'st_work', stWorkSubTab: 'new_products' };
     }
+    if (clean === '/st-dieu-chinh-don-gia') {
+      return { ...base, module: 'st_work', stWorkSubTab: 'price_adjustments' };
+    }
     if (clean === '/st-phieu-yeu-cau') {
       return { ...base, module: 'st_work', stWorkSubTab: 'change_requests' };
     }
@@ -131,6 +134,7 @@ export class HRRouteManager {
     if (module === 'st_work') {
       if (stWorkSubTab === 'products_catalog') return '/st-danh-muc-san-pham';
       if (stWorkSubTab === 'new_products') return '/st-don-gia-moi';
+      if (stWorkSubTab === 'price_adjustments') return '/st-dieu-chinh-don-gia';
       if (stWorkSubTab === 'change_requests') return '/st-phieu-yeu-cau';
       if (stWorkSubTab === 'customer_quotes') return '/st-bao-gia';
       if (stWorkSubTab === 'reports') return '/st-bao-cao';

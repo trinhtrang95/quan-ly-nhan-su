@@ -24,12 +24,17 @@ import {
   fetchCompanyDepartments,
   fetchStCustomers,
   fetchStLines,
+  fetchStPriceAdjustmentCategories,
+  fetchStPriceAdjustments,
   fetchStVerifications,
+  StPriceAdjustment,
 } from '../../services/stWorkService';
+import { ST_PRICE_ADJUSTMENT_CATEGORIES } from '../../utils/stPriceAdjustmentsLogic';
 import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { StChangeRequestsTab } from './StChangeRequestsTab';
 import { StCustomerQuotesTab } from './StCustomerQuotesTab';
 import { StNewProductsTab } from './StNewProductsTab';
+import { StPriceAdjustmentsTab } from './StPriceAdjustmentsTab';
 import { StOverviewTab } from './StOverviewTab';
 import { StProductCatalogTab } from './StProductCatalogTab';
 import { StReportTab } from './StReportTab';
@@ -70,9 +75,17 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
   const [changeRequests, setChangeRequests] = useState<StChangeRequest[]>([]);
   const [customerQuotes, setCustomerQuotes] = useState<StCustomerQuote[]>([]);
   const [stVerifications, setStVerifications] = useState<StVerification[]>([]);
+  const [priceAdjustments, setPriceAdjustments] = useState<StPriceAdjustment[]>(
+    []
+  );
+  const [priceAdjustmentCategories, setPriceAdjustmentCategories] = useState<
+    string[]
+  >(() => [...ST_PRICE_ADJUSTMENT_CATEGORIES]);
   const [companyDepartments, setCompanyDepartments] = useState<
     CompanyDepartment[]
   >(DEFAULT_COMPANY_DEPARTMENTS);
+  const [priceAdjustmentRealtimeTick, setPriceAdjustmentRealtimeTick] =
+    useState<number>(0);
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -89,6 +102,8 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
       setChangeRequests(snapshot.changeRequests);
       setCustomerQuotes(snapshot.customerQuotes);
       setStVerifications(snapshot.stVerifications);
+      setPriceAdjustments(snapshot.priceAdjustments);
+      setPriceAdjustmentCategories(snapshot.priceAdjustmentCategories);
       setLoadError(null);
     } catch (err) {
       setLoadError(getFriendlyErrorMessage(err));
@@ -121,6 +136,24 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
     }
   }, []);
 
+  const refreshPriceAdjustmentsSilent = useCallback(async () => {
+    try {
+      const rows = await fetchStPriceAdjustments();
+      setPriceAdjustments(rows);
+    } catch {
+      // Non-fatal background sync
+    }
+  }, []);
+
+  const refreshAdjustmentCategoriesSilent = useCallback(async () => {
+    try {
+      const cats = await fetchStPriceAdjustmentCategories();
+      setPriceAdjustmentCategories(cats);
+    } catch {
+      // Non-fatal background sync
+    }
+  }, []);
+
   useEffect(() => {
     void loadSnapshot(false);
     let active = true;
@@ -140,11 +173,27 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
           const isVerificationOnly =
             event.events.length > 0 &&
             event.events.every((ev) => ev.table === 'st_verification');
+          const isPriceAdjustmentOnly =
+            event.events.length > 0 &&
+            event.events.every((ev) => ev.table === 'st_price_adjustments');
+          const isSettingsOnly =
+            event.events.length > 0 &&
+            event.events.every((ev) => ev.table === 'app_settings');
           if (isLineCustomerOnly) {
             void refreshLinesAndCustomersSilent();
           } else if (isVerificationOnly) {
             void refreshVerificationsSilent();
+          } else if (isPriceAdjustmentOnly) {
+            setPriceAdjustmentRealtimeTick((t) => t + 1);
+            void refreshPriceAdjustmentsSilent();
+          } else if (isSettingsOnly) {
+            void refreshAdjustmentCategoriesSilent();
           } else {
+            if (
+              event.events.some((ev) => ev.table === 'st_price_adjustments')
+            ) {
+              setPriceAdjustmentRealtimeTick((t) => t + 1);
+            }
             void loadSnapshot(true);
           }
         } else if (event.domain === 'company_departments') {
@@ -159,7 +208,13 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
       active = false;
       unsub();
     };
-  }, [loadSnapshot, refreshLinesAndCustomersSilent, refreshVerificationsSilent]);
+  }, [
+    loadSnapshot,
+    refreshAdjustmentCategoriesSilent,
+    refreshLinesAndCustomersSilent,
+    refreshPriceAdjustmentsSilent,
+    refreshVerificationsSilent,
+  ]);
 
   const handleSelectTab = useCallback(
     (tab: StWorkSubTab) => {
@@ -389,6 +444,8 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
               productsWithStatus={productsWithStatus}
               changeRequests={changeRequests}
               customerQuotes={customerQuotes}
+              priceAdjustments={priceAdjustments}
+              priceAdjustmentCategories={priceAdjustmentCategories}
               companyDepartments={companyDepartments}
               groups={groups}
               isLoading={isLoading}
@@ -402,10 +459,28 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             lines={lines}
             customers={customers}
             products={products}
+            priceAdjustmentCategories={priceAdjustmentCategories}
             isLoading={isLoading}
             onLinesAndCustomersSynced={handleLinesAndCustomersSynced}
             onProductsBatchSaved={handleProductsBatchSaved}
+            onCategoriesChanged={setPriceAdjustmentCategories}
             onRefresh={() => loadSnapshot(true)}
+            onShowToast={onShowToast}
+          />
+        )}
+
+        {activeTab === 'price_adjustments' && (
+          <StPriceAdjustmentsTab
+            products={products}
+            newProductStatuses={newProductStatuses}
+            categories={priceAdjustmentCategories}
+            isCatalogLoading={isLoading}
+            currentUserName={
+              currentUser?.fullName || currentUser?.username || null
+            }
+            realtimeTick={priceAdjustmentRealtimeTick}
+            onAdjustmentsChanged={setPriceAdjustments}
+            onNavigateToCatalog={() => handleSelectTab('products_catalog')}
             onShowToast={onShowToast}
           />
         )}
@@ -471,6 +546,8 @@ export const StWorkWorkspace: React.FC<StWorkWorkspaceProps> = ({
             productsWithStatus={productsWithStatus}
             changeRequests={changeRequests}
             customerQuotes={customerQuotes}
+            priceAdjustments={priceAdjustments}
+            priceAdjustmentCategories={priceAdjustmentCategories}
             onShowToast={onShowToast}
           />
         )}

@@ -116,6 +116,7 @@ function buildDefaultGrantForRole(
         setActs(['view', 'create', 'edit']);
         return { actions, scope: 'company' };
       case 'st.new_products':
+      case 'st.price_adjustments':
       case 'st.requests':
       case 'st.quotes':
         setActs(['view', 'create', 'edit', 'approve']);
@@ -142,6 +143,7 @@ function buildDefaultGrantForRole(
       case 'st.overview':
       case 'st.products':
       case 'st.new_products':
+      case 'st.price_adjustments':
       case 'st.requests':
       case 'st.quotes':
       case 'st.reports':

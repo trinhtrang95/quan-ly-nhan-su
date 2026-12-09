@@ -9,6 +9,13 @@ import {
 } from 'lucide-react';
 import { getFriendlyErrorMessage } from '../../utils/errorAndSecurityService';
 import { exportStWorkReportExcel } from '../../utils/stWorkExportService';
+import { StPriceAdjustment } from '../../services/stWorkService';
+import {
+  computeStPriceAdjustmentPeriodAnalytics,
+  formatAdjustmentDecimalVN,
+  formatAdjustmentPercentVN,
+  ST_PRICE_ADJUSTMENT_CATEGORIES,
+} from '../../utils/stPriceAdjustmentsLogic';
 import {
   computeStReportComparison,
   formatNumberVN,
@@ -17,6 +24,7 @@ import {
   getLocalYearMonth,
   getPreviousYearMonth,
   resolveReportPeriodRange,
+  shiftIsoDateByDays,
   StChangeRequest,
   StCustomerQuote,
   StProductWithStatus,
@@ -33,6 +41,8 @@ export interface StReportTabProps {
   productsWithStatus: StProductWithStatus[];
   changeRequests: StChangeRequest[];
   customerQuotes: StCustomerQuote[];
+  priceAdjustments?: StPriceAdjustment[];
+  priceAdjustmentCategories?: string[];
   onShowToast?: (message: string) => void;
 }
 
@@ -40,6 +50,8 @@ export const StReportTab: React.FC<StReportTabProps> = ({
   productsWithStatus,
   changeRequests,
   customerQuotes,
+  priceAdjustments = [],
+  priceAdjustmentCategories = [...ST_PRICE_ADJUSTMENT_CATEGORIES],
   onShowToast,
 }) => {
   const nowYM = useMemo(() => getLocalYearMonth(), []);
@@ -53,6 +65,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
   const [periodMode, setPeriodMode] = useState<StReportPeriodMode>('month');
   const [dayMode, setDayMode] = useState<'single' | 'range'>('single');
   const [singleDay, setSingleDay] = useState<string>(todayIso);
+  const [weekAnchorDay, setWeekAnchorDay] = useState<string>(todayIso);
   const [rangeStart, setRangeStart] = useState<string>(todayIso);
   const [rangeEnd, setRangeEnd] = useState<string>(todayIso);
   const [selectedMonth, setSelectedMonth] = useState<number>(lastMonthYM.month);
@@ -65,13 +78,22 @@ export const StReportTab: React.FC<StReportTabProps> = ({
     () =>
       resolveReportPeriodRange(periodMode, {
         dayMode,
-        singleDay,
+        singleDay: periodMode === 'week' ? weekAnchorDay : singleDay,
         rangeStart,
         rangeEnd,
         year: selectedYear,
         month: selectedMonth,
       }),
-    [periodMode, dayMode, singleDay, rangeStart, rangeEnd, selectedYear, selectedMonth]
+    [
+      periodMode,
+      dayMode,
+      weekAnchorDay,
+      singleDay,
+      rangeStart,
+      rangeEnd,
+      selectedYear,
+      selectedMonth,
+    ]
   );
 
   const comparisonRows = useMemo(
@@ -86,6 +108,19 @@ export const StReportTab: React.FC<StReportTabProps> = ({
         prevEnd: periodRange.prevEnd,
       }),
     [productsWithStatus, changeRequests, customerQuotes, periodRange]
+  );
+
+  const adjAnalytics = useMemo(
+    () =>
+      computeStPriceAdjustmentPeriodAnalytics({
+        adjustments: priceAdjustments,
+        currentStart: periodRange.currentStart,
+        currentEnd: periodRange.currentEnd,
+        prevStart: periodRange.prevStart,
+        prevEnd: periodRange.prevEnd,
+        configuredCategories: priceAdjustmentCategories,
+      }),
+    [priceAdjustments, priceAdjustmentCategories, periodRange]
   );
 
   const { slice: paginatedRows, meta: paginationMeta } = useMemo(
@@ -127,8 +162,10 @@ export const StReportTab: React.FC<StReportTabProps> = ({
         productsWithStatus,
         changeRequests,
         customerQuotes,
+        priceAdjustments,
+        adjustmentCategories: priceAdjustmentCategories,
       });
-      onShowToast?.(`Đã xuất báo cáo Excel 4 sheet: ${filename}`);
+      onShowToast?.(`Đã xuất báo cáo Excel 5 sheet: ${filename}`);
     } catch (err) {
       onShowToast?.(getFriendlyErrorMessage(err));
     } finally {
@@ -153,10 +190,11 @@ export const StReportTab: React.FC<StReportTabProps> = ({
         toolbarTestId="st-report-toolbar"
         leftControls={
           <>
-            {/* 3 Period Mode Buttons */}
+            {/* 4 Period Mode Buttons */}
             <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-lg h-8 shrink-0">
               <button
                 type="button"
+                data-testid="st-report-mode-day"
                 onClick={() => setPeriodMode('day')}
                 className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   periodMode === 'day'
@@ -168,6 +206,19 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               </button>
               <button
                 type="button"
+                data-testid="st-report-mode-week"
+                onClick={() => setPeriodMode('week')}
+                className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  periodMode === 'week'
+                    ? 'bg-[#14539E] text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Báo cáo Tuần
+              </button>
+              <button
+                type="button"
+                data-testid="st-report-mode-month"
                 onClick={() => setPeriodMode('month')}
                 className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   periodMode === 'month'
@@ -179,6 +230,7 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               </button>
               <button
                 type="button"
+                data-testid="st-report-mode-year"
                 onClick={() => setPeriodMode('year')}
                 className={`h-full px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   periodMode === 'year'
@@ -245,6 +297,41 @@ export const StReportTab: React.FC<StReportTabProps> = ({
                   />
                 </div>
               )}
+            </div>
+          )}
+
+          {periodMode === 'week' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setWeekAnchorDay(todayIso)}
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  weekAnchorDay === todayIso
+                    ? 'bg-blue-50 text-[#14539E] border-[#14539E]/40'
+                    : 'bg-white text-slate-600 border-slate-300 hover:border-[#14539E]'
+                }`}
+              >
+                Tuần này
+              </button>
+              <button
+                type="button"
+                onClick={() => setWeekAnchorDay(shiftIsoDateByDays(todayIso, -7))}
+                className={`h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  weekAnchorDay === shiftIsoDateByDays(todayIso, -7)
+                    ? 'bg-blue-50 text-[#14539E] border-[#14539E]/40'
+                    : 'bg-white text-slate-600 border-slate-300 hover:border-[#14539E]'
+                }`}
+              >
+                Tuần trước
+              </button>
+              <input
+                type="date"
+                data-testid="st-report-week-anchor-input"
+                value={weekAnchorDay}
+                onChange={(e) => setWeekAnchorDay(e.target.value)}
+                aria-label="Chọn một ngày thuộc tuần báo cáo"
+                className="h-8 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+              />
             </div>
           )}
 
@@ -399,6 +486,53 @@ export const StReportTab: React.FC<StReportTabProps> = ({
                 </span>
               </div>
             </div>
+
+            {/* Price Adjustment Summary Strip */}
+            <div
+              data-testid="st-report-pa-summary"
+              className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <span className="font-bold text-slate-800">
+                Điều chỉnh đơn giá ST (A2+) trong kỳ:
+              </span>
+              <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+                <span className="text-slate-700">
+                  Tổng:{' '}
+                  <strong className="text-[#14539E]">
+                    {formatNumberVN(adjAnalytics.totalCount)}
+                  </strong>{' '}
+                  mã ({formatNumberVN(adjAnalytics.uniqueProductCount)} SP)
+                </span>
+                <span className="text-emerald-700">
+                  Giảm: <strong>{formatNumberVN(adjAnalytics.decreaseCount)}</strong>
+                </span>
+                <span className="text-rose-600">
+                  Tăng: <strong>{formatNumberVN(adjAnalytics.increaseCount)}</strong>
+                </span>
+                <span className="text-slate-600">
+                  ST cũ → ST mới:{' '}
+                  <strong>
+                    {formatAdjustmentDecimalVN(adjAnalytics.totalOldPrice)} →{' '}
+                    {formatAdjustmentDecimalVN(adjAnalytics.totalNewPrice)}
+                  </strong>
+                </span>
+                <span
+                  className={`font-bold ${
+                    adjAnalytics.totalChangeRatePercent < -0.001
+                      ? 'text-emerald-700'
+                      : adjAnalytics.totalChangeRatePercent > 0.001
+                      ? 'text-rose-600'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  Biến động:{' '}
+                  {formatAdjustmentPercentVN(
+                    adjAnalytics.totalChangeRatePercent,
+                    { signed: true }
+                  )}
+                </span>
+              </div>
+            </div>
           </div>
         }
         footerProps={{
@@ -510,6 +644,103 @@ export const StReportTab: React.FC<StReportTabProps> = ({
               })}
             </tbody>
           </table>
+
+          {/* Price Adjustment Breakdown by Category */}
+          <div
+            data-testid="st-report-pa-category-section"
+            className="border-t-2 border-slate-200 bg-slate-50/40"
+          >
+            <div className="px-3.5 py-2 border-b border-slate-200 bg-slate-100/80 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-tight">
+                Cơ cấu điều chỉnh đơn giá theo Hạng mục thay đổi (
+                {periodRange.currentLabel})
+              </h3>
+              <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                {formatNumberVN(adjAnalytics.categoryBreakdown.length)} hạng mục ·{' '}
+                {formatNumberVN(adjAnalytics.totalCount)} lần điều chỉnh
+              </span>
+            </div>
+            <table
+              data-testid="st-report-pa-category-table"
+              className="w-full border-collapse text-left"
+            >
+              <thead className="bg-slate-100/70 border-b border-slate-200 text-[10.5px] font-bold text-slate-600 uppercase">
+                <tr>
+                  <th className="px-2.5 py-2 w-12 text-center border-r border-slate-200/70">
+                    STT
+                  </th>
+                  <th className="px-3 py-2 border-r border-slate-200/70">
+                    Hạng mục thay đổi
+                  </th>
+                  <th className="px-3 py-2 w-24 text-right border-r border-slate-200/70">
+                    Số lần sửa
+                  </th>
+                  <th className="px-3 py-2 w-24 text-right border-r border-slate-200/70">
+                    Tỷ trọng
+                  </th>
+                  <th className="px-3 py-2 w-28 text-center border-r border-slate-200/70">
+                    Giảm / Tăng
+                  </th>
+                  <th className="px-3 py-2 w-32 text-right border-r border-slate-200/70">
+                    Tổng ST cũ
+                  </th>
+                  <th className="px-3 py-2 w-32 text-right border-r border-slate-200/70">
+                    Tổng ST mới
+                  </th>
+                  <th className="px-3 py-2 w-28 text-right">Biến động %</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-xs bg-white">
+                {adjAnalytics.categoryBreakdown.map((cat, idx) => (
+                  <tr
+                    key={cat.category}
+                    className="hover:bg-blue-50/30 transition-colors"
+                  >
+                    <td className="px-2.5 py-2 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-100">
+                      {idx + 1}
+                    </td>
+                    <td className="px-3 py-2 font-semibold text-slate-800 border-r border-slate-100">
+                      {cat.category}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-[#14539E] tabular-nums border-r border-slate-100">
+                      {formatNumberVN(cat.count)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-slate-600 tabular-nums border-r border-slate-100">
+                      {cat.sharePercent.toFixed(1)}%
+                    </td>
+                    <td className="px-3 py-2 text-center font-mono text-[11px] tabular-nums border-r border-slate-100">
+                      <span className="text-emerald-700 font-semibold">
+                        {formatNumberVN(cat.decreaseCount)}
+                      </span>
+                      <span className="text-slate-300 mx-1">/</span>
+                      <span className="text-rose-600 font-semibold">
+                        {formatNumberVN(cat.increaseCount)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-slate-600 tabular-nums border-r border-slate-100">
+                      {formatAdjustmentDecimalVN(cat.totalOldPrice)}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900 tabular-nums border-r border-slate-100">
+                      {formatAdjustmentDecimalVN(cat.totalNewPrice)}
+                    </td>
+                    <td
+                      className={`px-3 py-2 text-right font-mono font-bold tabular-nums ${
+                        cat.changeRatePercent < -0.001
+                          ? 'text-emerald-700'
+                          : cat.changeRatePercent > 0.001
+                          ? 'text-rose-600'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {formatAdjustmentPercentVN(cat.changeRatePercent, {
+                        signed: true,
+                      })}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
       </DataTableCardShell>
     </div>
   );

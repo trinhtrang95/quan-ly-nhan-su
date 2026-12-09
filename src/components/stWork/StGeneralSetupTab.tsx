@@ -6,6 +6,7 @@ import {
   Loader2,
   Pencil,
   Plus,
+  Tags,
   Trash2,
   X,
 } from 'lucide-react';
@@ -23,6 +24,8 @@ import {
   deleteStLine,
   fetchStCustomers,
   fetchStLines,
+  fetchStPriceAdjustmentCategories,
+  saveStPriceAdjustmentCategories,
   updateStCustomer,
   updateStLine,
 } from '../../services/stWorkService';
@@ -40,8 +43,10 @@ export interface StGeneralSetupTabProps {
   forcedMode?: StSetupSubTab;
   lines?: StLine[];
   customers?: StCustomer[];
+  priceAdjustmentCategories?: string[];
   isLoading?: boolean;
   onRefresh?: () => Promise<void>;
+  onCategoriesChanged?: (nextCategories: string[]) => void;
   onShowToast?: (message: string) => void;
 }
 
@@ -49,8 +54,10 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
   forcedMode,
   lines: externalLines,
   customers: externalCustomers,
+  priceAdjustmentCategories: externalCategories,
   isLoading: externalLoading,
   onRefresh: externalRefresh,
+  onCategoriesChanged,
   onShowToast,
 }) => {
   const [internalSubTab, setInternalSubTab] = useState<StSetupSubTab>(
@@ -63,6 +70,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
 
   const [internalLines, setInternalLines] = useState<StLine[]>([]);
   const [internalCustomers, setInternalCustomers] = useState<StCustomer[]>([]);
+  const [internalCategories, setInternalCategories] = useState<string[]>([]);
   const [internalLoading, setInternalLoading] = useState<boolean>(!isControlled);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
@@ -71,6 +79,8 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
 
   const lines = isControlled ? externalLines! : internalLines;
   const customers = isControlled ? externalCustomers! : internalCustomers;
+  const categories =
+    externalCategories !== undefined ? externalCategories : internalCategories;
   const isLoading = isControlled ? Boolean(externalLoading) : internalLoading;
 
   const notify = useCallback(
@@ -90,25 +100,41 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     return () => window.clearTimeout(timer);
   }, [feedback]);
 
-  const loadStandaloneData = useCallback(async () => {
-    if (isControlled) return;
+  const loadCategoriesOnly = useCallback(async () => {
+    if (externalCategories !== undefined) return;
     try {
-      const [fetchedLines, fetchedCustomers] = await Promise.all([
-        fetchStLines(),
-        fetchStCustomers(),
-      ]);
+      const list = await fetchStPriceAdjustmentCategories();
+      setInternalCategories(list);
+    } catch {
+      // ignore fallback errors
+    }
+  }, [externalCategories]);
+
+  const loadStandaloneData = useCallback(async () => {
+    if (isControlled) {
+      await loadCategoriesOnly();
+      return;
+    }
+    try {
+      const [fetchedLines, fetchedCustomers, fetchedCategories] =
+        await Promise.all([
+          fetchStLines(),
+          fetchStCustomers(),
+          fetchStPriceAdjustmentCategories(),
+        ]);
       setInternalLines(fetchedLines);
       setInternalCustomers(fetchedCustomers);
+      setInternalCategories(fetchedCategories);
     } catch (err) {
       notify(getFriendlyErrorMessage(err), 'error');
     } finally {
       setInternalLoading(false);
     }
-  }, [isControlled, notify]);
+  }, [isControlled, loadCategoriesOnly, notify]);
 
   useEffect(() => {
-    if (isControlled) return;
     void loadStandaloneData();
+    if (isControlled) return;
 
     return subscribeToSyncDomain('st_work', (event) => {
       if (event.source === 'manual') return;
@@ -116,7 +142,9 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     });
   }, [isControlled, loadStandaloneData]);
 
-  const refreshData = async (changedTable?: 'st_lines' | 'st_customers') => {
+  const refreshData = async (
+    changedTable?: 'st_lines' | 'st_customers' | 'app_settings'
+  ) => {
     if (externalRefresh) {
       await externalRefresh();
     } else {
@@ -170,6 +198,22 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
   const [confirmDeleteCustId, setConfirmDeleteCustId] = useState<string | null>(
     null
   );
+
+  // ==========================================
+  // Hạng mục điều chỉnh đơn giá (`app_settings: st_price_adjustment_categories`)
+  // ==========================================
+  const [newCategoryName, setNewCategoryName] = useState<string>('');
+  const [isAddingCategory, setIsAddingCategory] = useState<boolean>(false);
+  const [editingCategoryIdx, setEditingCategoryIdx] = useState<number | null>(
+    null
+  );
+  const [editCategoryName, setEditCategoryName] = useState<string>('');
+  const [savingCategoryIdx, setSavingCategoryIdx] = useState<number | null>(
+    null
+  );
+  const [confirmDeleteCategoryIdx, setConfirmDeleteCategoryIdx] = useState<
+    number | null
+  >(null);
 
   // Line handlers
   const handleAddLine = async () => {
@@ -285,7 +329,104 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
     }
   };
 
-  const activeCount = setupSubTab === 'lines' ? lines.length : customers.length;
+  // Category handlers
+  const persistCategoryList = async (nextList: string[]) => {
+    const saved = await saveStPriceAdjustmentCategories(nextList);
+    setInternalCategories(saved);
+    onCategoriesChanged?.(saved);
+    const now = Date.now();
+    emitSyncDomain({
+      domain: 'st_work',
+      source: 'manual',
+      events: [
+        {
+          table: 'app_settings',
+          eventType: '*',
+          newRow: null,
+          oldRow: null,
+          receivedAt: now,
+        },
+      ],
+      flushedAt: now,
+    });
+    return saved;
+  };
+
+  const handleAddCategory = async () => {
+    const clean = newCategoryName.trim();
+    if (!clean) {
+      notify('Vui lòng nhập tên Hạng mục thay đổi đơn giá.', 'error');
+      return;
+    }
+    if (categories.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      notify(`Hạng mục "${clean}" đã tồn tại.`, 'error');
+      return;
+    }
+    setIsAddingCategory(true);
+    try {
+      await persistCategoryList([...categories, clean]);
+      setNewCategoryName('');
+      notify(`Đã thêm hạng mục "${clean}".`);
+    } catch (err) {
+      notify(getFriendlyErrorMessage(err), 'error');
+    } finally {
+      setIsAddingCategory(false);
+    }
+  };
+
+  const handleSaveCategory = async (idx: number) => {
+    const clean = editCategoryName.trim();
+    if (!clean) {
+      notify('Tên hạng mục không được để trống.', 'error');
+      return;
+    }
+    if (
+      categories.some(
+        (c, i) => i !== idx && c.toLowerCase() === clean.toLowerCase()
+      )
+    ) {
+      notify(`Hạng mục "${clean}" đã tồn tại.`, 'error');
+      return;
+    }
+    setSavingCategoryIdx(idx);
+    try {
+      const next = categories.map((c, i) => (i === idx ? clean : c));
+      await persistCategoryList(next);
+      setEditingCategoryIdx(null);
+      notify(`Đã cập nhật hạng mục "${clean}".`);
+    } catch (err) {
+      notify(getFriendlyErrorMessage(err), 'error');
+    } finally {
+      setSavingCategoryIdx(null);
+    }
+  };
+
+  const handleDeleteCategory = async (idx: number) => {
+    if (categories.length <= 1) {
+      notify('Phải giữ lại ít nhất 1 hạng mục thay đổi đơn giá.', 'error');
+      setConfirmDeleteCategoryIdx(null);
+      return;
+    }
+    const targetName = categories[idx];
+    setSavingCategoryIdx(idx);
+    try {
+      const next = categories.filter((_, i) => i !== idx);
+      await persistCategoryList(next);
+      setConfirmDeleteCategoryIdx(null);
+      notify(`Đã xóa hạng mục "${targetName}".`);
+    } catch (err) {
+      notify(getFriendlyErrorMessage(err), 'error');
+    } finally {
+      setSavingCategoryIdx(null);
+    }
+  };
+
+  const activeCount =
+    setupSubTab === 'lines'
+      ? lines.length
+      : setupSubTab === 'customers'
+      ? customers.length
+      : categories.length;
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -304,6 +445,12 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
               icon: <Building2 className="w-3.5 h-3.5" />,
               count: customers.length,
             },
+            {
+              id: 'change_categories',
+              label: 'Hạng mục ĐC đơn giá',
+              icon: <Tags className="w-3.5 h-3.5" />,
+              count: categories.length,
+            },
           ]}
           activeId={setupSubTab}
           onChange={setInternalSubTab}
@@ -318,20 +465,28 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
             <span className="w-7 h-7 rounded-lg bg-blue-50 border border-blue-200 text-[#14539E] flex items-center justify-center shrink-0">
               {setupSubTab === 'lines' ? (
                 <Layers className="w-3.5 h-3.5" />
-              ) : (
+              ) : setupSubTab === 'customers' ? (
                 <Building2 className="w-3.5 h-3.5" />
+              ) : (
+                <Tags className="w-3.5 h-3.5" />
               )}
             </span>
             <div className="min-w-0">
               <h3 className="text-xs font-bold text-slate-900 truncate">
                 {setupSubTab === 'lines'
                   ? `Quản lý Line sản xuất ST (${formatNumberVN(lines.length)})`
-                  : `Quản lý Khách hàng ST (${formatNumberVN(customers.length)})`}
+                  : setupSubTab === 'customers'
+                  ? `Quản lý Khách hàng ST (${formatNumberVN(customers.length)})`
+                  : `Hạng mục thay đổi đơn giá ST (${formatNumberVN(
+                      categories.length
+                    )})`}
               </h3>
               <p className="text-[11px] text-slate-500 truncate">
                 {setupSubTab === 'lines'
                   ? 'Đồng bộ trực tiếp với bảng st_lines và dropdown chọn Line tại Danh mục Mã hàng'
-                  : 'Đồng bộ trực tiếp với bảng st_customers và dropdown chọn Khách hàng tại Danh mục Mã hàng'}
+                  : setupSubTab === 'customers'
+                  ? 'Đồng bộ trực tiếp với bảng st_customers và dropdown chọn Khách hàng tại Danh mục Mã hàng'
+                  : 'Đồng bộ trực tiếp với bộ lọc, nhập Excel, thêm/sửa và Báo cáo Điều chỉnh đơn giá (A2+)'}
               </p>
             </div>
           </div>
@@ -385,7 +540,7 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : setupSubTab === 'customers' ? (
             <div className="px-3 py-2 bg-white">
               <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
                 <input
@@ -428,12 +583,55 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
                 </button>
               </div>
             </div>
+          ) : (
+            <div className="px-3 py-2 bg-white">
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+                <input
+                  type="text"
+                  data-testid="st-setup-new-category-input"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddCategory();
+                    }
+                  }}
+                  placeholder="Tên hạng mục thay đổi mới (VD: Thay đổi Jig/Khuôn, Tối ưu thao tác)..."
+                  aria-label="Tên hạng mục thay đổi đơn giá mới"
+                  className="flex-1 min-w-[240px] h-8 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
+                />
+                <button
+                  type="button"
+                  data-testid="st-setup-add-category-btn"
+                  disabled={isAddingCategory}
+                  onClick={() => void handleAddCategory()}
+                  title="Thêm hạng mục thay đổi mới"
+                  className={PRIMARY_ADD_BTN_CLASS}
+                >
+                  {isAddingCategory ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  <span>Thêm hạng mục</span>
+                </button>
+              </div>
+            </div>
           )
         }
         footer={
           <div className="px-3 py-2 bg-slate-50 border-t border-slate-200 text-[11px] font-mono text-slate-600">
-            Tổng {setupSubTab === 'lines' ? 'Line sản xuất' : 'Khách hàng'}:{' '}
-            <strong className="text-[#14539E]">{formatNumberVN(activeCount)}</strong>
+            Tổng{' '}
+            {setupSubTab === 'lines'
+              ? 'Line sản xuất'
+              : setupSubTab === 'customers'
+              ? 'Khách hàng'
+              : 'Hạng mục thay đổi đơn giá'}
+            :{' '}
+            <strong className="text-[#14539E]">
+              {formatNumberVN(activeCount)}
+            </strong>
           </div>
         }
       >
@@ -733,7 +931,149 @@ export const StGeneralSetupTab: React.FC<StGeneralSetupTabProps> = ({
             )}
           </>
         )}
+
+        {/* SECTION 3: HẠNG MỤC THAY ĐỔI ĐƠN GIÁ */}
+        {setupSubTab === 'change_categories' && (
+          <>
+            {categories.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">
+                Chưa có hạng mục nào. Hãy thêm hạng mục mới ở thanh phía trên.
+              </div>
+            ) : (
+              <table
+                data-testid="st-setup-categories-table"
+                className="w-full border-collapse text-left"
+              >
+                <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                  <tr>
+                    <th className="px-2 py-2 w-12 text-center border-r border-slate-200/70">
+                      STT
+                    </th>
+                    <th className="px-3 py-2 border-r border-slate-200/70">
+                      Tên hạng mục thay đổi đơn giá
+                    </th>
+                    <th className="px-3 py-2 w-28 text-center">Hành động</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-xs">
+                  {categories.map((cat, idx) => {
+                    const isEditing = editingCategoryIdx === idx;
+                    const isBusy = savingCategoryIdx === idx;
+                    return (
+                      <tr
+                        key={`${idx}-${cat}`}
+                        data-testid={`st-setup-category-row-${idx}`}
+                        className="hover:bg-blue-50/30"
+                      >
+                        <td className="px-2 py-2 text-center font-mono text-[11px] text-slate-500 tabular-nums border-r border-slate-100">
+                          {formatNumberVN(idx + 1)}
+                        </td>
+                        <td className="px-3 py-1.5 border-r border-slate-100 font-semibold text-slate-900">
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              data-testid="st-setup-edit-category-input"
+                              value={editCategoryName}
+                              onChange={(e) =>
+                                setEditCategoryName(e.target.value)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleSaveCategory(idx);
+                                }
+                              }}
+                              aria-label="Sửa tên hạng mục"
+                              className="w-full h-7 px-2 text-xs border border-[#14539E] rounded bg-white"
+                            />
+                          ) : (
+                            cat
+                          )}
+                        </td>
+                        <td className="px-3 py-1.5 text-center">
+                          <div className="inline-flex items-center justify-center gap-1.5">
+                            {isEditing ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid="st-setup-save-category-btn"
+                                  disabled={isBusy}
+                                  onClick={() => void handleSaveCategory(idx)}
+                                  aria-label={`Lưu hạng mục ${cat}`}
+                                  className="w-7 h-7 rounded-md bg-emerald-600 text-white inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingCategoryIdx(null)}
+                                  aria-label="Hủy sửa hạng mục"
+                                  className="w-7 h-7 rounded-md border border-slate-300 text-slate-600 inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            ) : confirmDeleteCategoryIdx === idx ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid="st-setup-confirm-delete-category-btn"
+                                  disabled={isBusy}
+                                  onClick={() => void handleDeleteCategory(idx)}
+                                  className="h-7 px-2 rounded-md bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  Xóa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDeleteCategoryIdx(null)
+                                  }
+                                  className="h-7 px-2 rounded-md border border-slate-300 text-slate-600 text-[11px] cursor-pointer"
+                                >
+                                  Hủy
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid={`st-setup-edit-category-btn-${idx}`}
+                                  onClick={() => {
+                                    setEditingCategoryIdx(idx);
+                                    setEditCategoryName(cat);
+                                    setConfirmDeleteCategoryIdx(null);
+                                  }}
+                                  aria-label={`Sửa hạng mục ${cat}`}
+                                  className="w-7 h-7 rounded-md border border-slate-200 text-slate-600 hover:border-[#14539E] hover:text-[#14539E] inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`st-setup-delete-category-btn-${idx}`}
+                                  onClick={() =>
+                                    setConfirmDeleteCategoryIdx(idx)
+                                  }
+                                  aria-label={`Xóa hạng mục ${cat}`}
+                                  className="w-7 h-7 rounded-md border border-red-200 text-red-500 hover:bg-red-50 inline-flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
       </DataTableCardShell>
     </div>
   );
 };
+

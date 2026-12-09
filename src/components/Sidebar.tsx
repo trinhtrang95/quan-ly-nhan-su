@@ -23,6 +23,7 @@ import {
   Building2,
   ShieldCheck,
   Palette,
+  ArrowLeftRight,
 } from 'lucide-react';
 import {
   ActiveModule as BaseActiveModule,
@@ -56,6 +57,7 @@ export type StWorkChildMenuId =
   | 'st_overview'
   | 'st_products_catalog'
   | 'st_new_products'
+  | 'st_price_adjustments'
   | 'st_change_requests'
   | 'st_customer_quotes'
   | 'st_reports';
@@ -101,6 +103,7 @@ export const CHILD_RESOURCE_MAP: Record<NavChildMenuId, string> = {
   st_overview: 'st.overview',
   st_products_catalog: 'st.products',
   st_new_products: 'st.new_products',
+  st_price_adjustments: 'st.price_adjustments',
   st_change_requests: 'st.requests',
   st_customer_quotes: 'st.quotes',
   st_reports: 'st.reports',
@@ -212,6 +215,14 @@ export const NAVIGATION_DATA: NavParentItem[] = [
         path: '/st-don-gia-moi',
         icon: PackageCheck,
         testId: 'sidebar-subnav-st-new-products',
+      },
+      {
+        id: 'st_price_adjustments',
+        label: 'Điều chỉnh đơn giá',
+        shortLabel: 'Điều chỉnh',
+        path: '/st-dieu-chinh-don-gia',
+        icon: ArrowLeftRight,
+        testId: 'sidebar-subnav-st-price-adjustments',
       },
       {
         id: 'st_change_requests',
@@ -451,6 +462,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return activeModule === 'st_work' && stWorkSubTab === 'products_catalog';
       case 'st_new_products':
         return activeModule === 'st_work' && stWorkSubTab === 'new_products';
+      case 'st_price_adjustments':
+        return activeModule === 'st_work' && stWorkSubTab === 'price_adjustments';
       case 'st_change_requests':
         return activeModule === 'st_work' && stWorkSubTab === 'change_requests';
       case 'st_customer_quotes':
@@ -516,6 +529,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       case 'st_new_products':
         onSelectModule('st_work');
         onSelectStWorkSubTab?.('new_products');
+        break;
+      case 'st_price_adjustments':
+        onSelectModule('st_work');
+        onSelectStWorkSubTab?.('price_adjustments');
         break;
       case 'st_change_requests':
         onSelectModule('st_work');

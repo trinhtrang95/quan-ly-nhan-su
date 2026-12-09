@@ -39,6 +39,28 @@ import {
   ST_PRODUCT_IMPORT_BATCH_SIZE,
   StImportDuplicateMode,
 } from '../utils/stProductImportLogic';
+import {
+  computePriceChangeRatePercent,
+  deleteLocalStPriceAdjustment,
+  getAdjustmentYearMonth,
+  getDefaultPriceAdjustmentCategories,
+  normalizeAdjustmentVersion,
+  normalizeExactProductCode,
+  normalizeProductCodeForLookup,
+  normalizeStPriceAdjustmentCategory,
+  normalizeStPriceAdjustmentRow,
+  readLocalPriceAdjustmentCategories,
+  readLocalStPriceAdjustments,
+  roundAdjustmentPrice,
+  roundAdjustmentRate,
+  sanitizePriceAdjustmentCategories,
+  sortStPriceAdjustmentsDesc,
+  StPriceAdjustment,
+  upsertLocalStPriceAdjustment,
+  writeLocalPriceAdjustmentCategories,
+} from '../utils/stPriceAdjustmentsLogic';
+
+export type { StPriceAdjustment };
 
 export {
   getOvertimeSupabaseClient,
@@ -63,6 +85,8 @@ export interface StWorkSnapshot {
   changeRequests: StChangeRequest[];
   customerQuotes: StCustomerQuote[];
   stVerifications: StVerification[];
+  priceAdjustments: StPriceAdjustment[];
+  priceAdjustmentCategories: string[];
 }
 
 export const ST_WORK_TABLES = [
@@ -70,6 +94,7 @@ export const ST_WORK_TABLES = [
   'st_customers',
   'st_products',
   'st_new_product_status',
+  'st_price_adjustments',
   'st_change_requests',
   'st_customer_quotes',
   'st_verification',
@@ -175,6 +200,8 @@ export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
     changeRequests,
     customerQuotes,
     stVerifications,
+    priceAdjustments,
+    priceAdjustmentCategories,
   ] = await Promise.all([
     fetchStLines(),
     fetchStCustomers(),
@@ -183,6 +210,10 @@ export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
     fetchStChangeRequests(),
     fetchStCustomerQuotes(),
     fetchStVerifications(),
+    fetchStPriceAdjustments().catch(() => readLocalStPriceAdjustments()),
+    fetchStPriceAdjustmentCategories().catch(() =>
+      readLocalPriceAdjustmentCategories()
+    ),
   ]);
 
   let syncedStatuses = newProductStatuses;
@@ -206,6 +237,8 @@ export async function fetchAllStWorkData(): Promise<StWorkSnapshot> {
     changeRequests,
     customerQuotes,
     stVerifications,
+    priceAdjustments,
+    priceAdjustmentCategories,
   };
 }
 
@@ -2958,7 +2991,523 @@ export async function saveStVerificationForProduct(
 }
 
 // ==========================================
-// 7. REALTIME SUBSCRIPTION ACROSS ALL 7 TABLES
+// 6B. ST PRICE ADJUSTMENTS (`st_price_adjustments`)
+// ==========================================
+
+export const SUPABASE_ST_PRICE_ADJUSTMENTS_SQL = `CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS public.st_price_adjustments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  report_month int NOT NULL CHECK (report_month BETWEEN 1 AND 12),
+  report_year int NOT NULL CHECK (report_year >= 2000),
+  line text DEFAULT '',
+  customer text DEFAULT '',
+  product_name text DEFAULT '',
+  product_code text NOT NULL,
+  spec text DEFAULT '',
+  version text NOT NULL,
+  version_num int NOT NULL CHECK (version_num >= 2),
+  change_category text DEFAULT 'Khác',
+  change_content text DEFAULT '',
+  applied_date date NOT NULL,
+  old_price numeric(18, 4) NOT NULL DEFAULT 0,
+  new_price numeric(18, 4) NOT NULL DEFAULT 0,
+  change_rate numeric(10, 4) NOT NULL DEFAULT 0,
+  registered_by text DEFAULT NULL,
+  confirmed_date date DEFAULT NULL,
+  confirmed_by text DEFAULT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_st_price_adj_code_version
+  ON public.st_price_adjustments (product_code, version);
+
+CREATE INDEX IF NOT EXISTS idx_st_price_adj_year_month
+  ON public.st_price_adjustments (report_year, report_month);
+
+CREATE INDEX IF NOT EXISTS idx_st_price_adj_code_ver_num
+  ON public.st_price_adjustments (product_code, version_num DESC, applied_date DESC);
+
+ALTER TABLE public.st_price_adjustments ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow public full access on st_price_adjustments"
+  ON public.st_price_adjustments;
+
+CREATE POLICY "Allow public full access on st_price_adjustments"
+  ON public.st_price_adjustments
+  FOR ALL
+  TO public
+  USING (true)
+  WITH CHECK (true);
+
+ALTER TABLE public.st_price_adjustments REPLICA IDENTITY FULL;`;
+
+function isPriceAdjustmentsFallbackError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const lower = msg.toLowerCase();
+  return (
+    msg.includes('PGRST205') ||
+    msg.includes('42P01') ||
+    msg.includes('Supabase REST (404)') ||
+    lower.includes('could not find the table') ||
+    (lower.includes('relation') && lower.includes('does not exist')) ||
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('aborterror') ||
+    lower.includes('not configured')
+  );
+}
+
+export interface UpsertStPriceAdjustmentInput {
+  id?: string | null;
+  line?: string | null;
+  customer?: string | null;
+  product_name?: string | null;
+  product_code: string;
+  spec?: string | null;
+  version: string;
+  change_category?: string | null;
+  change_content?: string | null;
+  applied_date: string;
+  old_price: number;
+  new_price: number;
+  registered_by?: string | null;
+  confirmed_date?: string | null;
+  confirmed_by?: string | null;
+}
+
+export async function fetchStPriceAdjustments(
+  year?: number
+): Promise<StPriceAdjustment[]> {
+  const hasYear = typeof year === 'number' && Number.isFinite(year);
+  const yearNum = hasYear ? Math.trunc(year as number) : null;
+
+  try {
+    const query =
+      yearNum !== null
+        ? `st_price_adjustments?select=*&report_year=eq.${yearNum}&order=applied_date.desc,version_num.desc`
+        : 'st_price_adjustments?select=*&order=applied_date.desc,version_num.desc';
+    const rows = await fetchAllPaginatedRows(query);
+    return sortStPriceAdjustmentsDesc(rows.map(normalizeStPriceAdjustmentRow));
+  } catch (err) {
+    if (isPriceAdjustmentsFallbackError(err)) {
+      const localRows = readLocalStPriceAdjustments();
+      return yearNum !== null
+        ? localRows.filter((r) => r.report_year === yearNum)
+        : localRows;
+    }
+    throw err;
+  }
+}
+
+export async function fetchPriceHistoryByProductCode(
+  productCode: string
+): Promise<StPriceAdjustment[]> {
+  const cleanExact = normalizeExactProductCode(productCode);
+  const cleanBase = normalizeProductCodeForLookup(productCode);
+  if (!cleanExact && !cleanBase) return [];
+
+  const matchesProduct = (row: StPriceAdjustment): boolean => {
+    const rowExact = normalizeExactProductCode(row.product_code);
+    const rowBase = normalizeProductCodeForLookup(row.product_code);
+    return (
+      (Boolean(cleanExact) && rowExact === cleanExact) ||
+      (Boolean(cleanBase) && rowBase === cleanBase)
+    );
+  };
+
+  const sortAsc = (list: StPriceAdjustment[]): StPriceAdjustment[] =>
+    list.slice().sort((a, b) => {
+      if (a.version_num !== b.version_num) {
+        return a.version_num - b.version_num;
+      }
+      return a.applied_date.localeCompare(b.applied_date);
+    });
+
+  try {
+    const filterExpr =
+      cleanBase && cleanBase !== cleanExact
+        ? `or=(product_code.eq.${encodeURIComponent(
+            cleanExact
+          )},product_code.ilike.${encodeURIComponent(`${cleanBase}%`)})`
+        : `product_code=eq.${encodeURIComponent(cleanExact)}`;
+    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+      `st_price_adjustments?select=*&${filterExpr}&order=version_num.asc,applied_date.asc`
+    );
+    const normalized = Array.isArray(rows)
+      ? rows.map(normalizeStPriceAdjustmentRow).filter(matchesProduct)
+      : [];
+    return sortAsc(normalized);
+  } catch (err) {
+    if (isPriceAdjustmentsFallbackError(err)) {
+      return sortAsc(readLocalStPriceAdjustments().filter(matchesProduct));
+    }
+    throw err;
+  }
+}
+
+export async function upsertStPriceAdjustment(
+  payload: UpsertStPriceAdjustmentInput
+): Promise<StPriceAdjustment> {
+  const productCode = normalizeExactProductCode(payload.product_code);
+  if (!productCode) {
+    throw new Error('Vui lòng chọn hoặc nhập Mã hàng.');
+  }
+
+  const { version, versionNum } = normalizeAdjustmentVersion(payload.version);
+  if (!version || versionNum < 2) {
+    throw new Error(
+      'Phiên bản điều chỉnh phải từ A2 trở lên (ví dụ: A2, A3, A4...).'
+    );
+  }
+
+  const appliedDate = toIsoDateOnly(payload.applied_date);
+  if (!appliedDate) {
+    throw new Error('Vui lòng chọn Ngày áp dụng hợp lệ.');
+  }
+
+  const ym = getAdjustmentYearMonth(appliedDate);
+  if (!ym) {
+    throw new Error('Ngày áp dụng không hợp lệ.');
+  }
+
+  const oldPrice = roundAdjustmentPrice(Number(payload.old_price ?? 0));
+  const newPrice = roundAdjustmentPrice(Number(payload.new_price ?? 0));
+  if (!Number.isFinite(oldPrice) || oldPrice < 0) {
+    throw new Error('Đơn giá cũ phải là số hợp lệ (>= 0).');
+  }
+  if (!Number.isFinite(newPrice) || newPrice <= 0) {
+    throw new Error('Đơn giá mới phải là số lớn hơn 0.');
+  }
+
+  const changeRate = roundAdjustmentRate(
+    computePriceChangeRatePercent(oldPrice, newPrice)
+  );
+  const nowIso = new Date().toISOString();
+
+  const dbPayload = {
+    report_month: ym.month,
+    report_year: ym.year,
+    line: (payload.line || '').trim(),
+    customer: (payload.customer || '').trim(),
+    product_name: (payload.product_name || '').trim(),
+    product_code: productCode,
+    spec: (payload.spec || '').trim(),
+    version,
+    version_num: versionNum,
+    change_category: normalizeStPriceAdjustmentCategory(
+      payload.change_category
+    ),
+    change_content: (payload.change_content || '').trim(),
+    applied_date: appliedDate,
+    old_price: oldPrice,
+    new_price: newPrice,
+    change_rate: changeRate,
+    registered_by: payload.registered_by?.trim() || null,
+    confirmed_date: toIsoDateOnly(payload.confirmed_date ?? null),
+    confirmed_by: payload.confirmed_by?.trim() || null,
+    updated_at: nowIso,
+  };
+
+  const targetId = (payload.id || '').trim();
+  const buildLocalCandidate = (): StPriceAdjustment => ({
+    id: targetId,
+    ...dbPayload,
+    created_at: nowIso,
+  });
+
+  if (targetId && targetId.startsWith('local-')) {
+    return upsertLocalStPriceAdjustment(buildLocalCandidate(), {
+      matchById: true,
+    });
+  }
+
+  try {
+    if (targetId) {
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        `st_price_adjustments?id=eq.${encodeURIComponent(targetId)}&select=*`,
+        {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify(dbPayload),
+        }
+      );
+      if (Array.isArray(rows) && rows[0]) {
+        return normalizeStPriceAdjustmentRow(rows[0]);
+      }
+      throw new Error('Không tìm thấy bản ghi điều chỉnh đơn giá cần cập nhật.');
+    }
+
+    try {
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        'st_price_adjustments?on_conflict=product_code,version&select=*',
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'resolution=merge-duplicates,return=representation',
+          },
+          body: JSON.stringify(dbPayload),
+        }
+      );
+      if (Array.isArray(rows) && rows[0]) {
+        return normalizeStPriceAdjustmentRow(rows[0]);
+      }
+    } catch (upsertErr) {
+      if (!isOnConflictConstraintError(upsertErr)) {
+        throw upsertErr;
+      }
+
+      // Fallback nếu UNIQUE index chưa bật trên bảng
+      const existingRows = await overtimeSupabase.request<
+        Record<string, unknown>[]
+      >(
+        `st_price_adjustments?product_code=eq.${encodeURIComponent(
+          productCode
+        )}&version=eq.${encodeURIComponent(version)}&select=id&limit=1`
+      );
+      const existingId =
+        Array.isArray(existingRows) && existingRows[0]?.id
+          ? String(existingRows[0].id)
+          : '';
+      if (existingId) {
+        const patched = await overtimeSupabase.request<
+          Record<string, unknown>[]
+        >(
+          `st_price_adjustments?id=eq.${encodeURIComponent(existingId)}&select=*`,
+          {
+            method: 'PATCH',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(dbPayload),
+          }
+        );
+        if (Array.isArray(patched) && patched[0]) {
+          return normalizeStPriceAdjustmentRow(patched[0]);
+        }
+      } else {
+        const inserted = await overtimeSupabase.request<
+          Record<string, unknown>[]
+        >('st_price_adjustments?select=*', {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify(dbPayload),
+        });
+        if (Array.isArray(inserted) && inserted[0]) {
+          return normalizeStPriceAdjustmentRow(inserted[0]);
+        }
+      }
+    }
+
+    throw new Error(
+      'Supabase không trả về bản ghi điều chỉnh đơn giá sau khi lưu.'
+    );
+  } catch (err) {
+    if (isUniqueViolationError(err)) {
+      throw new Error(
+        `Mã hàng ${productCode} đã tồn tại phiên bản ${version}. Vui lòng chọn mã phiên bản khác.`
+      );
+    }
+    if (isPriceAdjustmentsFallbackError(err)) {
+      return upsertLocalStPriceAdjustment(buildLocalCandidate(), {
+        matchById: Boolean(targetId),
+      });
+    }
+    throw err;
+  }
+}
+
+export async function deleteStPriceAdjustment(id: string): Promise<void> {
+  const cleanId = (id || '').trim();
+  if (!cleanId) {
+    throw new Error('Thiếu mã bản ghi (id) để xóa điều chỉnh đơn giá.');
+  }
+
+  deleteLocalStPriceAdjustment(cleanId);
+  if (cleanId.startsWith('local-')) {
+    return;
+  }
+
+  try {
+    await overtimeSupabase.request<void>(
+      `st_price_adjustments?id=eq.${encodeURIComponent(cleanId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  } catch (err) {
+    if (isPriceAdjustmentsFallbackError(err)) {
+      return;
+    }
+    throw err;
+  }
+}
+
+export async function batchUpsertStPriceAdjustments(
+  items: ReadonlyArray<UpsertStPriceAdjustmentInput>
+): Promise<StPriceAdjustment[]> {
+  if (items.length === 0) return [];
+
+  const nowIso = new Date().toISOString();
+  const dedupedByKey = new Map<string, ReturnType<typeof buildDbPayload>>();
+
+  function buildDbPayload(item: UpsertStPriceAdjustmentInput) {
+    const productCode = normalizeExactProductCode(item.product_code);
+    if (!productCode) {
+      throw new Error('Thiếu Mã hàng trong dữ liệu điều chỉnh đơn giá.');
+    }
+    const { version, versionNum } = normalizeAdjustmentVersion(item.version);
+    if (!version || versionNum < 2) {
+      throw new Error(
+        `Phiên bản không hợp lệ cho mã ${productCode} (yêu cầu A2+).`
+      );
+    }
+    const appliedDate = toIsoDateOnly(item.applied_date);
+    if (!appliedDate) {
+      throw new Error(
+        `Ngày áp dụng không hợp lệ cho mã ${productCode} (${version}).`
+      );
+    }
+    const ym = getAdjustmentYearMonth(appliedDate);
+    if (!ym) {
+      throw new Error(`Ngày áp dụng không hợp lệ cho mã ${productCode}.`);
+    }
+    const oldPrice = roundAdjustmentPrice(Number(item.old_price ?? 0));
+    const newPrice = roundAdjustmentPrice(Number(item.new_price ?? 0));
+    const changeRate = roundAdjustmentRate(
+      computePriceChangeRatePercent(oldPrice, newPrice)
+    );
+
+    return {
+      report_month: ym.month,
+      report_year: ym.year,
+      line: (item.line || '').trim(),
+      customer: (item.customer || '').trim(),
+      product_name: (item.product_name || '').trim(),
+      product_code: productCode,
+      spec: (item.spec || '').trim(),
+      version,
+      version_num: versionNum,
+      change_category: normalizeStPriceAdjustmentCategory(item.change_category),
+      change_content: (item.change_content || '').trim(),
+      applied_date: appliedDate,
+      old_price: oldPrice,
+      new_price: newPrice,
+      change_rate: changeRate,
+      registered_by: item.registered_by?.trim() || null,
+      confirmed_date: toIsoDateOnly(item.confirmed_date ?? null),
+      confirmed_by: item.confirmed_by?.trim() || null,
+      updated_at: nowIso,
+    };
+  }
+
+  for (const item of items) {
+    const built = buildDbPayload(item);
+    dedupedByKey.set(`${built.product_code}::${built.version}`, built);
+  }
+
+  const payloads = Array.from(dedupedByKey.values());
+  const savedAll: StPriceAdjustment[] = [];
+
+  try {
+    for (const chunk of chunkArray(payloads, 100)) {
+      try {
+        const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+          'st_price_adjustments?on_conflict=product_code,version&select=*',
+          {
+            method: 'POST',
+            headers: {
+              Prefer: 'resolution=merge-duplicates,return=representation',
+            },
+            body: JSON.stringify(chunk),
+          }
+        );
+        if (Array.isArray(rows)) {
+          savedAll.push(...rows.map(normalizeStPriceAdjustmentRow));
+        }
+      } catch (chunkErr) {
+        if (!isOnConflictConstraintError(chunkErr)) {
+          throw chunkErr;
+        }
+        for (const row of chunk) {
+          const singleSaved = await upsertStPriceAdjustment(row);
+          savedAll.push(singleSaved);
+        }
+      }
+    }
+    return sortStPriceAdjustmentsDesc(savedAll);
+  } catch (err) {
+    if (isPriceAdjustmentsFallbackError(err)) {
+      const savedLocal: StPriceAdjustment[] = payloads.map((p) =>
+        upsertLocalStPriceAdjustment({
+          id: '',
+          ...p,
+          created_at: nowIso,
+        })
+      );
+      return sortStPriceAdjustmentsDesc(savedLocal);
+    }
+    throw err;
+  }
+}
+
+const ST_PRICE_ADJUSTMENT_CATEGORIES_SETTING_KEY =
+  'st_price_adjustment_categories';
+
+export async function fetchStPriceAdjustmentCategories(): Promise<string[]> {
+  try {
+    const rows = await overtimeSupabase.request<
+      Array<{ setting_value?: unknown }>
+    >(
+      `app_settings?setting_key=eq.${encodeURIComponent(
+        ST_PRICE_ADJUSTMENT_CATEGORIES_SETTING_KEY
+      )}&select=setting_value&limit=1`
+    );
+    if (Array.isArray(rows) && rows[0]?.setting_value !== undefined) {
+      const val = rows[0].setting_value;
+      const parsed =
+        typeof val === 'string'
+          ? JSON.parse(val)
+          : Array.isArray(val)
+          ? val
+          : (val as Record<string, unknown>)?.categories ?? val;
+      const list = sanitizePriceAdjustmentCategories(parsed);
+      writeLocalPriceAdjustmentCategories(list);
+      return list;
+    }
+  } catch {
+    // Fallback cleanly to localStorage / default categories
+  }
+  const local = readLocalPriceAdjustmentCategories();
+  return local.length > 0 ? local : getDefaultPriceAdjustmentCategories();
+}
+
+export async function saveStPriceAdjustmentCategories(
+  categories: ReadonlyArray<string>
+): Promise<string[]> {
+  const sanitized = writeLocalPriceAdjustmentCategories(categories);
+  try {
+    await overtimeSupabase.request<unknown>(
+      'app_settings?on_conflict=setting_key',
+      {
+        method: 'POST',
+        headers: {
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          setting_key: ST_PRICE_ADJUSTMENT_CATEGORIES_SETTING_KEY,
+          setting_value: sanitized,
+          updated_at: new Date().toISOString(),
+        }),
+      }
+    );
+  } catch {
+    // Non-fatal: localStorage already updated for current browser session
+  }
+  return sanitized;
+}
+
+// ==========================================
+// 7. REALTIME SUBSCRIPTION ACROSS ALL TABLES
 // ==========================================
 
 export function subscribeToStWorkRealtime(

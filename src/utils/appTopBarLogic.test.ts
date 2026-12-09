@@ -101,6 +101,10 @@ test('getBreadcrumbForState maps every top-level module and ST sub-tab to Trang 
     parent: 'Trang chủ',
     current: 'Đơn giá mới',
   });
+  assert.deepEqual(getBreadcrumbForState('st_work', 'price_adjustments'), {
+    parent: 'Trang chủ',
+    current: 'Điều chỉnh đơn giá',
+  });
   assert.deepEqual(getBreadcrumbForState('st_work', 'change_requests'), {
     parent: 'Trang chủ',
     current: 'Phiếu yêu cầu',
@@ -160,7 +164,11 @@ test('getBreadcrumbNavigation returns parent target and sibling tabs', () => {
     module: 'st_work',
     stWorkSubTab: 'overview',
   });
-  assert.equal(stNav.siblings.length, 6);
+  assert.equal(stNav.siblings.length, 7);
+  assert.equal(
+    stNav.siblings.some((s) => s.stWorkSubTab === 'price_adjustments'),
+    true
+  );
   assert.equal(
     stNav.siblings.find((s) => s.isActive)?.stWorkSubTab,
     'products_catalog'
