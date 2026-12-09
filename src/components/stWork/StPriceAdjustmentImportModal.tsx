@@ -30,7 +30,6 @@ import {
   analyzePriceAdjustmentImportWorkbooks,
   buildSmartMergedAdjustmentUpsertInputs,
   extractDetailedImportErrorMessage,
-  getCurrentLocalWeekRange,
   PriceAdjustmentImportAnalysisResult,
   PriceAdjustmentImportDedupeMode,
   PriceAdjustmentPreviewItem,
@@ -59,7 +58,6 @@ export const StPriceAdjustmentImportModal: React.FC<
   onClose,
   onImportSuccess,
 }) => {
-  const defaultWeek = useMemo(() => getCurrentLocalWeekRange(), []);
   const categoryOptions = useMemo(
     () =>
       categories.length > 0
@@ -69,8 +67,8 @@ export const StPriceAdjustmentImportModal: React.FC<
   );
 
   const [step, setStep] = useState<1 | 2>(1);
-  const [fromDate, setFromDate] = useState<string>(defaultWeek.fromDate);
-  const [toDate, setToDate] = useState<string>(defaultWeek.toDate);
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
   const [dedupeMode, setDedupeMode] =
     useState<PriceAdjustmentImportDedupeMode>('per_version');
 
@@ -92,10 +90,9 @@ export const StPriceAdjustmentImportModal: React.FC<
 
   useEffect(() => {
     if (!isOpen) return;
-    const wk = getCurrentLocalWeekRange();
     setStep(1);
-    setFromDate(wk.fromDate);
-    setToDate(wk.toDate);
+    setFromDate('');
+    setToDate('');
     setDedupeMode('per_version');
     setFile1(null);
     setFile2(null);
@@ -152,11 +149,9 @@ export const StPriceAdjustmentImportModal: React.FC<
 
   const handleAnalyze = async () => {
     setErrorMessage(null);
-    if (!fromDate || !toDate) {
-      setErrorMessage('Vui lòng chọn đầy đủ khoảng thời gian Từ ngày – Đến ngày.');
-      return;
-    }
-    if (fromDate > toDate) {
+    const cleanFrom = fromDate.trim();
+    const cleanTo = toDate.trim();
+    if (cleanFrom && cleanTo && cleanFrom > cleanTo) {
       setErrorMessage('Từ ngày không được lớn hơn Đến ngày.');
       return;
     }
@@ -176,8 +171,8 @@ export const StPriceAdjustmentImportModal: React.FC<
       const result = analyzePriceAdjustmentImportWorkbooks({
         file1Buffer: buf1,
         file2Buffer: buf2,
-        fromDate,
-        toDate,
+        fromDate: cleanFrom,
+        toDate: cleanTo,
         dedupeMode,
         products,
         newProductStatuses,
@@ -274,7 +269,7 @@ export const StPriceAdjustmentImportModal: React.FC<
           ...item,
           oldPrice: safeOld,
           changeRate: nextRate,
-          missingOldPrice: safeOld <= 0 && item.oldPriceSourceLabel === 'Chưa có đơn giá cũ',
+          missingOldPrice: safeOld <= 0,
         };
       })
     );
@@ -342,7 +337,7 @@ export const StPriceAdjustmentImportModal: React.FC<
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
                 {step === 1
-                  ? 'Bước 1/2: Chọn kỳ ngày áp dụng và tải File 1, File 2 hoặc cả 2 file Excel để phân tích trên trình duyệt'
+                  ? 'Bước 1/2: Tải File 1, File 2 hoặc cả 2 file Excel để phân tích toàn bộ phiên bản A2+ (lọc ngày tùy chọn)'
                   : 'Bước 2/2: Xem trước kết quả tính toán, gán hạng mục thay đổi & bổ sung đơn giá cũ còn thiếu trước khi lưu'}
               </p>
             </div>
@@ -381,31 +376,42 @@ export const StPriceAdjustmentImportModal: React.FC<
           </div>
         </div>
 
+        {/* Pinned error alert so Supabase / validation errors are always visible */}
+        {errorMessage && (
+          <div
+            role="alert"
+            data-testid="st-pa-import-error"
+            className="mx-5 mt-3 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-start justify-between gap-2 shrink-0"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="break-words">{errorMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorMessage(null)}
+              aria-label="Ẩn thông báo lỗi"
+              className="text-rose-500 hover:text-rose-800 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4">
-          {errorMessage && (
-            <div
-              role="alert"
-              data-testid="st-pa-import-error"
-              className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2"
-            >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
           {step === 1 ? (
             <div className="space-y-4">
-              {/* Kỳ lọc Từ ngày - Đến ngày */}
+              {/* Kỳ lọc Từ ngày - Đến ngày (Để trống mặc định để lấy 100% A2+) */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-xs font-bold text-slate-800 uppercase tracking-tight">
-                      Khoảng thời gian áp dụng (Mặc định tuần hiện tại)
+                      Lọc khoảng thời gian áp dụng (Tùy chọn)
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Chỉ lấy các phiên bản từ <strong className="font-mono">A2</strong> trở lên có{' '}
-                      <strong>Ngày bắt đầu áp dụng</strong> nằm trong khoảng ngày này.
+                      Để trống cả 2 ô để đọc <strong>100% toàn bộ</strong> các dòng từ phiên bản{' '}
+                      <strong className="font-mono">A2</strong> trở lên trong file Excel. Chỉ lọc khi bạn chủ động chọn ngày.
                     </p>
                   </div>
 
@@ -443,6 +449,19 @@ export const StPriceAdjustmentImportModal: React.FC<
                         className="h-8 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E]"
                       />
                     </div>
+                    {(fromDate || toDate) && (
+                      <button
+                        type="button"
+                        data-testid="st-pa-import-clear-dates-btn"
+                        onClick={() => {
+                          setFromDate('');
+                          setToDate('');
+                        }}
+                        className="h-8 px-2.5 text-[11px] font-semibold text-slate-600 hover:text-rose-600 bg-white border border-slate-300 hover:border-rose-200 rounded-lg cursor-pointer"
+                      >
+                        Xóa lọc ngày
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -691,10 +710,16 @@ export const StPriceAdjustmentImportModal: React.FC<
 
                 {analysisResult && (
                   <span className="text-[11px] text-slate-500 font-mono">
-                    Lọc từ {formatAdjustmentDateVN(fromDate)} –{' '}
-                    {formatAdjustmentDateVN(toDate)} (bỏ{' '}
-                    {formatNumberVN(analysisResult.summary.skippedA1Count)} A1,{' '}
-                    {formatNumberVN(analysisResult.summary.outOfRangeCount)} ngoài kỳ)
+                    {fromDate || toDate
+                      ? `Lọc ${
+                          fromDate ? `từ ${formatAdjustmentDateVN(fromDate)}` : 'đến'
+                        }${toDate ? ` – ${formatAdjustmentDateVN(toDate)}` : ' trở đi'}`
+                      : 'Đọc 100% A2+ (không lọc ngày)'}{' '}
+                    (bỏ {formatNumberVN(analysisResult.summary.skippedA1Count)} A1
+                    {analysisResult.summary.outOfRangeCount > 0
+                      ? `, ${formatNumberVN(analysisResult.summary.outOfRangeCount)} ngoài kỳ`
+                      : ''}
+                    )
                   </span>
                 )}
               </div>
@@ -752,12 +777,14 @@ export const StPriceAdjustmentImportModal: React.FC<
                   className="p-10 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 text-center space-y-2"
                 >
                   <div className="text-xs font-bold text-slate-800">
-                    Không tìm thấy bản ghi A2+ nào trong khoảng ngày{' '}
-                    {formatAdjustmentDateVN(fromDate)} –{' '}
-                    {formatAdjustmentDateVN(toDate)}
+                    {fromDate || toDate
+                      ? `Không tìm thấy bản ghi A2+ nào trong khoảng ngày ${
+                          fromDate ? formatAdjustmentDateVN(fromDate) : '...'
+                        } – ${toDate ? formatAdjustmentDateVN(toDate) : '...'}`
+                      : 'Không tìm thấy bản ghi phiên bản A2 trở lên nào trong file Excel'}
                   </div>
                   <p className="text-xs text-slate-500">
-                    Hãy quay lại Bước 1 để điều chỉnh lại khoảng ngày hoặc kiểm tra lại file Excel đã tải lên.
+                    Hãy quay lại Bước 1 để xóa/điều chỉnh lọc ngày hoặc kiểm tra lại file Excel đã tải lên.
                   </p>
                 </div>
               ) : (

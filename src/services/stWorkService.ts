@@ -3155,7 +3155,7 @@ export async function fetchPriceHistoryByProductCode(
 
 export async function upsertStPriceAdjustment(
   payload: UpsertStPriceAdjustmentInput,
-  options?: { allowPendingPrice?: boolean }
+  options?: { allowPendingPrice?: boolean; skipLocalFallback?: boolean }
 ): Promise<StPriceAdjustment> {
   const rawOld = Number(payload.old_price ?? 0);
   const rawNew = Number(payload.new_price ?? 0);
@@ -3185,7 +3185,7 @@ export async function upsertStPriceAdjustment(
     created_at: nowIso,
   });
 
-  if (targetId && targetId.startsWith('local-')) {
+  if (targetId && targetId.startsWith('local-') && !options?.skipLocalFallback) {
     return upsertLocalStPriceAdjustment(buildLocalCandidate(), {
       matchById: true,
     });
@@ -3275,7 +3275,7 @@ export async function upsertStPriceAdjustment(
         `Mã hàng ${productCode} đã tồn tại phiên bản ${version}. Vui lòng chọn mã phiên bản khác.`
       );
     }
-    if (isPriceAdjustmentsFallbackError(err)) {
+    if (!options?.skipLocalFallback && isPriceAdjustmentsFallbackError(err)) {
       return upsertLocalStPriceAdjustment(buildLocalCandidate(), {
         matchById: Boolean(targetId),
       });
@@ -3317,36 +3317,23 @@ async function fetchExistingPriceAdjustmentsByCodes(
   const uniqueCodes = Array.from(new Set(productCodes.filter(Boolean)));
   if (uniqueCodes.length === 0) return byKey;
 
-  try {
-    for (const codeChunk of chunkArray(uniqueCodes, 40)) {
-      const inList = codeChunk
-        .map((c) => `"${c.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
-        .join(',');
-      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-        `st_price_adjustments?product_code=in.(${encodeURIComponent(
-          inList
-        )})&select=*`
-      );
-      if (Array.isArray(rows)) {
-        for (const raw of rows) {
-          const norm = normalizeStPriceAdjustmentRow(raw);
-          byKey.set(`${norm.product_code}::${norm.version}`, norm);
-        }
+  for (const codeChunk of chunkArray(uniqueCodes, 30)) {
+    const inList = codeChunk
+      .map((c) => `"${c.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
+      .join(',');
+    const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+      `st_price_adjustments?product_code=in.(${encodeURIComponent(
+        inList
+      )})&select=*`
+    );
+    if (Array.isArray(rows)) {
+      for (const raw of rows) {
+        const norm = normalizeStPriceAdjustmentRow(raw);
+        byKey.set(`${norm.product_code}::${norm.version}`, norm);
       }
     }
-    return byKey;
-  } catch (err) {
-    if (isPriceAdjustmentsFallbackError(err)) {
-      const codeSet = new Set(uniqueCodes);
-      for (const local of readLocalStPriceAdjustments()) {
-        if (codeSet.has(local.product_code)) {
-          byKey.set(`${local.product_code}::${local.version}`, local);
-        }
-      }
-      return byKey;
-    }
-    throw err;
   }
+  return byKey;
 }
 
 export async function batchUpsertStPriceAdjustments(
@@ -3374,68 +3361,50 @@ export async function batchUpsertStPriceAdjustments(
     payloads.some((p) => p.new_price <= 0);
 
   if (needsSmartMergeLookup) {
-    try {
-      const existingByKey = await fetchExistingPriceAdjustmentsByCodes(
-        payloads.map((p) => p.product_code)
-      );
-      payloads = payloads.map((p) =>
-        applySmartMergeToDbPayload(
-          p,
-          existingByKey.get(`${p.product_code}::${p.version}`),
-          importMode
-        )
-      );
-    } catch (lookupErr) {
-      if (!isPriceAdjustmentsFallbackError(lookupErr)) {
-        throw lookupErr;
-      }
-    }
+    const existingByKey = await fetchExistingPriceAdjustmentsByCodes(
+      payloads.map((p) => p.product_code)
+    );
+    payloads = payloads.map((p) =>
+      applySmartMergeToDbPayload(
+        p,
+        existingByKey.get(`${p.product_code}::${p.version}`),
+        importMode
+      )
+    );
   }
 
   const savedAll: StPriceAdjustment[] = [];
 
-  try {
-    for (const chunk of chunkArray(payloads, 50)) {
-      try {
-        const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
-          'st_price_adjustments?on_conflict=product_code,version&select=*',
-          {
-            method: 'POST',
-            headers: {
-              Prefer: 'resolution=merge-duplicates,return=representation',
-            },
-            body: JSON.stringify(chunk),
-          }
-        );
-        if (Array.isArray(rows)) {
-          savedAll.push(...rows.map(normalizeStPriceAdjustmentRow));
+  for (const chunk of chunkArray(payloads, 35)) {
+    try {
+      const rows = await overtimeSupabase.request<Record<string, unknown>[]>(
+        'st_price_adjustments?on_conflict=product_code,version&select=*',
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'resolution=merge-duplicates,return=representation',
+          },
+          body: JSON.stringify(chunk),
         }
-      } catch (chunkErr) {
-        if (!isOnConflictConstraintError(chunkErr)) {
-          throw chunkErr;
-        }
-        for (const row of chunk) {
-          const singleSaved = await upsertStPriceAdjustment(row, {
-            allowPendingPrice: true,
-          });
-          savedAll.push(singleSaved);
-        }
+      );
+      if (Array.isArray(rows)) {
+        savedAll.push(...rows.map(normalizeStPriceAdjustmentRow));
+      }
+    } catch (chunkErr) {
+      if (!isOnConflictConstraintError(chunkErr)) {
+        throw chunkErr;
+      }
+      for (const row of chunk) {
+        const singleSaved = await upsertStPriceAdjustment(row, {
+          allowPendingPrice: true,
+          skipLocalFallback: true,
+        });
+        savedAll.push(singleSaved);
       }
     }
-    return sortStPriceAdjustmentsDesc(savedAll);
-  } catch (err) {
-    if (isPriceAdjustmentsFallbackError(err)) {
-      const savedLocal: StPriceAdjustment[] = payloads.map((p) =>
-        upsertLocalStPriceAdjustment({
-          id: '',
-          ...p,
-          created_at: nowIso,
-        })
-      );
-      return sortStPriceAdjustmentsDesc(savedLocal);
-    }
-    throw err;
   }
+
+  return sortStPriceAdjustmentsDesc(savedAll);
 }
 
 export const upsertStPriceAdjustments = batchUpsertStPriceAdjustments;

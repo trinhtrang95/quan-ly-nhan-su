@@ -390,10 +390,21 @@ export function buildCatalogLookupIndex(
     const exactCodeKey = normalizeExactProductCode(product.product_code);
     const baseCodeKey = normalizeProductCodeForLookup(product.product_code);
     const status = statusByProductId.get(product.id) || null;
-    const rawUnitPrice =
+    const rawStatusPrice =
       status?.unit_price !== null && status?.unit_price !== undefined
         ? Number(status.unit_price)
         : null;
+    const rawProductUnitPrice = (product as { unit_price?: unknown }).unit_price;
+    const parsedProductPrice =
+      rawProductUnitPrice !== null && rawProductUnitPrice !== undefined
+        ? Number(rawProductUnitPrice)
+        : null;
+    const rawUnitPrice =
+      rawStatusPrice !== null &&
+      Number.isFinite(rawStatusPrice) &&
+      rawStatusPrice > 0
+        ? rawStatusPrice
+        : parsedProductPrice;
     const catalogUnitPrice =
       rawUnitPrice !== null && Number.isFinite(rawUnitPrice) && rawUnitPrice > 0
         ? rawUnitPrice

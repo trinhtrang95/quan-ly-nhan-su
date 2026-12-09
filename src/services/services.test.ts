@@ -1604,5 +1604,119 @@ test('stWorkService exposes st_price_adjustments CRUD, SQL schema, version norma
   );
 });
 
+test('upsertStPriceAdjustments sanitizes 19 DB columns, preserves Smart Merge, and throws Supabase connection errors clearly', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const requests: Array<{ method: string; path: string; body: unknown }> = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+  });
+
+  // 1. Smart Merge File 2 onto existing File 1 row + strip UI flags
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const parsedBody =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    requests.push({ method, path, body: parsedBody });
+
+    if (method === 'GET' && path.startsWith('st_price_adjustments')) {
+      return [
+        {
+          id: 'db-f1',
+          report_month: 8,
+          report_year: 2026,
+          line: 'L2-HCM',
+          customer: 'KYOCERA',
+          product_name: 'Coil HCM',
+          product_code: 'MRBAM029480-HCM',
+          spec: 'Spec',
+          version: 'A2',
+          version_num: 2,
+          change_category: 'Cải tiến ST',
+          change_content: 'Nội dung gốc File 1',
+          applied_date: '2026-08-25',
+          old_price: 36,
+          new_price: 0,
+          change_rate: 0,
+          registered_by: 'lan',
+          confirmed_date: '2026-08-26',
+          confirmed_by: 'minh',
+          created_at: '2026-08-25T00:00:00Z',
+          updated_at: '2026-08-25T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+
+    if (method === 'POST' && path.startsWith('st_price_adjustments')) {
+      return (parsedBody as Record<string, unknown>[]).map((r, i) => ({
+        id: `saved-${i}`,
+        ...r,
+        created_at: '2026-08-25T00:00:00Z',
+      })) as unknown as T;
+    }
+
+    return undefined as unknown as T;
+  }) as typeof originalRequest;
+
+  const dirtyRow = {
+    product_code: 'mrbam029480-hcm',
+    version: 'a2',
+    applied_date: '25-08-2026',
+    old_price: '36' as unknown as number,
+    new_price: '30' as unknown as number,
+    change_category: 'Khác',
+    change_content: 'Ghi đè bị chặn',
+    confirmed_date: '',
+    // Temporary UI preview keys that MUST NOT be sent to Supabase
+    missingOldPrice: true,
+    notInCatalog: false,
+    isUpdate: true,
+    waitingFile2: false,
+    selected: true,
+  } as unknown as stWorkService.UpsertStPriceAdjustmentInput;
+
+  const saved = await stWorkService.upsertStPriceAdjustments([dirtyRow], {
+    importMode: 'file2_only',
+  });
+
+  assert.equal(saved.length, 1);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].method, 'GET');
+  assert.equal(requests[1].method, 'POST');
+  const sentRows = requests[1].body as Array<Record<string, unknown>>;
+  assert.equal(sentRows.length, 1);
+  assert.equal(sentRows[0].product_code, 'MRBAM029480-HCM');
+  assert.equal(sentRows[0].applied_date, '2026-08-25');
+  assert.equal(sentRows[0].change_category, 'Cải tiến ST');
+  assert.equal(sentRows[0].change_content, 'Nội dung gốc File 1');
+  assert.equal(sentRows[0].registered_by, 'lan');
+  assert.equal(sentRows[0].confirmed_date, '2026-08-26');
+  assert.equal(sentRows[0].confirmed_by, 'minh');
+  assert.equal('missingOldPrice' in sentRows[0], false);
+  assert.equal('selected' in sentRows[0], false);
+
+  // 2. Network / Supabase errors must NOT be swallowed silently into localStorage
+  stWorkService.overtimeSupabase.request = (async (): Promise<never> => {
+    throw new Error('Failed to fetch: connection refused');
+  }) as typeof originalRequest;
+
+  await assert.rejects(
+    () =>
+      stWorkService.upsertStPriceAdjustments([
+        {
+          product_code: 'MRBAM029480-HCM',
+          version: 'A2',
+          applied_date: '2026-08-25',
+          old_price: 36,
+          new_price: 30,
+        },
+      ]),
+    /Failed to fetch: connection refused/
+  );
+});
+
 
 

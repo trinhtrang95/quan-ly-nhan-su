@@ -933,3 +933,180 @@ test('A1 baseline unit_price auto-populates oldPrice with missingOldPrice=false 
   assert.equal(result.items[0].newPrice, 20.0);
   assert.equal(result.items[0].changeRate, -22.5);
 });
+
+test('Blank fromDate and toDate reads 100% of A2+ rows across any dates, and single-bound dates filter accurately', () => {
+  const file1Rows: unknown[][] = [
+    ['Khách hàng', 'Tên hàng', 'Mã Hàng', 'Quy cách', 'Phiên bản', 'Ngày lập', 'Ngày bắt đầu áp dụng'],
+    ['VF', 'Sp1', '1421190-A01', 'S', 'A1', '01-01-2025', '01-01-2025'],
+    ['VF', 'Sp1', '1421190-A01', 'S', 'A2', '10-01-2025', '15-01-2025'],
+    ['SS', 'Sp2', 'AA-0148', 'S', 'A3', '10-05-2026', '20-05-2026'],
+    ['PN', 'Sp3', 'PN-320', 'S', 'A4', '01-12-2027', '05-12-2027'],
+  ];
+  const file2Rows: unknown[][] = [
+    ['Title'],
+    ['Mã Hàng', 'Phiên bản', 'Ngày bắt đầu áp dụng', 'Công đoạn', 'Giá'],
+    ['1421190-A01', 'A2', '15-01-2025', 'Quấn', 22.0],
+    ['AA-0148', 'A3', '20-05-2026', 'Quấn', 15.0],
+    ['PN-320', 'A4', '05-12-2027', 'Quấn', 9.0],
+  ];
+
+  // Blank dates -> 100% of A2+ rows across 2025, 2026, 2027
+  const allRows = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer: buildXlsxArrayBuffer(file1Rows),
+    file2Buffer: buildXlsxArrayBuffer(file2Rows),
+    fromDate: '',
+    toDate: '',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments: [],
+  });
+  assert.equal(allRows.summary.skippedA1Count, 1);
+  assert.equal(allRows.summary.outOfRangeCount, 0);
+  assert.equal(allRows.items.length, 3);
+  assert.deepEqual(
+    allRows.items.map((i) => `${i.productCode}::${i.version}`),
+    ['1421190-A01::A2', 'AA-0148::A3', 'PN-320::A4']
+  );
+
+  // Only fromDate provided -> filters >= fromDate
+  const fromOnly = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer: buildXlsxArrayBuffer(file1Rows),
+    file2Buffer: buildXlsxArrayBuffer(file2Rows),
+    fromDate: '2026-01-01',
+    toDate: '',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: CATALOG_STATUSES,
+    existingAdjustments: [],
+  });
+  assert.equal(fromOnly.items.length, 2);
+  assert.equal(fromOnly.summary.outOfRangeCount, 1);
+});
+
+test('Preserves workshop/region suffixes (-HCM, -HN, -HQ) as distinct codes and prioritizes exact catalog/prior match', () => {
+  const productsWithHcm: StProduct[] = [
+    ...CATALOG_PRODUCTS,
+    {
+      id: 'cat-mrbam-base',
+      line_name: 'L1',
+      customer_short_name: 'KYOCERA',
+      product_name: 'Cuộn Base',
+      product_code: 'MRBAM029480',
+      specification: 'Spec Base',
+      image_url: null,
+      created_at: '2026-01-05T08:00:00Z',
+      updated_at: '2026-01-05T08:00:00Z',
+    },
+    {
+      id: 'cat-mrbam-hcm',
+      line_name: 'L2-HCM',
+      customer_short_name: 'KYOCERA HCM',
+      product_name: 'Cuộn HCM',
+      product_code: 'MRBAM029480-HCM',
+      specification: 'Spec HCM',
+      image_url: null,
+      created_at: '2026-01-06T08:00:00Z',
+      updated_at: '2026-01-06T08:00:00Z',
+    },
+  ];
+  const statusesWithHcm: StNewProductStatus[] = [
+    ...CATALOG_STATUSES,
+    {
+      id: 'st-mrbam-base',
+      product_id: 'cat-mrbam-base',
+      has_process_erp: true,
+      process_erp_date: '2026-01-08',
+      has_st: true,
+      st_date: '2026-01-12',
+      unit_price: 30.0,
+      currency: 'VND',
+      notes: null,
+      updated_at: '2026-01-12T00:00:00Z',
+    },
+    {
+      id: 'st-mrbam-hcm',
+      product_id: 'cat-mrbam-hcm',
+      has_process_erp: true,
+      process_erp_date: '2026-01-08',
+      has_st: true,
+      st_date: '2026-01-12',
+      unit_price: 36.0,
+      currency: 'VND',
+      notes: null,
+      updated_at: '2026-01-12T00:00:00Z',
+    },
+  ];
+
+  const file2Rows: unknown[][] = [
+    ['Title'],
+    ['Mã Hàng', 'Phiên bản', 'Ngày bắt đầu áp dụng', 'Công đoạn', 'Giá'],
+    ['MRBAM029480', 'A2', '10-08-2026', 'Quấn', 28.0],
+    ['MRBAM029480-HCM', 'A2', '10-08-2026', 'Quấn', 33.0],
+    ['MRBAM029480-HN', 'A2', '10-08-2026', 'Quấn', 31.0],
+  ];
+
+  const result = analyzePriceAdjustmentImportWorkbooks({
+    file1Buffer: null,
+    file2Buffer: buildXlsxArrayBuffer(file2Rows),
+    fromDate: '',
+    toDate: '',
+    dedupeMode: 'per_product',
+    products: productsWithHcm,
+    newProductStatuses: statusesWithHcm,
+    existingAdjustments: [],
+  });
+
+  // All 3 codes remain strictly separate even under per_product mode!
+  assert.equal(result.items.length, 3);
+  const base = result.items.find((i) => i.productCode === 'MRBAM029480');
+  const hcm = result.items.find((i) => i.productCode === 'MRBAM029480-HCM');
+  const hn = result.items.find((i) => i.productCode === 'MRBAM029480-HN');
+  assert.ok(base && hcm && hn);
+
+  assert.equal(base.line, 'L1');
+  assert.equal(base.oldPrice, 30.0);
+  assert.equal(hcm.line, 'L2-HCM');
+  assert.equal(hcm.customer, 'KYOCERA HCM');
+  assert.equal(hcm.oldPrice, 36.0);
+  // HN is not in catalog (and -HN is not stripped to MRBAM029480), so it remains flagged notInCatalog
+  assert.equal(hn.notInCatalog, true);
+  assert.equal(hn.oldPrice, 0);
+});
+
+test('Auto-populates old_price from File 2 A1 rows or hyphenated DD-MM-YYYY sanitization', () => {
+  const result = analyzePriceAdjustmentImportMatrices({
+    file2Matrix: [
+      ['Title'],
+      ['Mã Hàng', 'Phiên bản', 'Ngày bắt đầu áp dụng', 'Công đoạn', 'Giá'],
+      ['NEW-NO-STATUS', 'A1', '01-08-2026', 'Quấn', 50.0],
+      ['NEW-NO-STATUS', 'A2', '15-08-2026', 'Quấn', 45.0],
+    ],
+    fromDate: '',
+    toDate: '',
+    products: CATALOG_PRODUCTS,
+    newProductStatuses: [],
+    existingAdjustments: [],
+  });
+
+  assert.equal(result.summary.skippedA1Count, 1);
+  assert.equal(result.items.length, 1);
+  assert.equal(result.items[0].oldPrice, 50.0);
+  assert.equal(result.items[0].missingOldPrice, false);
+  assert.equal(result.items[0].oldPriceSourceLabel, 'A1 (File 2)');
+
+  const clean = sanitizePriceAdjustmentDbRow(
+    {
+      product_code: 'MRBAM029480-HCM',
+      version: 'A2',
+      applied_date: '25-08-2026',
+      confirmed_date: '',
+      old_price: 0.01,
+      new_price: 200000,
+    },
+    '2026-08-25T00:00:00.000Z'
+  );
+  assert.equal(clean.applied_date, '2026-08-25');
+  assert.equal(clean.confirmed_date, null);
+  assert.equal(clean.product_code, 'MRBAM029480-HCM');
+  assert.ok(clean.change_rate <= 999999.9);
+});
+

@@ -449,11 +449,13 @@ function isRowEmpty(row: unknown[]): boolean {
 export function parseFile1VersionsMatrix(
   matrix: unknown[][],
   options: {
-    fromDate: string;
-    toDate: string;
+    fromDate?: string;
+    toDate?: string;
     dedupeMode?: PriceAdjustmentImportDedupeMode;
-  }
+  } = {}
 ): ParsedFile1WorkbookResult {
+  const cleanFromDate = (options.fromDate ?? '').trim();
+  const cleanToDate = (options.toDate ?? '').trim();
   const dedupeMode: PriceAdjustmentImportDedupeMode =
     options.dedupeMode ?? 'per_version';
   const headerRow = matrix[0] || [];
@@ -520,21 +522,23 @@ export function parseFile1VersionsMatrix(
       continue;
     }
 
-    const appliedDate = parseAdjustmentExcelDate(getCell(row, 'appliedDate'));
+    const rawAppliedCell = getCell(row, 'appliedDate');
+    const createdDate = parseAdjustmentExcelDate(getCell(row, 'createdDate'));
+    const appliedDate =
+      parseAdjustmentExcelDate(rawAppliedCell) ||
+      (String(rawAppliedCell ?? '').trim() === '' ? createdDate : null);
     if (!appliedDate) {
       invalidDateCount += 1;
       continue;
     }
 
     if (
-      (options.fromDate && appliedDate < options.fromDate) ||
-      (options.toDate && appliedDate > options.toDate)
+      (cleanFromDate && appliedDate < cleanFromDate) ||
+      (cleanToDate && appliedDate > cleanToDate)
     ) {
       outOfRangeCount += 1;
       continue;
     }
-
-    const createdDate = parseAdjustmentExcelDate(getCell(row, 'createdDate'));
     const confirmedDate = parseAdjustmentExcelDate(
       getCell(row, 'confirmedDate')
     );
@@ -601,10 +605,10 @@ export function parseFile1VersionsMatrix(
 export function parseFile1VersionsWorkbook(
   arrayBuffer: ArrayBuffer,
   options: {
-    fromDate: string;
-    toDate: string;
+    fromDate?: string;
+    toDate?: string;
     dedupeMode?: PriceAdjustmentImportDedupeMode;
-  }
+  } = {}
 ): ParsedFile1WorkbookResult {
   const matrix = readFirstWorksheetMatrix(arrayBuffer);
   return parseFile1VersionsMatrix(matrix, options);
@@ -820,8 +824,8 @@ export function computeNewPriceFromFile2Group(
  */
 function buildVersionEntriesFromFile2Rows(params: {
   rows: ReadonlyArray<File2DetailRow>;
-  fromDate: string;
-  toDate: string;
+  fromDate?: string;
+  toDate?: string;
   dedupeMode: PriceAdjustmentImportDedupeMode;
   existingByKey: Map<string, StPriceAdjustment>;
 }): {
@@ -831,7 +835,9 @@ function buildVersionEntriesFromFile2Rows(params: {
   invalidDateCount: number;
   dedupedRemovedCount: number;
 } {
-  const { rows, fromDate, toDate, dedupeMode, existingByKey } = params;
+  const { rows, dedupeMode, existingByKey } = params;
+  const cleanFromDate = (params.fromDate ?? '').trim();
+  const cleanToDate = (params.toDate ?? '').trim();
 
   const groupedByCodeVersion = new Map<string, File2DetailRow[]>();
   const skippedA1Keys = new Set<string>();
@@ -864,8 +870,8 @@ function buildVersionEntriesFromFile2Rows(params: {
     }
 
     if (
-      (fromDate && resolvedAppliedDate < fromDate) ||
-      (toDate && resolvedAppliedDate > toDate)
+      (cleanFromDate && resolvedAppliedDate < cleanFromDate) ||
+      (cleanToDate && resolvedAppliedDate > cleanToDate)
     ) {
       outOfRangeCount += 1;
       continue;
@@ -939,8 +945,8 @@ function buildVersionEntriesFromFile2Rows(params: {
 export function analyzePriceAdjustmentImportMatrices(params: {
   file1Matrix?: unknown[][] | null;
   file2Matrix?: unknown[][] | null;
-  fromDate: string;
-  toDate: string;
+  fromDate?: string;
+  toDate?: string;
   dedupeMode?: PriceAdjustmentImportDedupeMode;
   products: ReadonlyArray<StProduct>;
   newProductStatuses?: ReadonlyArray<StNewProductStatus>;
@@ -954,6 +960,8 @@ export function analyzePriceAdjustmentImportMatrices(params: {
     throw new Error('Vui lòng tải lên ít nhất 1 file Excel (File 1 hoặc File 2).');
   }
 
+  const cleanFromDate = (params.fromDate ?? '').trim();
+  const cleanToDate = (params.toDate ?? '').trim();
   const importMode: PriceAdjustmentImportMode =
     hasFile1 && hasFile2 ? 'both' : hasFile1 ? 'file1_only' : 'file2_only';
   const dedupeMode: PriceAdjustmentImportDedupeMode =
@@ -961,8 +969,8 @@ export function analyzePriceAdjustmentImportMatrices(params: {
 
   const file1Meta = hasFile1
     ? parseFile1VersionsMatrix(params.file1Matrix!, {
-        fromDate: params.fromDate,
-        toDate: params.toDate,
+        fromDate: cleanFromDate,
+        toDate: cleanToDate,
         dedupeMode,
       })
     : null;
@@ -1054,8 +1062,8 @@ export function analyzePriceAdjustmentImportMatrices(params: {
   } else if (file2Meta) {
     const derived = buildVersionEntriesFromFile2Rows({
       rows: file2Meta.rows,
-      fromDate: params.fromDate,
-      toDate: params.toDate,
+      fromDate: cleanFromDate,
+      toDate: cleanToDate,
       dedupeMode,
       existingByKey,
     });
@@ -1152,47 +1160,80 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       oldPriceSourceLabel =
         oldPrice > 0 ? 'Giữ giá File 2 sẵn có' : 'Chưa có đơn giá cũ';
     } else {
-      // Tìm old_price từ các phiên bản liền kề (chỉ lấy các bản đã có new_price > 0) hoặc giá gốc A1 từ Đơn giá mới / Danh mục
+      // 1. Tìm phiên bản điều chỉnh liền kề trước đó (version_num nhỏ hơn gần nhất, đã có new_price > 0)
+      // Ưu tiên tuyệt đối các bản ghi khớp chính xác product_code; chỉ fallback sang lookupCode (cắt hậu tố công đoạn) khi chưa có bản ghi khớp chính xác.
       const lookupCode = normalizeProductCodeForLookup(entry.productCode);
-      const batchRawList = [
-        ...(batchComputedByExactCode.get(entry.productCode) ?? []),
-        ...(lookupCode ? batchComputedByLookupCode.get(lookupCode) ?? [] : []),
-      ];
-      const batchCandidates = batchRawList
-        .filter((c) => c.versionNum < entry.versionNum && c.newPrice > 0)
-        .map((c) => ({
-          version: c.version,
-          versionNum: c.versionNum,
-          newPrice: c.newPrice,
-          source: 'cùng kỳ import',
-        }));
+      const hasDistinctLookup = Boolean(lookupCode && lookupCode !== entry.productCode);
 
-      const dbCandidatesRaw = [
-        ...(existingByExactCode.get(entry.productCode) ?? []),
-        ...(lookupCode ? existingByLookupCode.get(lookupCode) ?? [] : []),
-      ];
-      const dbCandidates = dbCandidatesRaw
-        .filter((r) => r.version_num < entry.versionNum && r.new_price > 0)
-        .map((r) => ({
-          version: r.version,
-          versionNum: r.version_num,
-          newPrice: roundAdjustmentPrice(r.new_price),
-          source: 'hệ thống',
-        }));
-
-      const mergedPriorMap = new Map<
+      const exactPriorMap = new Map<
         number,
         { version: string; versionNum: number; newPrice: number; source: string }
       >();
-      for (const c of dbCandidates) {
-        mergedPriorMap.set(c.versionNum, c);
+      for (const r of existingByExactCode.get(entry.productCode) ?? []) {
+        if (r.version_num < entry.versionNum && r.new_price > 0) {
+          exactPriorMap.set(r.version_num, {
+            version: r.version,
+            versionNum: r.version_num,
+            newPrice: roundAdjustmentPrice(r.new_price),
+            source: 'hệ thống',
+          });
+        }
       }
-      for (const c of batchCandidates) {
-        mergedPriorMap.set(c.versionNum, c);
+      for (const c of batchComputedByExactCode.get(entry.productCode) ?? []) {
+        if (c.versionNum < entry.versionNum && c.newPrice > 0) {
+          exactPriorMap.set(c.versionNum, {
+            version: c.version,
+            versionNum: c.versionNum,
+            newPrice: roundAdjustmentPrice(c.newPrice),
+            source: 'cùng kỳ import',
+          });
+        }
       }
-      const sortedPriors = Array.from(mergedPriorMap.values()).sort(
+
+      const fallbackPriorMap = new Map<
+        number,
+        { version: string; versionNum: number; newPrice: number; source: string }
+      >();
+      if (exactPriorMap.size === 0 && hasDistinctLookup) {
+        for (const r of existingByLookupCode.get(lookupCode) ?? []) {
+          if (r.version_num < entry.versionNum && r.new_price > 0) {
+            fallbackPriorMap.set(r.version_num, {
+              version: r.version,
+              versionNum: r.version_num,
+              newPrice: roundAdjustmentPrice(r.new_price),
+              source: 'hệ thống',
+            });
+          }
+        }
+        for (const c of batchComputedByLookupCode.get(lookupCode) ?? []) {
+          if (c.versionNum < entry.versionNum && c.newPrice > 0) {
+            fallbackPriorMap.set(c.versionNum, {
+              version: c.version,
+              versionNum: c.versionNum,
+              newPrice: roundAdjustmentPrice(c.newPrice),
+              source: 'cùng kỳ import',
+            });
+          }
+        }
+      }
+
+      const activePriorMap =
+        exactPriorMap.size > 0 ? exactPriorMap : fallbackPriorMap;
+      const sortedPriors = Array.from(activePriorMap.values()).sort(
         (a, b) => b.versionNum - a.versionNum
       );
+
+      // 2. Nếu chưa có bản ghi trước đó, tra cứu giá gốc A1 từ Đơn giá mới / Danh mục sản phẩm hoặc dòng A1 trong File 2
+      const file2A1Rows = hasFile2
+        ? file2ByCodeVersion.get(`${entry.productCode}::A1`) ??
+          (hasDistinctLookup
+            ? file2ByCodeVersion.get(`${lookupCode}::A1`) ?? []
+            : [])
+        : [];
+      const computedFile2A1 =
+        file2A1Rows.length > 0
+          ? computeNewPriceFromFile2Group(file2A1Rows).newPrice
+          : 0;
 
       if (sortedPriors.length > 0) {
         const prior = sortedPriors[0];
@@ -1205,6 +1246,10 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       ) {
         oldPrice = roundAdjustmentPrice(catalogMatch.catalogUnitPrice);
         oldPriceSourceLabel = 'A1 (Đơn giá mới)';
+        missingOldPrice = false;
+      } else if (computedFile2A1 > 0) {
+        oldPrice = roundAdjustmentPrice(computedFile2A1);
+        oldPriceSourceLabel = 'A1 (File 2)';
         missingOldPrice = false;
       } else if (
         importMode === 'file2_only' &&
@@ -1361,8 +1406,8 @@ export function analyzePriceAdjustmentImportMatrices(params: {
 export function analyzePriceAdjustmentImportWorkbooks(params: {
   file1Buffer?: ArrayBuffer | null;
   file2Buffer?: ArrayBuffer | null;
-  fromDate: string;
-  toDate: string;
+  fromDate?: string;
+  toDate?: string;
   dedupeMode?: PriceAdjustmentImportDedupeMode;
   products: ReadonlyArray<StProduct>;
   newProductStatuses?: ReadonlyArray<StNewProductStatus>;
@@ -1379,8 +1424,8 @@ export function analyzePriceAdjustmentImportWorkbooks(params: {
   return analyzePriceAdjustmentImportMatrices({
     file1Matrix,
     file2Matrix,
-    fromDate: params.fromDate,
-    toDate: params.toDate,
+    fromDate: params.fromDate ?? '',
+    toDate: params.toDate ?? '',
     dedupeMode: params.dedupeMode,
     products: params.products,
     newProductStatuses: params.newProductStatuses,
@@ -1511,8 +1556,26 @@ export interface SanitizedStPriceAdjustmentDbPayload {
 
 function coerceFiniteNumber(raw: unknown, fallback: number = 0): number {
   if (raw === null || raw === undefined || raw === '') return fallback;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : fallback;
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : fallback;
+  }
+  const direct = Number(raw);
+  if (Number.isFinite(direct)) return direct;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return fallback;
+  const parsed = parseAdjustmentExcelNumber(trimmed);
+  return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function normalizeDbDateString(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const viaExcel = parseAdjustmentExcelDate(raw);
+  if (viaExcel) return viaExcel;
+  if (typeof raw === 'string') {
+    const iso = toIsoDateOnly(raw);
+    return iso || null;
+  }
+  return null;
 }
 
 /**
@@ -1539,9 +1602,7 @@ export function sanitizePriceAdjustmentDbRow(
     );
   }
 
-  const appliedDate = toIsoDateOnly(
-    typeof raw.applied_date === 'string' ? raw.applied_date : ''
-  );
+  const appliedDate = normalizeDbDateString(raw.applied_date);
   if (!appliedDate) {
     throw new Error(
       `Ngày áp dụng không hợp lệ cho mã ${productCode} (${version}).`
@@ -1568,12 +1629,12 @@ export function sanitizePriceAdjustmentDbRow(
     newPrice <= 0
       ? 0
       : roundAdjustmentRate(computePriceChangeRatePercent(oldPrice, newPrice));
-  const changeRate = Number.isFinite(computedRate) ? computedRate : 0;
+  const clampedRate = Number.isFinite(computedRate)
+    ? Math.max(-999999.9, Math.min(999999.9, computedRate))
+    : 0;
+  const changeRate = clampedRate;
 
-  const confirmedDate =
-    toIsoDateOnly(
-      typeof raw.confirmed_date === 'string' ? raw.confirmed_date : null
-    ) || null;
+  const confirmedDate = normalizeDbDateString(raw.confirmed_date);
   const registeredBy =
     typeof raw.registered_by === 'string' && raw.registered_by.trim()
       ? raw.registered_by.trim()
@@ -1621,7 +1682,8 @@ export function applySmartMergeToDbPayload(
   if (!existing) return built;
 
   if (
-    (importMode === 'file1_only' || (!importMode && built.new_price <= 0)) &&
+    importMode !== 'file2_only' &&
+    built.new_price <= 0 &&
     Number(existing.new_price) > 0
   ) {
     const keptOld = roundAdjustmentPrice(
@@ -1633,11 +1695,14 @@ export function applySmartMergeToDbPayload(
     const keptRate = roundAdjustmentRate(
       computePriceChangeRatePercent(keptOld, keptNew)
     );
+    const clampedRate = Number.isFinite(keptRate)
+      ? Math.max(-999999.9, Math.min(999999.9, keptRate))
+      : 0;
     return {
       ...built,
       old_price: keptOld,
       new_price: keptNew,
-      change_rate: Number.isFinite(keptRate) ? keptRate : 0,
+      change_rate: clampedRate,
     };
   }
 
@@ -1671,6 +1736,28 @@ export function applySmartMergeToDbPayload(
  * Trích xuất thông báo lỗi chi tiết thực tế (bao gồm JSON lỗi trả về từ Supabase PostgREST) để hiển thị rõ khi sự cố xảy ra.
  */
 export function extractDetailedImportErrorMessage(err: unknown): string {
+  if (typeof err === 'object' && err !== null && !(err instanceof Error)) {
+    const obj = err as {
+      code?: unknown;
+      message?: unknown;
+      details?: unknown;
+      hint?: unknown;
+    };
+    const msg = typeof obj.message === 'string' ? obj.message.trim() : '';
+    const code = typeof obj.code === 'string' ? obj.code.trim() : '';
+    const details = typeof obj.details === 'string' ? obj.details.trim() : '';
+    const hint = typeof obj.hint === 'string' ? obj.hint.trim() : '';
+    if (msg || code || details) {
+      const parts = [
+        code ? `[${code}]` : null,
+        msg || null,
+        details ? `Chi tiết: ${details}` : null,
+        hint ? `Gợi ý: ${hint}` : null,
+      ].filter(Boolean);
+      return `Lỗi lưu Supabase: ${parts.join(' — ')}`;
+    }
+  }
+
   const raw =
     err instanceof Error
       ? err.message
