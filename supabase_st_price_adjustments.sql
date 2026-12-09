@@ -1,5 +1,5 @@
 -- ============================================================================
--- BẢNG QUẢN LÝ ĐIỀU CHỈNH ĐƠN GIÁ ST (PHIÊN BẢN A2 TRỞ LÊN)
+-- BẢNG QUẢN LÝ ĐIỀU CHỈNH ĐƠN GIÁ ST (HỖ TRỢ TỪ PHIÊN BẢN GỐC A1 ĐẾN A2+)
 -- Chạy đoạn SQL này trong Supabase SQL Editor
 -- ============================================================================
 
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS public.st_price_adjustments (
   product_code text NOT NULL,
   spec text DEFAULT '',
   version text NOT NULL,
-  version_num int NOT NULL CHECK (version_num >= 2),
+  version_num int NOT NULL CHECK (version_num >= 1),
   change_category text DEFAULT 'Khác',
   change_content text DEFAULT '',
   applied_date date NOT NULL,
@@ -55,3 +55,9 @@ CREATE POLICY "Allow public full access on st_price_adjustments"
   WITH CHECK (true);
 
 ALTER TABLE public.st_price_adjustments REPLICA IDENTITY FULL;
+
+-- Nếu bảng đã được tạo từ trước với CHECK (version_num >= 2), chạy 2 dòng dưới để cho phép lưu mốc gốc A1:
+ALTER TABLE public.st_price_adjustments
+  DROP CONSTRAINT IF EXISTS st_price_adjustments_version_num_check;
+ALTER TABLE public.st_price_adjustments
+  ADD CONSTRAINT st_price_adjustments_version_num_check CHECK (version_num >= 1);

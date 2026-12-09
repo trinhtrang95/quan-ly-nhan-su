@@ -3616,7 +3616,7 @@ CREATE TABLE IF NOT EXISTS public.st_price_adjustments (
   product_code text NOT NULL,
   spec text DEFAULT '',
   version text NOT NULL,
-  version_num int NOT NULL CHECK (version_num >= 2),
+  version_num int NOT NULL CHECK (version_num >= 1),
   change_category text DEFAULT 'Khác',
   change_content text DEFAULT '',
   applied_date date NOT NULL,
@@ -3974,36 +3974,53 @@ export async function batchUpsertStPriceAdjustments(
 
   const nowIso = new Date().toISOString();
   const dedupedByKey = new Map<string, SanitizedStPriceAdjustmentDbPayload>();
+  const importMode = options?.importMode;
+  const isInsertOnlyFromFile2 =
+    importMode === 'file2_only' || importMode === 'both';
 
   for (const item of items) {
     const built = sanitizePriceAdjustmentDbRow(
       item as unknown as Record<string, unknown> & UpsertStPriceAdjustmentInput,
-      nowIso
+      nowIso,
+      { allowA1: true }
     );
     dedupedByKey.set(`${built.product_code}::${built.version}`, built);
   }
 
   let payloads = Array.from(dedupedByKey.values());
-  const importMode = options?.importMode;
-  const needsSmartMergeLookup =
+  const needsLookup =
+    isInsertOnlyFromFile2 ||
     importMode === 'file1_only' ||
-    importMode === 'file2_only' ||
     payloads.some((p) => p.new_price <= 0);
 
-  if (needsSmartMergeLookup) {
+  if (needsLookup) {
     const existingByKey = await fetchExistingPriceAdjustmentsByCodes(
       payloads.map((p) => p.product_code)
     );
-    payloads = payloads.map((p) =>
-      applySmartMergeToDbPayload(
-        p,
-        existingByKey.get(`${p.product_code}::${p.version}`),
-        importMode
-      )
-    );
+    if (isInsertOnlyFromFile2) {
+      // Chỉ thêm mới (Insert-Only): loại bỏ hoàn toàn các cặp (product_code, version) đã có sẵn trên hệ thống
+      payloads = payloads.filter(
+        (p) => !existingByKey.has(`${p.product_code}::${p.version}`)
+      );
+    } else {
+      payloads = payloads.map((p) =>
+        applySmartMergeToDbPayload(
+          p,
+          existingByKey.get(`${p.product_code}::${p.version}`),
+          importMode
+        )
+      );
+    }
+  }
+
+  if (payloads.length === 0) {
+    return [];
   }
 
   const savedAll: StPriceAdjustment[] = [];
+  const preferHeader = isInsertOnlyFromFile2
+    ? 'resolution=ignore-duplicates,return=representation'
+    : 'resolution=merge-duplicates,return=representation';
 
   for (const chunk of chunkArray(payloads, 35)) {
     try {
@@ -4012,7 +4029,7 @@ export async function batchUpsertStPriceAdjustments(
         {
           method: 'POST',
           headers: {
-            Prefer: 'resolution=merge-duplicates,return=representation',
+            Prefer: preferHeader,
           },
           body: JSON.stringify(chunk),
         }
@@ -4024,12 +4041,33 @@ export async function batchUpsertStPriceAdjustments(
       if (!isOnConflictConstraintError(chunkErr)) {
         throw chunkErr;
       }
-      for (const row of chunk) {
-        const singleSaved = await upsertStPriceAdjustment(row, {
-          allowPendingPrice: true,
-          skipLocalFallback: true,
-        });
-        savedAll.push(singleSaved);
+      if (isInsertOnlyFromFile2) {
+        const existingChunkMap = await fetchExistingPriceAdjustmentsByCodes(
+          chunk.map((c) => c.product_code)
+        );
+        const freshRows = chunk.filter(
+          (c) => !existingChunkMap.has(`${c.product_code}::${c.version}`)
+        );
+        if (freshRows.length > 0) {
+          const inserted = await overtimeSupabase.request<
+            Record<string, unknown>[]
+          >('st_price_adjustments?select=*', {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(freshRows),
+          });
+          if (Array.isArray(inserted)) {
+            savedAll.push(...inserted.map(normalizeStPriceAdjustmentRow));
+          }
+        }
+      } else {
+        for (const row of chunk) {
+          const singleSaved = await upsertStPriceAdjustment(row, {
+            allowPendingPrice: true,
+            skipLocalFallback: true,
+          });
+          savedAll.push(singleSaved);
+        }
       }
     }
   }

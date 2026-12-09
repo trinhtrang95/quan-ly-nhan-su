@@ -1397,16 +1397,18 @@ export function normalizeStPriceAdjustmentRow(
 
   const { version, versionNum } = normalizeAdjustmentVersion(raw.version);
   const parsedVerNum =
-    Number.isFinite(Number(raw.version_num)) && Number(raw.version_num) >= 2
+    Number.isFinite(Number(raw.version_num)) && Number(raw.version_num) >= 1
       ? Math.trunc(Number(raw.version_num))
       : versionNum;
 
   const oldPrice = roundAdjustmentPrice(Number(raw.old_price ?? 0));
   const newPrice = roundAdjustmentPrice(Number(raw.new_price ?? 0));
   const rawRate =
-    raw.change_rate !== null &&
-    raw.change_rate !== undefined &&
-    Number.isFinite(Number(raw.change_rate))
+    parsedVerNum <= 1
+      ? 0
+      : raw.change_rate !== null &&
+        raw.change_rate !== undefined &&
+        Number.isFinite(Number(raw.change_rate))
       ? roundAdjustmentRate(Number(raw.change_rate))
       : roundAdjustmentRate(computePriceChangeRatePercent(oldPrice, newPrice));
 
@@ -1422,7 +1424,7 @@ export function normalizeStPriceAdjustmentRow(
     product_code: normalizeExactProductCode(raw.product_code),
     spec: String(raw.spec ?? '').trim(),
     version: version || 'A2',
-    version_num: parsedVerNum >= 2 ? parsedVerNum : 2,
+    version_num: parsedVerNum >= 1 ? parsedVerNum : 2,
     change_category: normalizeStPriceAdjustmentCategory(raw.change_category),
     change_content: String(raw.change_content ?? '').trim(),
     applied_date: appliedDate,
@@ -1465,15 +1467,20 @@ export function mapStPriceAdjustmentToRecord(
     spec: row.spec || '—',
     version: row.version,
     previousVersion:
-      row.version_num > 2 ? `A${row.version_num - 1}` : 'A1',
+      row.version_num > 2
+        ? `A${row.version_num - 1}`
+        : row.version_num === 2
+        ? 'A1'
+        : null,
     category: normalizeStPriceAdjustmentCategory(row.change_category),
     changeContent: row.change_content || '—',
     appliedDate: row.applied_date,
     oldPrice,
     newPrice,
-    changeRate: roundAdjustmentRate(
-      computePriceChangeRatePercent(oldPrice, newPrice)
-    ),
+    changeRate:
+      row.version_num <= 1 || newPrice <= 0
+        ? 0
+        : roundAdjustmentRate(computePriceChangeRatePercent(oldPrice, newPrice)),
   };
 }
 
@@ -1538,17 +1545,31 @@ export function computeSuggestedNextVersionAndOldPrice(
     ? findCatalogProductMatch(catalogIndex, productCode)
     : null;
   const baseline = catalogEntry?.catalogUnitPrice;
+  const existingA1 = existingRevisions.find((r) => {
+    const vNum = parseAdjustmentVersionNumber(r.version);
+    if (vNum !== 1 || !(r.newPrice > 0)) return false;
+    const rExact = normalizeExactProductCode(r.productCode);
+    const rLookup = normalizeProductCodeForLookup(r.productCode);
+    return (
+      (targetExact && rExact === targetExact) ||
+      (targetLookup && rLookup === targetLookup)
+    );
+  });
+  const hasBaseline =
+    (baseline !== null && baseline !== undefined && baseline > 0) ||
+    Boolean(existingA1);
 
   return {
     suggestedVersion: 'A2',
     suggestedVersionNum: 2,
     suggestedOldPrice:
-      baseline !== null && baseline !== undefined && Number.isFinite(baseline)
+      baseline !== null && baseline !== undefined && Number.isFinite(baseline) && baseline > 0
         ? roundAdjustmentPrice(baseline)
+        : existingA1
+        ? roundAdjustmentPrice(existingA1.newPrice)
         : 0,
     previousVersionLabel: 'A1',
-    hasCatalogBaselinePrice:
-      baseline !== null && baseline !== undefined && baseline > 0,
+    hasCatalogBaselinePrice: hasBaseline,
   };
 }
 

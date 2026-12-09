@@ -116,10 +116,31 @@ export const StPriceAdjustmentImportModal: React.FC<
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, isAnalyzing, isSaving, onClose]);
 
+  const selectableItems = useMemo(
+    () => previewItems.filter((i) => i.importAction !== 'skip_existing'),
+    [previewItems]
+  );
+
+  const itemsToSave = useMemo(
+    () =>
+      previewItems.filter(
+        (i) => i.importAction !== 'skip_existing' && selectedKeys.has(i.key)
+      ),
+    [previewItems, selectedKeys]
+  );
+
   const liveSummary = useMemo(() => {
     const total = previewItems.length;
-    const insertCount = previewItems.filter(
+    const insertItems = previewItems.filter(
       (i) => i.importAction === 'insert'
+    );
+    const insertCount = insertItems.length;
+    const insertA1Count = insertItems.filter((i) => i.versionNum === 1).length;
+    const insertA2PlusCount = insertItems.filter(
+      (i) => i.versionNum >= 2
+    ).length;
+    const skippedExistingCount = previewItems.filter(
+      (i) => i.importAction === 'skip_existing'
     ).length;
     const updateCount = previewItems.filter(
       (i) => i.importAction === 'update'
@@ -128,15 +149,20 @@ export const StPriceAdjustmentImportModal: React.FC<
       (i) => i.waitingForFile2
     ).length;
     const smartMergedCount = previewItems.filter(
-      (i) => i.preservedExistingMetadata || i.preservedExistingPrices
+      (i) =>
+        i.importAction !== 'skip_existing' &&
+        (i.preservedExistingMetadata || i.preservedExistingPrices)
     ).length;
     const missingOldPriceCount = previewItems.filter(
-      (i) => i.missingOldPrice
+      (i) => i.importAction !== 'skip_existing' && i.missingOldPrice
     ).length;
     const notInCatalogCount = previewItems.filter((i) => i.notInCatalog).length;
     return {
       total,
       insertCount,
+      insertA1Count,
+      insertA2PlusCount,
+      skippedExistingCount,
       updateCount,
       waitingForFile2Count,
       smartMergedCount,
@@ -200,7 +226,13 @@ export const StPriceAdjustmentImportModal: React.FC<
 
       setAnalysisResult(result);
       setPreviewItems(result.items);
-      setSelectedKeys(new Set(result.items.map((item) => item.key)));
+      setSelectedKeys(
+        new Set(
+          result.items
+            .filter((item) => item.defaultSelected)
+            .map((item) => item.key)
+        )
+      );
       setStep(2);
     } catch (err) {
       setErrorMessage(extractDetailedImportErrorMessage(err));
@@ -210,14 +242,17 @@ export const StPriceAdjustmentImportModal: React.FC<
   };
 
   const handleToggleSelectAll = () => {
-    if (selectedKeys.size === previewItems.length) {
+    if (selectableItems.length === 0) return;
+    if (selectedKeys.size === selectableItems.length) {
       setSelectedKeys(new Set());
     } else {
-      setSelectedKeys(new Set(previewItems.map((i) => i.key)));
+      setSelectedKeys(new Set(selectableItems.map((i) => i.key)));
     }
   };
 
   const handleToggleRowSelect = (key: string) => {
+    const target = previewItems.find((i) => i.key === key);
+    if (!target || target.importAction === 'skip_existing') return;
     setSelectedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -229,7 +264,10 @@ export const StPriceAdjustmentImportModal: React.FC<
   const handleApplyBulkCategory = (applyToAll: boolean) => {
     setPreviewItems((prev) =>
       prev.map((item) => {
-        if (item.preservedExistingMetadata) {
+        if (
+          item.importAction === 'skip_existing' ||
+          item.preservedExistingMetadata
+        ) {
           return item;
         }
         if (!applyToAll && !selectedKeys.has(item.key)) {
@@ -284,14 +322,14 @@ export const StPriceAdjustmentImportModal: React.FC<
   };
 
   const handleConfirmSave = async () => {
-    if (previewItems.length === 0) return;
+    if (itemsToSave.length === 0) return;
     setErrorMessage(null);
     setIsSaving(true);
     try {
       const importMode = analysisResult?.importMode ?? 'both';
       const inputs: UpsertStPriceAdjustmentInput[] =
         buildSmartMergedAdjustmentUpsertInputs({
-          previewItems,
+          previewItems: itemsToSave,
           existingAdjustments,
           importMode,
           currentUserName,
@@ -337,8 +375,8 @@ export const StPriceAdjustmentImportModal: React.FC<
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
                 {step === 1
-                  ? 'Bước 1/2: Tải File 1, File 2 hoặc cả 2 file Excel để phân tích toàn bộ phiên bản A2+ (lọc ngày tùy chọn)'
-                  : 'Bước 2/2: Xem trước kết quả tính toán, gán hạng mục thay đổi & bổ sung đơn giá cũ còn thiếu trước khi lưu'}
+                  ? 'Bước 1/2: Tải File 1, File 2 hoặc cả 2 file Excel (File 2 đọc đủ từ A1 đến A2+ và chỉ thêm mới bản chưa có)'
+                  : 'Bước 2/2: Xem trước kết quả tính toán, gán hạng mục thay đổi & xác nhận lưu các phiên bản mới'}
               </p>
             </div>
           </div>
@@ -410,8 +448,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                       Lọc khoảng thời gian áp dụng (Tùy chọn)
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Để trống cả 2 ô để đọc <strong>100% toàn bộ</strong> các dòng từ phiên bản{' '}
-                      <strong className="font-mono">A2</strong> trở lên trong file Excel. Chỉ lọc khi bạn chủ động chọn ngày.
+                      Để trống cả 2 ô để đọc <strong>100% toàn bộ</strong> các phiên bản hợp lệ trong file Excel (File 2 giữ đầy đủ cả <strong className="font-mono">A1</strong> và <strong className="font-mono">A2+</strong>, tự bỏ qua bản đã có).
                     </p>
                   </div>
 
@@ -579,7 +616,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                       )}
                     </div>
                     <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Hàng 1 là tiêu đề lớn; dòng tên cột thực tế ở <strong>Hàng 2</strong> (Mã Hàng, Phiên bản, Ngày bắt đầu áp dụng, Công đoạn, Giá, ST Auto, ST Manual...). Tự động ưu tiên ST Auto YES và cộng gộp công đoạn; có thể tải độc lập hoặc ghép bổ sung giá vào bản ghi đã nhập từ File 1.
+                      Hàng 1 là tiêu đề lớn; dòng tên cột thực tế ở <strong>Hàng 2</strong> (Mã Hàng, Phiên bản, Ngày bắt đầu áp dụng, Công đoạn, Giá, ST Auto, ST Manual...). Lấy toàn bộ phiên bản từ <strong>A1 → A2+</strong>, tự nối chuỗi đơn giá và chỉ thêm mới phiên bản chưa tồn tại trên hệ thống.
                     </p>
                   </div>
 
@@ -630,7 +667,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                     </span>
                   )}
                   <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700">
-                    Tổng mã áp dụng trong kỳ:{' '}
+                    Tổng phiên bản đọc được:{' '}
                     <strong
                       data-testid="st-pa-import-sum-total"
                       className="font-mono text-[#14539E]"
@@ -645,17 +682,38 @@ export const StPriceAdjustmentImportModal: React.FC<
                       className="font-mono"
                     >
                       {formatNumberVN(liveSummary.insertCount)}
-                    </strong>
+                    </strong>{' '}
+                    phiên bản (gồm{' '}
+                    <span className="font-mono">
+                      {formatNumberVN(liveSummary.insertA1Count)}
+                    </span>{' '}
+                    A1,{' '}
+                    <span className="font-mono">
+                      {formatNumberVN(liveSummary.insertA2PlusCount)}
+                    </span>{' '}
+                    A2+)
                   </span>
-                  <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 font-semibold text-[#14539E]">
-                    Cập nhật đè:{' '}
-                    <strong
-                      data-testid="st-pa-import-sum-update"
-                      className="font-mono"
-                    >
-                      {formatNumberVN(liveSummary.updateCount)}
-                    </strong>
+                  <span
+                    data-testid="st-pa-import-sum-skip-existing"
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-300 font-semibold text-slate-600"
+                  >
+                    Bỏ qua đã có:{' '}
+                    <strong className="font-mono">
+                      {formatNumberVN(liveSummary.skippedExistingCount)}
+                    </strong>{' '}
+                    phiên bản
                   </span>
+                  {liveSummary.updateCount > 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-blue-50 border border-blue-200 font-semibold text-[#14539E]">
+                      Cập nhật đè:{' '}
+                      <strong
+                        data-testid="st-pa-import-sum-update"
+                        className="font-mono"
+                      >
+                        {formatNumberVN(liveSummary.updateCount)}
+                      </strong>
+                    </span>
+                  )}
                   {liveSummary.waitingForFile2Count > 0 && (
                     <span
                       data-testid="st-pa-import-sum-waiting-f2"
@@ -714,12 +772,26 @@ export const StPriceAdjustmentImportModal: React.FC<
                       ? `Lọc ${
                           fromDate ? `từ ${formatAdjustmentDateVN(fromDate)}` : 'đến'
                         }${toDate ? ` – ${formatAdjustmentDateVN(toDate)}` : ' trở đi'}`
-                      : 'Đọc 100% A2+ (không lọc ngày)'}{' '}
-                    (bỏ {formatNumberVN(analysisResult.summary.skippedA1Count)} A1
-                    {analysisResult.summary.outOfRangeCount > 0
-                      ? `, ${formatNumberVN(analysisResult.summary.outOfRangeCount)} ngoài kỳ`
+                      : analysisResult.importMode === 'file1_only'
+                      ? 'Đọc 100% A2+ (không lọc ngày)'
+                      : 'Đọc 100% A1 → A2+ (không lọc ngày)'}
+                    {analysisResult.summary.skippedA1Count > 0 ||
+                    analysisResult.summary.outOfRangeCount > 0
+                      ? ` (${[
+                          analysisResult.summary.skippedA1Count > 0
+                            ? `bỏ ${formatNumberVN(
+                                analysisResult.summary.skippedA1Count
+                              )} A1 File 1`
+                            : null,
+                          analysisResult.summary.outOfRangeCount > 0
+                            ? `${formatNumberVN(
+                                analysisResult.summary.outOfRangeCount
+                              )} ngoài kỳ`
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(', ')})`
                       : ''}
-                    )
                   </span>
                 )}
               </div>
@@ -799,12 +871,13 @@ export const StPriceAdjustmentImportModal: React.FC<
                           <input
                             type="checkbox"
                             aria-label="Chọn tất cả dòng xem trước"
+                            disabled={selectableItems.length === 0}
                             checked={
-                              previewItems.length > 0 &&
-                              selectedKeys.size === previewItems.length
+                              selectableItems.length > 0 &&
+                              selectedKeys.size === selectableItems.length
                             }
                             onChange={handleToggleSelectAll}
-                            className="w-3.5 h-3.5 rounded border-slate-300 text-[#14539E] cursor-pointer"
+                            className="w-3.5 h-3.5 rounded border-slate-300 text-[#14539E] cursor-pointer disabled:opacity-40"
                           />
                         </th>
                         <th className="w-10 px-2 py-2 text-center border-r border-slate-200">
@@ -852,12 +925,18 @@ export const StPriceAdjustmentImportModal: React.FC<
                       {previewItems.map((item, idx) => {
                         const isDec = item.changeRate < -0.001;
                         const isInc = item.changeRate > 0.001;
+                        const isSkippedExisting =
+                          item.importAction === 'skip_existing';
+                        const isRowSelected =
+                          !isSkippedExisting && selectedKeys.has(item.key);
                         return (
                           <tr
                             key={item.key}
                             data-testid={`st-pa-import-preview-row-${item.productCode}-${item.version}`}
                             className={`transition-colors ${
-                              item.missingOldPrice
+                              isSkippedExisting
+                                ? 'bg-slate-50/90 text-slate-400'
+                                : item.missingOldPrice
                                 ? 'bg-amber-50/40 hover:bg-amber-50/70'
                                 : item.notInCatalog
                                 ? 'bg-orange-50/30 hover:bg-orange-50/60'
@@ -867,10 +946,11 @@ export const StPriceAdjustmentImportModal: React.FC<
                             <td className="px-2 py-1.5 text-center border-r border-slate-100">
                               <input
                                 type="checkbox"
-                                checked={selectedKeys.has(item.key)}
+                                checked={isRowSelected}
+                                disabled={isSkippedExisting}
                                 onChange={() => handleToggleRowSelect(item.key)}
                                 aria-label={`Chọn ${item.productCode} ${item.version}`}
-                                className="w-3.5 h-3.5 rounded border-slate-300 text-[#14539E] cursor-pointer"
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-[#14539E] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               />
                             </td>
                             <td className="px-2 py-1.5 text-center font-mono text-[11px] text-slate-500 border-r border-slate-100">
@@ -911,9 +991,14 @@ export const StPriceAdjustmentImportModal: React.FC<
                               <select
                                 data-testid={`st-pa-import-row-cat-${item.productCode}-${item.version}`}
                                 value={item.changeCategory}
-                                disabled={item.preservedExistingMetadata}
-                                title={
+                                disabled={
+                                  isSkippedExisting ||
                                   item.preservedExistingMetadata
+                                }
+                                title={
+                                  isSkippedExisting
+                                    ? 'Phiên bản đã tồn tại trên hệ thống (Bỏ qua)'
+                                    : item.preservedExistingMetadata
                                     ? 'Giữ nguyên Hạng mục đã có từ File 1 (Smart Merge)'
                                     : undefined
                                 }
@@ -921,7 +1006,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                                   handleRowCategoryChange(item.key, e.target.value)
                                 }
                                 aria-label={`Hạng mục cho ${item.productCode} ${item.version}`}
-                                className="w-full h-7 px-1.5 text-[11px] font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#14539E] cursor-pointer disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                                className="w-full h-7 px-1.5 text-[11px] font-medium bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#14539E] cursor-pointer disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                               >
                                 {categoryOptions.map((cat) => (
                                   <option key={cat} value={cat}>
@@ -939,9 +1024,14 @@ export const StPriceAdjustmentImportModal: React.FC<
                               <input
                                 type="text"
                                 value={item.changeContent}
-                                disabled={item.preservedExistingMetadata}
-                                title={
+                                disabled={
+                                  isSkippedExisting ||
                                   item.preservedExistingMetadata
+                                }
+                                title={
+                                  isSkippedExisting
+                                    ? 'Phiên bản đã tồn tại trên hệ thống (Bỏ qua)'
+                                    : item.preservedExistingMetadata
                                     ? 'Giữ nguyên Nội dung đã có từ File 1 (Smart Merge)'
                                     : undefined
                                 }
@@ -950,7 +1040,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                                 }
                                 placeholder="Ghi chú nội dung..."
                                 aria-label={`Nội dung thay đổi ${item.productCode} ${item.version}`}
-                                className="w-full h-7 px-2 text-[11px] bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#14539E] disabled:bg-slate-100 disabled:text-slate-600 disabled:cursor-not-allowed"
+                                className="w-full h-7 px-2 text-[11px] bg-white border border-slate-200 rounded-md focus:outline-none focus:border-[#14539E] disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed"
                               />
                             </td>
                             <td className="px-2 py-1.5 text-right border-r border-slate-100">
@@ -958,6 +1048,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                                 type="number"
                                 step="0.001"
                                 min="0"
+                                disabled={isSkippedExisting || item.isBaselineA1}
                                 data-testid={`st-pa-import-row-old-price-${item.productCode}-${item.version}`}
                                 value={item.oldPrice}
                                 onChange={(e) =>
@@ -965,7 +1056,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                                 }
                                 aria-label={`Đơn giá cũ ${item.productCode} ${item.version}`}
                                 title={item.oldPriceSourceLabel}
-                                className={`w-24 h-7 px-2 text-right font-mono text-[11px] font-semibold rounded-md border focus:outline-none ${
+                                className={`w-24 h-7 px-2 text-right font-mono text-[11px] font-semibold rounded-md border focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 disabled:cursor-not-allowed ${
                                   item.missingOldPrice
                                     ? 'bg-amber-50 border-amber-400 text-amber-900 focus:border-amber-600'
                                     : 'bg-white border-slate-300 text-slate-800 focus:border-[#14539E]'
@@ -991,7 +1082,9 @@ export const StPriceAdjustmentImportModal: React.FC<
                             <td
                               data-testid={`st-pa-import-row-rate-${item.productCode}-${item.version}`}
                               className={`px-2 py-1.5 text-right font-mono font-bold tabular-nums border-r border-slate-100 whitespace-nowrap ${
-                                isDec
+                                isSkippedExisting
+                                  ? 'text-slate-400'
+                                  : isDec
                                   ? 'text-emerald-700'
                                   : isInc
                                   ? 'text-rose-600'
@@ -1005,28 +1098,42 @@ export const StPriceAdjustmentImportModal: React.FC<
                             <td className="px-2 py-1.5 text-center space-y-1">
                               <div>
                                 <span
+                                  data-testid={
+                                    isSkippedExisting
+                                      ? `st-pa-import-status-skip-${item.productCode}-${item.version}`
+                                      : `st-pa-import-status-${item.importAction}-${item.productCode}-${item.version}`
+                                  }
                                   className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                    item.importAction === 'update'
+                                    isSkippedExisting
+                                      ? 'bg-slate-100 text-slate-600 border border-slate-300'
+                                      : item.importAction === 'update'
                                       ? 'bg-blue-50 text-[#14539E] border border-blue-200'
                                       : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                   }`}
                                 >
-                                  {item.importAction === 'update'
+                                  {isSkippedExisting
+                                    ? 'Đã có (Bỏ qua)'
+                                    : item.importAction === 'update'
                                     ? 'Cập nhật đè'
                                     : 'Thêm mới'}
                                 </span>
                               </div>
-                              {item.preservedExistingMetadata && (
+                              {!isSkippedExisting && item.isBaselineA1 && (
+                                <div className="text-[10px] font-semibold text-slate-600">
+                                  Mốc gốc A1
+                                </div>
+                              )}
+                              {!isSkippedExisting && item.preservedExistingMetadata && (
                                 <div className="text-[10px] font-semibold text-indigo-700">
                                   Giữ TT File 1
                                 </div>
                               )}
-                              {item.preservedExistingPrices && (
+                              {!isSkippedExisting && item.preservedExistingPrices && (
                                 <div className="text-[10px] font-semibold text-indigo-700">
                                   Giữ giá File 2
                                 </div>
                               )}
-                              {item.missingOldPrice && (
+                              {!isSkippedExisting && item.missingOldPrice && (
                                 <div className="text-[10px] font-semibold text-amber-700">
                                   Thiếu giá cũ
                                 </div>
@@ -1036,7 +1143,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                                   Chưa có Danh mục
                                 </div>
                               )}
-                              {item.missingFile2Detail && (
+                              {!isSkippedExisting && item.missingFile2Detail && (
                                 <div className="text-[10px] font-semibold text-amber-700">
                                   Chưa có File 2
                                 </div>
@@ -1101,7 +1208,7 @@ export const StPriceAdjustmentImportModal: React.FC<
               <button
                 type="button"
                 data-testid="st-pa-import-confirm-save-btn"
-                disabled={isSaving || previewItems.length === 0}
+                disabled={isSaving || itemsToSave.length === 0}
                 onClick={() => void handleConfirmSave()}
                 className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-2xs disabled:opacity-50"
               >
@@ -1111,7 +1218,7 @@ export const StPriceAdjustmentImportModal: React.FC<
                   <Check className="w-3.5 h-3.5" />
                 )}
                 <span>
-                  Xác nhận lưu vào hệ thống ({formatNumberVN(previewItems.length)})
+                  Xác nhận lưu vào hệ thống ({formatNumberVN(itemsToSave.length)})
                 </span>
               </button>
             )}

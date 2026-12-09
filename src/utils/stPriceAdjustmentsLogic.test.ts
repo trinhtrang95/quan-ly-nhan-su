@@ -23,6 +23,7 @@ import {
   loadSavedDetailColumnVisibility,
   normalizeAdjustmentVersion,
   normalizeProductCodeForLookup,
+  normalizeStPriceAdjustmentRow,
   parseAdjustmentVersionNumber,
   readLocalStPriceAdjustments,
   roundUp2,
@@ -884,6 +885,40 @@ test('week-of-month helper, weekFilter, missing_old_price filter, and avgChangeR
   // (-20 + 25) / 2 = +2.5
   assert.ok(Math.abs(kpis.avgChangeRatePercent - 2.5) < 0.01);
 });
+
+test('normalizeStPriceAdjustmentRow preserves A1 baseline (version_num=1) while detail filter keeps only A2+', () => {
+  const normalizedA1 = normalizeStPriceAdjustmentRow({
+    id: 'row-a1',
+    product_code: 'NO-CAT-01',
+    version: 'A1',
+    version_num: 1,
+    applied_date: '2026-08-01',
+    old_price: 0,
+    new_price: 42.5,
+    change_rate: 99,
+  });
+  assert.equal(normalizedA1.version, 'A1');
+  assert.equal(normalizedA1.version_num, 1);
+  assert.equal(normalizedA1.change_rate, 0);
+
+  const emptyIndex = buildCatalogLookupIndex([], []);
+  const suggestion = computeSuggestedNextVersionAndOldPrice(
+    'NO-CAT-01',
+    [
+      {
+        productCode: 'NO-CAT-01',
+        version: 'A1',
+        appliedDate: '2026-08-01',
+        newPrice: 42.5,
+      },
+    ],
+    emptyIndex
+  );
+  assert.equal(suggestion.suggestedVersion, 'A2');
+  assert.equal(suggestion.suggestedOldPrice, 42.5);
+  assert.equal(suggestion.previousVersionLabel, 'A1');
+});
+
 
 
 

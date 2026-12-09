@@ -101,8 +101,11 @@ export interface PriceAdjustmentPreviewItem {
   confirmedDate: string | null;
   confirmedBy: string | null;
   oldPriceSourceLabel: string;
-  importAction: 'insert' | 'update';
+  importAction: 'insert' | 'update' | 'skip_existing';
   importMode: PriceAdjustmentImportMode;
+  defaultSelected: boolean;
+  existsInDb: boolean;
+  isBaselineA1: boolean;
   waitingForFile2: boolean;
   preservedExistingPrices: boolean;
   preservedExistingMetadata: boolean;
@@ -116,6 +119,9 @@ export interface PriceAdjustmentImportSummary {
   importMode: PriceAdjustmentImportMode;
   totalApplicableCount: number;
   insertCount: number;
+  insertA1Count: number;
+  insertA2PlusCount: number;
+  skippedExistingCount: number;
   updateCount: number;
   waitingForFile2Count: number;
   smartMergedCount: number;
@@ -823,7 +829,8 @@ export function computeNewPriceFromFile2Group(
 }
 
 /**
- * Trích xuất danh sách (Mã Hàng + Phiên bản + Ngày bắt đầu áp dụng) trực tiếp từ File 2 khi người dùng chỉ tải File 2.
+ * Trích xuất danh sách (Mã Hàng + Phiên bản + Ngày bắt đầu áp dụng) trực tiếp từ File 2:
+ * - Bao gồm TẤT CẢ phiên bản hợp lệ (A1, A2, A3, A4...; version_num >= 1).
  */
 function buildVersionEntriesFromFile2Rows(params: {
   rows: ReadonlyArray<File2DetailRow>;
@@ -831,6 +838,8 @@ function buildVersionEntriesFromFile2Rows(params: {
   toDate?: string;
   dedupeMode: PriceAdjustmentImportDedupeMode;
   existingByKey: Map<string, StPriceAdjustment>;
+  catalogIndex?: CatalogLookupIndex;
+  onlyA1?: boolean;
 }): {
   entries: File1VersionEntry[];
   skippedA1Count: number;
@@ -838,19 +847,16 @@ function buildVersionEntriesFromFile2Rows(params: {
   invalidDateCount: number;
   dedupedRemovedCount: number;
 } {
-  const { rows, dedupeMode, existingByKey } = params;
+  const { rows, dedupeMode, existingByKey, catalogIndex, onlyA1 } = params;
   const cleanFromDate = (params.fromDate ?? '').trim();
   const cleanToDate = (params.toDate ?? '').trim();
 
   const groupedByCodeVersion = new Map<string, File2DetailRow[]>();
-  const skippedA1Keys = new Set<string>();
 
   for (const row of rows) {
+    if (!row.version || row.versionNum < 1) continue;
+    if (onlyA1 && row.versionNum !== 1) continue;
     const key = `${row.productCode}::${row.version}`;
-    if (row.versionNum < 2) {
-      skippedA1Keys.add(key);
-      continue;
-    }
     const bucket = groupedByCodeVersion.get(key);
     if (bucket) bucket.push(row);
     else groupedByCodeVersion.set(key, [row]);
@@ -865,7 +871,16 @@ function buildVersionEntriesFromFile2Rows(params: {
     const existing = existingByKey.get(key);
     const appliedFromRows =
       groupRows.find((r) => Boolean(r.appliedDate))?.appliedDate || null;
-    const resolvedAppliedDate = appliedFromRows || existing?.applied_date || null;
+    const catalogMatch =
+      !appliedFromRows && !existing?.applied_date && catalogIndex
+        ? findCatalogProductMatch(catalogIndex, first.productCode)
+        : null;
+    const resolvedAppliedDate =
+      appliedFromRows ||
+      existing?.applied_date ||
+      (first.versionNum === 1
+        ? catalogMatch?.baselineDate || getLocalIsoDateToday()
+        : null);
 
     if (!resolvedAppliedDate) {
       invalidDateCount += 1;
@@ -932,7 +947,7 @@ function buildVersionEntriesFromFile2Rows(params: {
   const entries = Array.from(dedupMap.values());
   return {
     entries,
-    skippedA1Count: skippedA1Keys.size,
+    skippedA1Count: 0,
     outOfRangeCount,
     invalidDateCount,
     dedupedRemovedCount: candidates.length - entries.length,
@@ -986,6 +1001,9 @@ export function analyzePriceAdjustmentImportMatrices(params: {
     importMode,
     totalApplicableCount: 0,
     insertCount: 0,
+    insertA1Count: 0,
+    insertA2PlusCount: 0,
+    skippedExistingCount: 0,
     updateCount: 0,
     waitingForFile2Count: 0,
     smartMergedCount: 0,
@@ -1056,7 +1074,36 @@ export function analyzePriceAdjustmentImportMatrices(params: {
   let invalidDateCount = 0;
   let dedupedRemovedCount = 0;
 
-  if (file1Meta) {
+  if (file1Meta && file2Meta) {
+    versionEntries = file1Meta.rows.slice();
+    skippedA1Count = file1Meta.skippedA1Count;
+    outOfRangeCount = file1Meta.outOfRangeCount;
+    invalidDateCount = file1Meta.invalidDateCount;
+    dedupedRemovedCount = file1Meta.dedupedRemovedCount;
+
+    // Khi có cả File 1 + File 2: trích xuất thêm các mốc gốc A1 có trong File 2 (nếu File 1 chưa có)
+    if (dedupeMode !== 'per_product') {
+      const existingFile1Keys = new Set(
+        versionEntries.map((r) => `${r.productCode}::${r.version}`)
+      );
+      const a1FromFile2 = buildVersionEntriesFromFile2Rows({
+        rows: file2Meta.rows,
+        fromDate: cleanFromDate,
+        toDate: cleanToDate,
+        dedupeMode: 'per_version',
+        existingByKey,
+        catalogIndex,
+        onlyA1: true,
+      });
+      for (const a1Entry of a1FromFile2.entries) {
+        const a1Key = `${a1Entry.productCode}::${a1Entry.version}`;
+        if (!existingFile1Keys.has(a1Key)) {
+          versionEntries.push(a1Entry);
+          existingFile1Keys.add(a1Key);
+        }
+      }
+    }
+  } else if (file1Meta) {
     versionEntries = file1Meta.rows;
     skippedA1Count = file1Meta.skippedA1Count;
     outOfRangeCount = file1Meta.outOfRangeCount;
@@ -1069,6 +1116,7 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       toDate: cleanToDate,
       dedupeMode,
       existingByKey,
+      catalogIndex,
     });
     versionEntries = derived.entries;
     skippedA1Count = derived.skippedA1Count;
@@ -1103,9 +1151,9 @@ export function analyzePriceAdjustmentImportMatrices(params: {
   for (const entry of sortedForLookup) {
     const key = `${entry.productCode}::${entry.version}`;
     const existingSameKey = existingByKey.get(key);
-    const importAction: 'insert' | 'update' = existingSameKey
-      ? 'update'
-      : 'insert';
+    const isBaselineA1 = entry.versionNum === 1;
+    const isInsertOnlyMode =
+      importMode === 'file2_only' || importMode === 'both';
 
     // Liên kết trực tiếp Danh mục sản phẩm (st_products)
     const catalogMatch = findCatalogProductMatch(
@@ -1133,6 +1181,69 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       entry.specFromFile ||
       existingSameKey?.spec?.trim() ||
       '';
+
+    // Chế độ Insert-Only khi đọc File 2 (file2_only hoặc both):
+    // Nếu cặp (product_code, version) đã tồn tại trong DB từ trước -> Bỏ qua hoàn toàn, không ghi đè.
+    if (isInsertOnlyMode && existingSameKey) {
+      const keptOld = isBaselineA1
+        ? 0
+        : roundAdjustmentPrice(coerceFiniteNumber(existingSameKey.old_price, 0));
+      const keptNew = roundAdjustmentPrice(
+        coerceFiniteNumber(existingSameKey.new_price, 0)
+      );
+      const keptRate = isBaselineA1
+        ? 0
+        : keptNew <= 0
+        ? 0
+        : roundAdjustmentRate(computePriceChangeRatePercent(keptOld, keptNew));
+      const keptDate =
+        toIsoDateOnly(existingSameKey.applied_date) || entry.appliedDate;
+      const [yStr, mStr] = keptDate.split('-');
+      const reportYear = Number(yStr) || new Date().getFullYear();
+      const reportMonth = Number(mStr) || 1;
+
+      previewItems.push({
+        key,
+        productCode: entry.productCode,
+        line,
+        customer,
+        productName,
+        spec,
+        version: entry.version,
+        versionNum: entry.versionNum,
+        appliedDate: keptDate,
+        reportMonth,
+        reportYear,
+        oldPrice: keptOld,
+        newPrice: keptNew,
+        changeRate: keptRate,
+        changeCategory: normalizeStPriceAdjustmentCategory(
+          existingSameKey.change_category
+        ),
+        changeContent: existingSameKey.change_content || '',
+        registeredBy: existingSameKey.registered_by,
+        confirmedDate: toIsoDateOnly(existingSameKey.confirmed_date) || null,
+        confirmedBy: existingSameKey.confirmed_by,
+        oldPriceSourceLabel: 'Đã lưu trên hệ thống',
+        importAction: 'skip_existing',
+        importMode,
+        defaultSelected: false,
+        existsInDb: true,
+        isBaselineA1,
+        waitingForFile2: false,
+        preservedExistingPrices: true,
+        preservedExistingMetadata: true,
+        missingOldPrice: false,
+        notInCatalog,
+        missingFile2Detail: false,
+        stageGroupCount: 0,
+      });
+      continue;
+    }
+
+    const importAction: 'insert' | 'update' = existingSameKey
+      ? 'update'
+      : 'insert';
 
     const detailRows = hasFile2 ? file2ByCodeVersion.get(key) ?? [] : [];
     const computedF2 = hasFile2
@@ -1162,6 +1273,12 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       missingOldPrice = oldPrice <= 0;
       oldPriceSourceLabel =
         oldPrice > 0 ? 'Giữ giá File 2 sẵn có' : 'Chưa có đơn giá cũ';
+    } else if (isBaselineA1) {
+      // Mốc gốc A1 từ File 2: old_price = 0, new_price = giá tính từ File 2, change_rate = 0
+      oldPrice = 0;
+      missingOldPrice = false;
+      oldPriceSourceLabel = 'Mốc giá gốc A1';
+      missingFile2Detail = !computedF2.hasDetails;
     } else {
       // 1. Tìm phiên bản điều chỉnh liền kề trước đó (version_num nhỏ hơn gần nhất, đã có new_price > 0)
       // Ưu tiên tuyệt đối các bản ghi khớp chính xác product_code; chỉ fallback sang lookupCode (cắt hậu tố công đoạn) khi chưa có bản ghi khớp chính xác.
@@ -1254,14 +1371,6 @@ export function analyzePriceAdjustmentImportMatrices(params: {
         oldPrice = roundAdjustmentPrice(computedFile2A1);
         oldPriceSourceLabel = 'A1 (File 2)';
         missingOldPrice = false;
-      } else if (
-        importMode === 'file2_only' &&
-        existingSameKey &&
-        existingSameKey.new_price <= 0 &&
-        existingSameKey.old_price > 0
-      ) {
-        oldPrice = roundAdjustmentPrice(existingSameKey.old_price);
-        oldPriceSourceLabel = 'Đã nhập trước đó (File 1)';
       } else {
         oldPrice = 0;
         missingOldPrice = true;
@@ -1276,20 +1385,12 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       }
     }
 
-    if (importMode === 'file2_only' && existingSameKey) {
-      // Kịch bản Smart Merge: Đã nhập File 1 trước, nay nhập bổ sung File 2 -> Giữ metadata File 1
-      preservedExistingMetadata = true;
-    }
-
     const changeRate =
-      newPrice === 0
+      isBaselineA1 || newPrice === 0
         ? 0
         : roundAdjustmentRate(computePriceChangeRatePercent(oldPrice, newPrice));
 
-    const effectiveAppliedDate =
-      importMode === 'file2_only' && existingSameKey?.applied_date
-        ? existingSameKey.applied_date
-        : entry.appliedDate;
+    const effectiveAppliedDate = entry.appliedDate;
 
     const [yStr, mStr] = effectiveAppliedDate.split('-');
     const reportYear = Number(yStr) || new Date().getFullYear();
@@ -1300,17 +1401,11 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       : defaultCat;
     const changeContent = existingSameKey?.change_content || '';
     const registeredBy =
-      importMode === 'file2_only' && existingSameKey
-        ? existingSameKey.registered_by
-        : entry.registeredBy ?? existingSameKey?.registered_by ?? null;
+      entry.registeredBy ?? existingSameKey?.registered_by ?? null;
     const confirmedDate =
-      importMode === 'file2_only' && existingSameKey
-        ? existingSameKey.confirmed_date
-        : entry.confirmedDate ?? existingSameKey?.confirmed_date ?? null;
+      entry.confirmedDate ?? existingSameKey?.confirmed_date ?? null;
     const confirmedBy =
-      importMode === 'file2_only' && existingSameKey
-        ? existingSameKey.confirmed_by
-        : entry.confirmedBy ?? existingSameKey?.confirmed_by ?? null;
+      entry.confirmedBy ?? existingSameKey?.confirmed_by ?? null;
 
     previewItems.push({
       key,
@@ -1335,6 +1430,9 @@ export function analyzePriceAdjustmentImportMatrices(params: {
       oldPriceSourceLabel,
       importAction,
       importMode,
+      defaultSelected: true,
+      existsInDb: Boolean(existingSameKey),
+      isBaselineA1,
       waitingForFile2,
       preservedExistingPrices,
       preservedExistingMetadata,
@@ -1369,7 +1467,7 @@ export function analyzePriceAdjustmentImportMatrices(params: {
     }
   }
 
-  // Sắp xếp bảng Preview theo Ngày bắt đầu áp dụng tăng dần -> Mã Hàng tăng dần
+  // Sắp xếp bảng Preview theo Ngày bắt đầu áp dụng tăng dần -> Mã Hàng tăng dần -> Phiên bản tăng dần
   previewItems.sort((a, b) => {
     const dateCmp = a.appliedDate.localeCompare(b.appliedDate);
     if (dateCmp !== 0) return dateCmp;
@@ -1378,19 +1476,30 @@ export function analyzePriceAdjustmentImportMatrices(params: {
     return a.versionNum - b.versionNum;
   });
 
+  const insertItems = previewItems.filter((i) => i.importAction === 'insert');
   const summary: PriceAdjustmentImportSummary = {
     importMode,
     totalApplicableCount: previewItems.length,
-    insertCount: previewItems.filter((i) => i.importAction === 'insert').length,
+    insertCount: insertItems.length,
+    insertA1Count: insertItems.filter((i) => i.versionNum === 1).length,
+    insertA2PlusCount: insertItems.filter((i) => i.versionNum >= 2).length,
+    skippedExistingCount: previewItems.filter(
+      (i) => i.importAction === 'skip_existing'
+    ).length,
     updateCount: previewItems.filter((i) => i.importAction === 'update').length,
     waitingForFile2Count: previewItems.filter((i) => i.waitingForFile2).length,
     smartMergedCount: previewItems.filter(
-      (i) => i.preservedExistingMetadata || i.preservedExistingPrices
+      (i) =>
+        i.importAction !== 'skip_existing' &&
+        (i.preservedExistingMetadata || i.preservedExistingPrices)
     ).length,
-    missingOldPriceCount: previewItems.filter((i) => i.missingOldPrice).length,
+    missingOldPriceCount: previewItems.filter(
+      (i) => i.importAction !== 'skip_existing' && i.missingOldPrice
+    ).length,
     notInCatalogCount: previewItems.filter((i) => i.notInCatalog).length,
-    missingFile2DetailCount: previewItems.filter((i) => i.missingFile2Detail)
-      .length,
+    missingFile2DetailCount: previewItems.filter(
+      (i) => i.importAction !== 'skip_existing' && i.missingFile2Detail
+    ).length,
     skippedA1Count,
     outOfRangeCount,
     invalidDateCount,
@@ -1461,78 +1570,63 @@ export function buildSmartMergedAdjustmentUpsertInputs(params: {
     }
   }
 
-  return params.previewItems.map((item) => {
-    const existing = existingByKey.get(item.key);
+  return params.previewItems
+    .filter((item) => item.importAction !== 'skip_existing')
+    .map((item) => {
+      const existing = existingByKey.get(item.key);
+      const isBaselineA1 = item.versionNum === 1;
 
-    if (params.importMode === 'file2_only' && existing) {
+      if (
+        params.importMode === 'file1_only' &&
+        existing &&
+        existing.new_price > 0
+      ) {
+        return {
+          line: item.line || existing.line || '',
+          customer: item.customer || existing.customer || '',
+          product_name: item.productName || existing.product_name || '',
+          product_code: item.productCode,
+          spec: item.spec || existing.spec || '',
+          version: item.version,
+          change_category:
+            item.changeCategory ||
+            normalizeStPriceAdjustmentCategory(existing.change_category),
+          change_content:
+            item.changeContent.trim() || existing.change_content || '',
+          applied_date: item.appliedDate || existing.applied_date,
+          old_price: roundAdjustmentPrice(existing.old_price),
+          new_price: roundAdjustmentPrice(existing.new_price),
+          registered_by:
+            item.registeredBy ??
+            existing.registered_by ??
+            params.currentUserName ??
+            null,
+          confirmed_date: item.confirmedDate ?? existing.confirmed_date,
+          confirmed_by: item.confirmedBy ?? existing.confirmed_by,
+        };
+      }
+
       return {
-        line: item.line || existing.line || '',
-        customer: item.customer || existing.customer || '',
-        product_name: item.productName || existing.product_name || '',
+        line: item.line,
+        customer: item.customer,
+        product_name: item.productName,
         product_code: item.productCode,
-        spec: item.spec || existing.spec || '',
+        spec: item.spec,
         version: item.version,
-        change_category: normalizeStPriceAdjustmentCategory(
-          existing.change_category
-        ),
-        change_content: existing.change_content || '',
-        applied_date: existing.applied_date || item.appliedDate,
-        old_price: roundAdjustmentPrice(item.oldPrice),
+        change_category: item.changeCategory,
+        change_content: item.changeContent.trim(),
+        applied_date: item.appliedDate,
+        old_price: isBaselineA1 ? 0 : roundAdjustmentPrice(item.oldPrice),
         new_price: roundAdjustmentPrice(item.newPrice),
-        registered_by: existing.registered_by,
-        confirmed_date: existing.confirmed_date,
-        confirmed_by: existing.confirmed_by,
-      };
-    }
-
-    if (
-      params.importMode === 'file1_only' &&
-      existing &&
-      existing.new_price > 0
-    ) {
-      return {
-        line: item.line || existing.line || '',
-        customer: item.customer || existing.customer || '',
-        product_name: item.productName || existing.product_name || '',
-        product_code: item.productCode,
-        spec: item.spec || existing.spec || '',
-        version: item.version,
-        change_category:
-          item.changeCategory ||
-          normalizeStPriceAdjustmentCategory(existing.change_category),
-        change_content:
-          item.changeContent.trim() || existing.change_content || '',
-        applied_date: item.appliedDate || existing.applied_date,
-        old_price: roundAdjustmentPrice(existing.old_price),
-        new_price: roundAdjustmentPrice(existing.new_price),
         registered_by:
-          item.registeredBy ?? existing.registered_by ?? params.currentUserName ?? null,
-        confirmed_date: item.confirmedDate ?? existing.confirmed_date,
-        confirmed_by: item.confirmedBy ?? existing.confirmed_by,
+          item.registeredBy ??
+          (params.importMode === 'file2_only'
+            ? null
+            : params.currentUserName || null),
+        confirmed_date: item.confirmedDate || null,
+        confirmed_by: item.confirmedBy || null,
       };
-    }
-
-    return {
-      line: item.line,
-      customer: item.customer,
-      product_name: item.productName,
-      product_code: item.productCode,
-      spec: item.spec,
-      version: item.version,
-      change_category: item.changeCategory,
-      change_content: item.changeContent.trim(),
-      applied_date: item.appliedDate,
-      old_price: roundAdjustmentPrice(item.oldPrice),
-      new_price: roundAdjustmentPrice(item.newPrice),
-      registered_by:
-        item.registeredBy ??
-        (params.importMode === 'file2_only'
-          ? null
-          : params.currentUserName || null),
-      confirmed_date: item.confirmedDate || null,
-      confirmed_by: item.confirmedBy || null,
-    };
-  });
+    });
 }
 
 export interface SanitizedStPriceAdjustmentDbPayload {
@@ -1591,17 +1685,21 @@ export function sanitizePriceAdjustmentDbRow(
     version: string;
     applied_date: string;
   },
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  options?: { allowA1?: boolean }
 ): SanitizedStPriceAdjustmentDbPayload {
   const productCode = normalizeExactProductCode(raw.product_code);
   if (!productCode) {
     throw new Error('Thiếu Mã hàng trong dữ liệu điều chỉnh đơn giá.');
   }
 
+  const minVersionNum = options?.allowA1 ? 1 : 2;
   const { version, versionNum } = normalizeAdjustmentVersion(raw.version);
-  if (!version || !Number.isFinite(versionNum) || versionNum < 2) {
+  if (!version || !Number.isFinite(versionNum) || versionNum < minVersionNum) {
     throw new Error(
-      `Phiên bản không hợp lệ cho mã ${productCode} (yêu cầu từ A2 trở lên).`
+      options?.allowA1
+        ? `Phiên bản không hợp lệ cho mã ${productCode} (yêu cầu từ A1 trở lên).`
+        : `Phiên bản không hợp lệ cho mã ${productCode} (yêu cầu từ A2 trở lên).`
     );
   }
 
@@ -1623,13 +1721,16 @@ export function sanitizePriceAdjustmentDbRow(
   const reportYearRaw = Math.trunc(coerceFiniteNumber(raw.report_year, ym.year));
   const reportYear = reportYearRaw >= 2000 ? reportYearRaw : ym.year;
 
+  const isBaselineA1 = Math.trunc(versionNum) === 1;
   const rawOld = coerceFiniteNumber(raw.old_price, 0);
   const rawNew = coerceFiniteNumber(raw.new_price, 0);
-  const oldPrice = roundAdjustmentPrice(rawOld >= 0 ? rawOld : 0);
+  const oldPrice = isBaselineA1
+    ? 0
+    : roundAdjustmentPrice(rawOld >= 0 ? rawOld : 0);
   const newPrice = roundAdjustmentPrice(rawNew >= 0 ? rawNew : 0);
 
   const computedRate =
-    newPrice <= 0
+    isBaselineA1 || newPrice <= 0
       ? 0
       : roundAdjustmentRate(computePriceChangeRatePercent(oldPrice, newPrice));
   const clampedRate = Number.isFinite(computedRate)
@@ -1784,11 +1885,18 @@ export function extractDetailedImportErrorMessage(err: unknown): string {
         hint?: string;
         code?: string;
       };
+      const isVersionCheckErr =
+        parsed.code === '23514' &&
+        (parsed.message || '').includes('st_price_adjustments_version_num_check');
       const parts = [
         parsed.code ? `[${parsed.code}]` : null,
         parsed.message || bodyText,
         parsed.details ? `Chi tiết: ${parsed.details}` : null,
-        parsed.hint ? `Gợi ý: ${parsed.hint}` : null,
+        isVersionCheckErr
+          ? 'Gợi ý: Bảng st_price_adjustments đang giới hạn version_num >= 2. Hãy chạy lệnh SQL cập nhật CHECK (version_num >= 1) trong supabase_st_price_adjustments.sql để lưu phiên bản gốc A1.'
+          : parsed.hint
+          ? `Gợi ý: ${parsed.hint}`
+          : null,
       ].filter(Boolean);
       return `Lỗi lưu Supabase (HTTP ${status}): ${parts.join(' — ')}`;
     } catch {

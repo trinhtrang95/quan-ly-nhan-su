@@ -1606,23 +1606,29 @@ test('stWorkService exposes st_price_adjustments CRUD, SQL schema, version norma
   );
 });
 
-test('upsertStPriceAdjustments sanitizes 19 DB columns, preserves Smart Merge, and throws Supabase connection errors clearly', async (t) => {
+test('upsertStPriceAdjustments enforces Insert-Only on File 2 imports, allows A1, preserves file1_only Smart Merge, and throws Supabase errors clearly', async (t) => {
   const originalRequest = stWorkService.overtimeSupabase.request;
-  const requests: Array<{ method: string; path: string; body: unknown }> = [];
+  const requests: Array<{
+    method: string;
+    path: string;
+    prefer?: string;
+    body: unknown;
+  }> = [];
 
   t.after(() => {
     stWorkService.overtimeSupabase.request = originalRequest;
   });
 
-  // 1. Smart Merge File 2 onto existing File 1 row + strip UI flags
+  // 1. file2_only Insert-Only: MRBAM029480-HCM::A2 already exists on Supabase -> skipped; new A1 is inserted with ignore-duplicates & clean 19 DB columns
   stWorkService.overtimeSupabase.request = (async <T>(
     path: string,
     options: RequestInit = {}
   ): Promise<T> => {
     const method = (options.method || 'GET').toUpperCase();
+    const headers = (options.headers || {}) as Record<string, string>;
     const parsedBody =
       typeof options.body === 'string' ? JSON.parse(options.body) : null;
-    requests.push({ method, path, body: parsedBody });
+    requests.push({ method, path, prefer: headers.Prefer, body: parsedBody });
 
     if (method === 'GET' && path.startsWith('st_price_adjustments')) {
       return [
@@ -1663,7 +1669,7 @@ test('upsertStPriceAdjustments sanitizes 19 DB columns, preserves Smart Merge, a
     return undefined as unknown as T;
   }) as typeof originalRequest;
 
-  const dirtyRow = {
+  const existingDirtyA2 = {
     product_code: 'mrbam029480-hcm',
     version: 'a2',
     applied_date: '25-08-2026',
@@ -1672,7 +1678,6 @@ test('upsertStPriceAdjustments sanitizes 19 DB columns, preserves Smart Merge, a
     change_category: 'Khác',
     change_content: 'Ghi đè bị chặn',
     confirmed_date: '',
-    // Temporary UI preview keys that MUST NOT be sent to Supabase
     missingOldPrice: true,
     notInCatalog: false,
     isUpdate: true,
@@ -1680,27 +1685,129 @@ test('upsertStPriceAdjustments sanitizes 19 DB columns, preserves Smart Merge, a
     selected: true,
   } as unknown as stWorkService.UpsertStPriceAdjustmentInput;
 
-  const saved = await stWorkService.upsertStPriceAdjustments([dirtyRow], {
-    importMode: 'file2_only',
-  });
+  const freshA1 = {
+    product_code: 'mrbam029480-hcm',
+    version: 'a1',
+    applied_date: '01-08-2026',
+    old_price: 10, // must be forced to 0 for A1
+    new_price: 18.004,
+    change_category: 'Thay đổi định kỳ',
+    change_content: 'Mốc gốc A1',
+    confirmed_date: '',
+    missingOldPrice: false,
+    selected: true,
+  } as unknown as stWorkService.UpsertStPriceAdjustmentInput;
 
-  assert.equal(saved.length, 1);
+  const savedFile2 = await stWorkService.upsertStPriceAdjustments(
+    [existingDirtyA2, freshA1],
+    { importMode: 'file2_only' }
+  );
+
+  assert.equal(savedFile2.length, 1);
   assert.equal(requests.length, 2);
   assert.equal(requests[0].method, 'GET');
   assert.equal(requests[1].method, 'POST');
+  assert.equal(
+    requests[1].prefer,
+    'resolution=ignore-duplicates,return=representation'
+  );
   const sentRows = requests[1].body as Array<Record<string, unknown>>;
   assert.equal(sentRows.length, 1);
   assert.equal(sentRows[0].product_code, 'MRBAM029480-HCM');
-  assert.equal(sentRows[0].applied_date, '2026-08-25');
-  assert.equal(sentRows[0].change_category, 'Cải tiến ST');
-  assert.equal(sentRows[0].change_content, 'Nội dung gốc File 1');
-  assert.equal(sentRows[0].registered_by, 'lan');
-  assert.equal(sentRows[0].confirmed_date, '2026-08-26');
-  assert.equal(sentRows[0].confirmed_by, 'minh');
+  assert.equal(sentRows[0].version, 'A1');
+  assert.equal(sentRows[0].version_num, 1);
+  assert.equal(sentRows[0].old_price, 0);
+  assert.equal(sentRows[0].new_price, 18.01);
+  assert.equal(sentRows[0].change_rate, 0);
+  assert.equal(sentRows[0].applied_date, '2026-08-01');
   assert.equal('missingOldPrice' in sentRows[0], false);
   assert.equal('selected' in sentRows[0], false);
 
-  // 2. Network / Supabase errors must NOT be swallowed silently into localStorage
+  // If all rows in file2_only already exist in DB, POST must not be called at all
+  requests.length = 0;
+  const savedNone = await stWorkService.upsertStPriceAdjustments(
+    [existingDirtyA2],
+    { importMode: 'file2_only' }
+  );
+  assert.equal(savedNone.length, 0);
+  assert.equal(requests.length, 1); // GET check only, 0 POST calls
+
+  // 2. Smart Merge for file1_only preserves existing File 2 prices (new_price=28) when File 1 payload has new_price=0
+  requests.length = 0;
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string,
+    options: RequestInit = {}
+  ): Promise<T> => {
+    const method = (options.method || 'GET').toUpperCase();
+    const headers = (options.headers || {}) as Record<string, string>;
+    const parsedBody =
+      typeof options.body === 'string' ? JSON.parse(options.body) : null;
+    requests.push({ method, path, prefer: headers.Prefer, body: parsedBody });
+    if (method === 'GET' && path.startsWith('st_price_adjustments')) {
+      return [
+        {
+          id: 'db-f2',
+          report_month: 8,
+          report_year: 2026,
+          line: 'L2-HCM',
+          customer: 'KYOCERA',
+          product_name: 'Coil HCM',
+          product_code: 'MRBAM029480-HCM',
+          spec: 'Spec',
+          version: 'A2',
+          version_num: 2,
+          change_category: 'Thay đổi định kỳ',
+          change_content: '',
+          applied_date: '2026-08-25',
+          old_price: 36,
+          new_price: 28,
+          change_rate: -22.2,
+          registered_by: null,
+          confirmed_date: null,
+          confirmed_by: null,
+          created_at: '2026-08-25T00:00:00Z',
+          updated_at: '2026-08-25T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    if (method === 'POST' && path.startsWith('st_price_adjustments')) {
+      return (parsedBody as Record<string, unknown>[]).map((r, i) => ({
+        id: `saved-${i}`,
+        ...r,
+        created_at: '2026-08-25T00:00:00Z',
+      })) as unknown as T;
+    }
+    return undefined as unknown as T;
+  }) as typeof originalRequest;
+
+  const file1OnlyRow = {
+    product_code: 'mrbam029480-hcm',
+    version: 'a2',
+    applied_date: '26-08-2026',
+    old_price: 36,
+    new_price: 0,
+    change_category: 'Cải tiến ST',
+    change_content: 'Cập nhật từ File 1',
+    registered_by: 'hoa',
+  } as stWorkService.UpsertStPriceAdjustmentInput;
+
+  const savedFile1Merge = await stWorkService.upsertStPriceAdjustments(
+    [file1OnlyRow],
+    { importMode: 'file1_only' }
+  );
+  assert.equal(savedFile1Merge.length, 1);
+  assert.equal(requests[1].method, 'POST');
+  assert.equal(
+    requests[1].prefer,
+    'resolution=merge-duplicates,return=representation'
+  );
+  const mergedSent = (requests[1].body as Array<Record<string, unknown>>)[0];
+  assert.equal(mergedSent.old_price, 36);
+  assert.equal(mergedSent.new_price, 28);
+  assert.equal(mergedSent.change_category, 'Cải tiến ST');
+  assert.equal(mergedSent.registered_by, 'hoa');
+
+  // 3. Network / Supabase errors must NOT be swallowed silently into localStorage
   stWorkService.overtimeSupabase.request = (async (): Promise<never> => {
     throw new Error('Failed to fetch: connection refused');
   }) as typeof originalRequest;

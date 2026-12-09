@@ -338,8 +338,11 @@ test('analyzePriceAdjustmentImportWorkbooks chains consecutive A12->A13 prices, 
 
   assert.equal(result.summary.totalApplicableCount, 5);
   assert.equal(result.summary.insertCount, 4);
-  assert.equal(result.summary.updateCount, 1);
-  assert.equal(result.summary.missingOldPriceCount, 2); // PN-320 A3 + NEW-EXT-99 A2
+  assert.equal(result.summary.insertA1Count, 0);
+  assert.equal(result.summary.insertA2PlusCount, 4);
+  assert.equal(result.summary.skippedExistingCount, 1);
+  assert.equal(result.summary.updateCount, 0);
+  assert.equal(result.summary.missingOldPriceCount, 1); // NEW-EXT-99 A2 only (PN-320 A3 skipped, keeps DB 9.0)
   assert.equal(result.summary.notInCatalogCount, 1); // NEW-EXT-99
 
   const a12 = result.items.find((i) => i.key === 'AA-0148::A12');
@@ -369,11 +372,14 @@ test('analyzePriceAdjustmentImportWorkbooks chains consecutive A12->A13 prices, 
 
   const pn = result.items.find((i) => i.key === 'PN-320::A3');
   assert.ok(pn);
-  assert.equal(pn.importAction, 'update');
+  assert.equal(pn.importAction, 'skip_existing');
+  assert.equal(pn.defaultSelected, false);
+  assert.equal(pn.existsInDb, true);
   assert.equal(pn.changeCategory, 'Cải tiến ST');
   assert.equal(pn.changeContent, 'Existing content');
-  assert.equal(pn.missingOldPrice, true);
-  assert.equal(pn.oldPrice, 0);
+  assert.equal(pn.missingOldPrice, false);
+  assert.equal(pn.oldPrice, 9.0);
+  assert.equal(pn.newPrice, 8.5);
 
   const ext = result.items.find((i) => i.key === 'NEW-EXT-99::A2');
   assert.ok(ext);
@@ -523,7 +529,7 @@ test('Scenario A (file1_only) marks Chờ File 2 with newPrice=0, changeRate=0, 
   assert.equal(a2.waitingForFile2, true);
 });
 
-test('Scenario B (file2_only) extracts versions/dates from File 2, filters A1 & out-of-range, computes prices & chains', () => {
+test('Scenario B (file2_only) includes A1 + A2+, filters out-of-range, computes prices & chains A1 -> A2 -> A3', () => {
   const file2Rows: unknown[][] = [
     ['Trạng thái đơn giá tiêu chuẩn chi tiết'],
     [
@@ -544,11 +550,11 @@ test('Scenario B (file2_only) extracts versions/dates from File 2, filters A1 & 
       'ST Manual',
       'Số sản phẩm',
     ],
-    // A1 must be skipped
+    // A1 is now included as baseline (old_price = 0, new_price = 24.5, change_rate = 0)
     ['VF', 'VF8', '1421190-A01', 'Spec', 'A1', '25-08-2026', 'Q', 'Quấn', 'BT', 1, 10, 24.5, '', '', '', 1],
     // Out of date range -> skipped
     ['PN', 'PFC', 'PN-320', 'Spec', 'A2', '10-08-2026', 'K', 'Kiểm tra', 'BT', 1, 5, 9.0, '', '', '', 1],
-    // Valid A2 for 1421190-A01 (catalog A1 = 24.5) with ST Auto YES > ST Manual YES
+    // Valid A2 for 1421190-A01 (chains from A1 = 24.5) with ST Auto YES > ST Manual YES
     ['VF', 'VF8', '1421190-A01', 'Spec', 'A2', '25-08-2026', 'Q', 'Quấn dây', 'Máy', 1, 8, 12.0, '', 'YES', '', 1],
     ['VF', 'VF8', '1421190-A01', 'Spec', 'A2', '25-08-2026', 'Q', 'Quấn dây', 'Tay', 1, 12, 99.0, '', 'NO', 'YES', 1],
     ['VF', 'VF8', '1421190-A01', 'Spec', 'A2', '25-08-2026', 'H', 'Hàn', 'BT', 1, 5, 8.0, '', '', '', 1],
@@ -568,13 +574,25 @@ test('Scenario B (file2_only) extracts versions/dates from File 2, filters A1 & 
   });
 
   assert.equal(result.importMode, 'file2_only');
-  assert.equal(result.summary.skippedA1Count, 1);
+  assert.equal(result.summary.skippedA1Count, 0);
   assert.equal(result.summary.outOfRangeCount, 1);
-  assert.equal(result.items.length, 2);
+  assert.equal(result.summary.insertCount, 3);
+  assert.equal(result.summary.insertA1Count, 1);
+  assert.equal(result.summary.insertA2PlusCount, 2);
+  assert.equal(result.summary.skippedExistingCount, 0);
+  assert.equal(result.items.length, 3);
 
+  const a1 = result.items.find((i) => i.key === '1421190-A01::A1');
   const a2 = result.items.find((i) => i.key === '1421190-A01::A2');
   const a3 = result.items.find((i) => i.key === '1421190-A01::A3');
-  assert.ok(a2 && a3);
+  assert.ok(a1 && a2 && a3);
+  assert.equal(a1.isBaselineA1, true);
+  assert.equal(a1.oldPrice, 0);
+  assert.equal(a1.newPrice, 24.5);
+  assert.equal(a1.changeRate, 0);
+  assert.equal(a1.missingOldPrice, false);
+  assert.equal(a1.defaultSelected, true);
+
   assert.equal(a2.appliedDate, '2026-08-25');
   assert.equal(a2.oldPrice, 24.5);
   assert.equal(a2.newPrice, 20.0);
@@ -586,9 +604,9 @@ test('Scenario B (file2_only) extracts versions/dates from File 2, filters A1 & 
   assert.equal(a3.changeRate, -10);
 });
 
-test('Smart Merge Direction 1 (File 1 saved first, then file2_only) updates prices while strictly preserving File 1 metadata', () => {
-  const existingFile1Row: StPriceAdjustment = {
-    id: 'db-file1-first',
+test('File 2 Insert-Only skips existing DB (product_code, version) completely without overwriting, while inserting & chaining new versions', () => {
+  const existingDbRow: StPriceAdjustment = {
+    id: 'db-existing-a2',
     report_month: 8,
     report_year: 2026,
     line: 'S',
@@ -599,63 +617,83 @@ test('Smart Merge Direction 1 (File 1 saved first, then file2_only) updates pric
     version: 'A2',
     version_num: 2,
     change_category: 'Cải tiến ST',
-    change_content: 'Nội dung đã nhập ở File 1',
+    change_content: 'Nội dung gốc đã lưu trên Supabase',
     applied_date: '2026-08-25',
     old_price: 24.5,
-    new_price: 0,
-    change_rate: 0,
-    registered_by: null, // explicitly null to verify currentUserName is NOT injected over it
+    new_price: 21.0,
+    change_rate: -14.3,
+    registered_by: null,
     confirmed_date: '2026-08-26',
     confirmed_by: 'Trưởng nhóm A',
     created_at: '2026-08-25T00:00:00Z',
     updated_at: '2026-08-25T00:00:00Z',
   };
 
-  // File 2 does not even include an appliedDate column value -> falls back to existing.applied_date
+  // File 2 contains existing A2 (must be skipped, preserving 21.0 & metadata) + new A1 & new A3
   const file2Rows: unknown[][] = [
     ['Trạng thái đơn giá tiêu chuẩn chi tiết'],
-    ['Mã Hàng', 'Phiên bản', 'Công đoạn', 'Giá'],
-    ['1421190-A01', 'A2', 'Quấn dây', 20.0],
+    ['Mã Hàng', 'Phiên bản', 'Ngày bắt đầu áp dụng', 'Công đoạn', 'Giá'],
+    ['1421190-A01', 'A1', '20-08-2026', 'Quấn dây', 24.5],
+    ['1421190-A01', 'A2', '25-08-2026', 'Quấn dây', 99.0],
+    ['1421190-A01', 'A3', '29-08-2026', 'Quấn dây', 18.9],
   ];
 
   const analysis = analyzePriceAdjustmentImportWorkbooks({
     file1Buffer: null,
     file2Buffer: buildXlsxArrayBuffer(file2Rows),
-    fromDate: '2026-08-24',
-    toDate: '2026-08-30',
+    fromDate: '',
+    toDate: '',
     products: CATALOG_PRODUCTS,
     newProductStatuses: CATALOG_STATUSES,
-    existingAdjustments: [existingFile1Row],
+    existingAdjustments: [existingDbRow],
   });
 
   assert.equal(analysis.importMode, 'file2_only');
-  assert.equal(analysis.summary.smartMergedCount, 1);
-  assert.equal(analysis.items.length, 1);
+  assert.equal(analysis.summary.skippedExistingCount, 1);
+  assert.equal(analysis.summary.insertCount, 2);
+  assert.equal(analysis.summary.insertA1Count, 1);
+  assert.equal(analysis.summary.insertA2PlusCount, 1);
+  assert.equal(analysis.items.length, 3);
 
-  const item = analysis.items[0];
-  assert.equal(item.importAction, 'update');
-  assert.equal(item.preservedExistingMetadata, true);
-  assert.equal(item.newPrice, 20.0);
-  assert.equal(item.oldPrice, 24.5);
-  assert.equal(item.changeCategory, 'Cải tiến ST');
-  assert.equal(item.changeContent, 'Nội dung đã nhập ở File 1');
+  const skippedA2 = analysis.items.find((i) => i.version === 'A2');
+  const newA1 = analysis.items.find((i) => i.version === 'A1');
+  const newA3 = analysis.items.find((i) => i.version === 'A3');
+  assert.ok(skippedA2 && newA1 && newA3);
+
+  assert.equal(skippedA2.importAction, 'skip_existing');
+  assert.equal(skippedA2.defaultSelected, false);
+  assert.equal(skippedA2.existsInDb, true);
+  assert.equal(skippedA2.newPrice, 21.0); // Preserved DB price, NOT File 2's 99.0
+  assert.equal(skippedA2.changeCategory, 'Cải tiến ST');
+  assert.equal(skippedA2.changeContent, 'Nội dung gốc đã lưu trên Supabase');
+
+  assert.equal(newA1.importAction, 'insert');
+  assert.equal(newA1.oldPrice, 0);
+  assert.equal(newA1.newPrice, 24.5);
+  assert.equal(newA1.changeRate, 0);
+
+  // A3 chains from existing DB A2 (21.0)
+  assert.equal(newA3.importAction, 'insert');
+  assert.equal(newA3.oldPrice, 21.0);
+  assert.equal(newA3.newPrice, 18.9);
 
   const payloads = buildSmartMergedAdjustmentUpsertInputs({
     previewItems: analysis.items,
-    existingAdjustments: [existingFile1Row],
+    existingAdjustments: [existingDbRow],
     importMode: 'file2_only',
     currentUserName: 'Uploader User',
   });
 
-  assert.equal(payloads.length, 1);
-  assert.equal(payloads[0].old_price, 24.5);
-  assert.equal(payloads[0].new_price, 20.0);
-  assert.equal(payloads[0].applied_date, '2026-08-25');
-  assert.equal(payloads[0].change_category, 'Cải tiến ST');
-  assert.equal(payloads[0].change_content, 'Nội dung đã nhập ở File 1');
-  assert.equal(payloads[0].registered_by, null);
-  assert.equal(payloads[0].confirmed_date, '2026-08-26');
-  assert.equal(payloads[0].confirmed_by, 'Trưởng nhóm A');
+  // Only new A1 and new A3 are returned; skipped A2 is excluded completely
+  assert.equal(payloads.length, 2);
+  assert.deepEqual(
+    payloads.map((p) => p.version),
+    ['A1', 'A3']
+  );
+  assert.equal(payloads[0].old_price, 0);
+  assert.equal(payloads[0].new_price, 24.5);
+  assert.equal(payloads[1].old_price, 21.0);
+  assert.equal(payloads[1].new_price, 18.9);
 });
 
 test('Smart Merge Direction 2 (File 2 saved first, then file1_only) preserves File 2 prices while updating File 1 metadata', () => {
@@ -1072,7 +1110,7 @@ test('Preserves workshop/region suffixes (-HCM, -HN, -HQ) as distinct codes and 
   assert.equal(hn.oldPrice, 0);
 });
 
-test('Auto-populates old_price from File 2 A1 rows or hyphenated DD-MM-YYYY sanitization', () => {
+test('Auto-populates File 2 A1 baseline + chains A1 -> A2 and sanitizes hyphenated DD-MM-YYYY and allowA1', () => {
   const result = analyzePriceAdjustmentImportMatrices({
     file2Matrix: [
       ['Title'],
@@ -1087,11 +1125,42 @@ test('Auto-populates old_price from File 2 A1 rows or hyphenated DD-MM-YYYY sani
     existingAdjustments: [],
   });
 
-  assert.equal(result.summary.skippedA1Count, 1);
-  assert.equal(result.items.length, 1);
-  assert.equal(result.items[0].oldPrice, 50.0);
-  assert.equal(result.items[0].missingOldPrice, false);
-  assert.equal(result.items[0].oldPriceSourceLabel, 'A1 (File 2)');
+  assert.equal(result.summary.skippedA1Count, 0);
+  assert.equal(result.summary.insertA1Count, 1);
+  assert.equal(result.summary.insertA2PlusCount, 1);
+  assert.equal(result.items.length, 2);
+
+  const a1 = result.items.find((i) => i.version === 'A1');
+  const a2 = result.items.find((i) => i.version === 'A2');
+  assert.ok(a1 && a2);
+  assert.equal(a1.oldPrice, 0);
+  assert.equal(a1.newPrice, 50.0);
+  assert.equal(a1.changeRate, 0);
+  assert.equal(a1.isBaselineA1, true);
+  assert.equal(a1.missingOldPrice, false);
+
+  assert.equal(a2.oldPrice, 50.0);
+  assert.equal(a2.newPrice, 45.0);
+  assert.equal(a2.changeRate, -10);
+  assert.equal(a2.missingOldPrice, false);
+  assert.equal(a2.oldPriceSourceLabel, 'A1 (cùng kỳ import)');
+
+  const cleanA1 = sanitizePriceAdjustmentDbRow(
+    {
+      product_code: 'NEW-NO-STATUS',
+      version: 'A1',
+      applied_date: '01-08-2026',
+      old_price: 99,
+      new_price: 50.0,
+    },
+    '2026-08-25T00:00:00.000Z',
+    { allowA1: true }
+  );
+  assert.equal(cleanA1.version, 'A1');
+  assert.equal(cleanA1.version_num, 1);
+  assert.equal(cleanA1.old_price, 0);
+  assert.equal(cleanA1.new_price, 50.0);
+  assert.equal(cleanA1.change_rate, 0);
 
   const clean = sanitizePriceAdjustmentDbRow(
     {
