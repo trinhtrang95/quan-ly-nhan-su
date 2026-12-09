@@ -23,6 +23,8 @@ import {
   createCompanyDepartment,
   deleteCompanyDepartment,
   fetchCompanyDepartments,
+  getCachedCompanyDepartments,
+  readLocalCompanyDepartments,
   updateCompanyDepartment,
 } from '../../services/settingsService';
 import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
@@ -77,8 +79,10 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
   // =========================================================================
   // KHỐI 1: BỘ PHẬN CẤP CÔNG TY (COMPANY DEPARTMENTS)
   // =========================================================================
-  const [companyDepartments, setCompanyDepartments] = useState<CompanyDepartment[]>([]);
-  const [loadingDepts, setLoadingDepts] = useState(true);
+  const [companyDepartments, setCompanyDepartments] = useState<CompanyDepartment[]>(
+    () => getCachedCompanyDepartments() ?? readLocalCompanyDepartments()
+  );
+  const [loadingDepts, setLoadingDepts] = useState(false);
   const [savingDept, setSavingDept] = useState(false);
   const [editingDeptId, setEditingDeptId] = useState<string | null>(null);
   const [deptNameInput, setDeptNameInput] = useState('');
@@ -90,7 +94,6 @@ export const CompanyOrgStructureTab: React.FC<CompanyOrgStructureTabProps> = ({
 
   useEffect(() => {
     let active = true;
-    setLoadingDepts(true);
     void fetchCompanyDepartments()
       .then((list) => {
         if (active) setCompanyDepartments(list);

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ALL_SYNC_DOMAINS,
   createDomainDebounceScheduler,
+  DOMAIN_TO_CACHE_PREFIXES,
+  getCachePrefixesForSyncDomain,
+  getCachePrefixesForTable,
   GLOBAL_REALTIME_CHANNEL_NAME,
   GLOBAL_SYNC_TABLES,
   mapTableToSyncDomains,
@@ -36,6 +40,8 @@ test('GLOBAL_REALTIME_CHANNEL_NAME and table registry include all required busin
     'st_change_requests',
     'st_customer_quotes',
     'st_verification',
+    'st_price_adjustments',
+    'st_price_adjustment_categories',
   ];
 
   for (const table of requiredTables) {
@@ -173,4 +179,34 @@ test('shouldRevalidateOnVisibility enforces visible state and >15s cooldown', ()
     }),
     true
   );
+});
+
+test('DOMAIN_TO_CACHE_PREFIXES covers all SyncDomains and maps tables to cache prefixes accurately', () => {
+  for (const domain of ALL_SYNC_DOMAINS) {
+    assert.ok(
+      Array.isArray(DOMAIN_TO_CACHE_PREFIXES[domain]),
+      `Missing cache prefix list for domain ${domain}`
+    );
+  }
+
+  assert.deepEqual(getCachePrefixesForSyncDomain('overtime'), [
+    'hr:overtime:forms:',
+  ]);
+  assert.deepEqual(getCachePrefixesForSyncDomain('department_kpi'), [
+    'hr:dept_kpi:',
+  ]);
+  assert.deepEqual(getCachePrefixesForTable('st_price_adjustments'), ['st:']);
+  assert.deepEqual(getCachePrefixesForTable('leave_logs'), [
+    'hr:leaves:',
+    'hr:overtime:leave_check',
+  ]);
+  assert.deepEqual(getCachePrefixesForTable('employees'), [
+    'hr:companies',
+    'hr:departments',
+    'hr:positions',
+    'hr:accounts',
+    'hr:employees',
+    'hr:leaves:',
+    'hr:overtime:leave_check',
+  ]);
 });

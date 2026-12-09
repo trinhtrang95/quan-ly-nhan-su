@@ -1,8 +1,18 @@
 import { CompanyDepartment } from '../types/hr';
+import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  setCache,
+  subscribeCache,
+} from '../services/appCache';
 import { getOvertimeSupabaseClient } from './overtimeFormsService';
 
 export const COMPANY_DEPARTMENTS_STORAGE_KEY = 'hr_pro_company_departments_v1';
 export const COMPANY_DEPARTMENTS_EVENT = 'hr-company-departments-changed';
+export const COMPANY_DEPARTMENTS_CACHE_KEY = 'hr:company_departments';
+export const COMPANY_DEPARTMENTS_SELECT_COLUMNS =
+  'id,name,code,sort_order,created_at';
 
 export const DEFAULT_COMPANY_DEPARTMENTS: CompanyDepartment[] = [
   { id: 'cdept-kt', name: 'Kỹ thuật', code: 'KT', sortOrder: 1 },
@@ -128,6 +138,7 @@ export function writeLocalCompanyDepartments(
   emitEvent = true
 ): CompanyDepartment[] {
   const sorted = sortCompanyDepartments(list);
+  setCache(COMPANY_DEPARTMENTS_CACHE_KEY, sorted, true);
   if (typeof window !== 'undefined' && window.localStorage) {
     try {
       window.localStorage.setItem(
@@ -146,12 +157,25 @@ export function writeLocalCompanyDepartments(
   return sorted;
 }
 
+export function getCachedCompanyDepartments(): CompanyDepartment[] | null {
+  return getCache<CompanyDepartment[]>(COMPANY_DEPARTMENTS_CACHE_KEY);
+}
+
+export function subscribeCompanyDepartmentsCache(
+  callback: (data: CompanyDepartment[] | null) => void
+): () => void {
+  return subscribeCache<CompanyDepartment[]>(
+    COMPANY_DEPARTMENTS_CACHE_KEY,
+    callback
+  );
+}
+
 async function querySupabaseCompanyDepartments(): Promise<CompanyDepartment[] | null> {
   try {
     const client = getOvertimeSupabaseClient();
     const { data, error } = await client
       .from('company_departments')
-      .select('*')
+      .select(COMPANY_DEPARTMENTS_SELECT_COLUMNS)
       .order('sort_order', { ascending: true });
 
     if (error || !Array.isArray(data)) {
@@ -167,7 +191,7 @@ async function querySupabaseCompanyDepartments(): Promise<CompanyDepartment[] | 
       const { data: inserted, error: insertErr } = await client
         .from('company_departments')
         .insert(seedPayload)
-        .select('*');
+        .select(COMPANY_DEPARTMENTS_SELECT_COLUMNS);
       if (!insertErr && Array.isArray(inserted) && inserted.length > 0) {
         const normalizedSeed = sortCompanyDepartments(
           inserted.map((r, i) => normalizeCompanyDepartmentRow(r as Record<string, unknown>, i))
@@ -186,11 +210,21 @@ async function querySupabaseCompanyDepartments(): Promise<CompanyDepartment[] | 
 }
 
 export async function fetchCompanyDepartments(): Promise<CompanyDepartment[]> {
-  const remote = await querySupabaseCompanyDepartments();
-  if (remote && remote.length > 0) {
-    return writeLocalCompanyDepartments(remote, false);
-  }
-  return readLocalCompanyDepartments();
+  return dedupeCacheFetch(COMPANY_DEPARTMENTS_CACHE_KEY, async () => {
+    const startGen = getCacheGeneration(COMPANY_DEPARTMENTS_CACHE_KEY);
+    const remote = await querySupabaseCompanyDepartments();
+    if (remote && remote.length > 0) {
+      if (getCacheGeneration(COMPANY_DEPARTMENTS_CACHE_KEY) === startGen) {
+        return writeLocalCompanyDepartments(remote, false);
+      }
+      return remote;
+    }
+    const local = readLocalCompanyDepartments();
+    if (getCacheGeneration(COMPANY_DEPARTMENTS_CACHE_KEY) === startGen) {
+      setCache(COMPANY_DEPARTMENTS_CACHE_KEY, local, true);
+    }
+    return local;
+  });
 }
 
 export async function createCompanyDepartment(input: {
@@ -218,7 +252,7 @@ export async function createCompanyDepartment(input: {
         code: cleanCode,
         sort_order: nextSortOrder,
       })
-      .select('*')
+      .select(COMPANY_DEPARTMENTS_SELECT_COLUMNS)
       .single();
 
     if (!error && data) {
@@ -273,7 +307,7 @@ export async function updateCompanyDepartment(
         sort_order: resolvedSort,
       })
       .eq('id', id)
-      .select('*')
+      .select(COMPANY_DEPARTMENTS_SELECT_COLUMNS)
       .single();
 
     if (!error && data) {

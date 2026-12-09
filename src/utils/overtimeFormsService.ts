@@ -3,6 +3,13 @@ import {
   RealtimePostgresChangesPayload,
   SupabaseClient,
 } from '@supabase/supabase-js';
+import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  invalidateCache,
+  setCache,
+} from '../services/appCache';
 import { Employee, LeaveRecord, LeaveRecordType } from '../types/hr';
 import {
   mapSupabaseRowToLeaveRecord,
@@ -15,6 +22,26 @@ import {
   DEFAULT_OVERTIME_SETTINGS,
   normalize24hTime,
 } from './workScheduleLogic';
+
+export const OVERTIME_CACHE_KEYS = {
+  PREFIX: 'hr:overtime:',
+  FORMS_PREFIX: 'hr:overtime:forms:',
+  FORMS_ALL: 'hr:overtime:forms:ALL',
+  LEAVE_CHECK: 'hr:overtime:leave_check',
+} as const;
+
+export const OVERTIME_FORMS_SELECT_COLUMNS =
+  'id,form_code,department,overtime_date,total_blocks,total_employees,total_hours,status,is_locked,created_by,created_at,updated_at,deleted_at';
+export const OVERTIME_FORMS_LEGACY_COLUMNS =
+  'id,form_code,department,overtime_date,total_blocks,total_employees,total_hours,status,created_by,created_at,updated_at,deleted_at';
+export const OVERTIME_FORM_ITEMS_SELECT_COLUMNS =
+  'id,form_id,overtime_date,block_order,item_order,block_id,employee_id,employee_code,full_name,reason_vi,reason_kr,start_time,end_time,created_at,deleted_at';
+export const OVERTIME_FORM_ITEMS_LEGACY_COLUMNS =
+  'id,form_id,overtime_date,block_order,item_order,block_id,employee_id,employee_code,full_name,reason_vi,reason_kr,start_time,end_time,created_at';
+export const OVERTIME_LEAVE_CHECK_SELECT_COLUMNS =
+  'id,employee_id,leave_type,start_date,end_date,duration,reason,paper_status,deleted_at,is_deleted,created_at';
+export const OVERTIME_LEAVE_CHECK_LEGACY_COLUMNS =
+  'id,employee_id,leave_type,start_date,end_date,duration,reason,created_at';
 
 function formatDateToFormStyleLocal(isoDate: string): string {
   if (!isoDate) return '';
@@ -3678,100 +3705,261 @@ async function fetchAllOvertimePagedRows<TRow>(
   return { data: rows, error: null };
 }
 
+export function getOvertimeFormsCacheKey(filter?: {
+  year?: number;
+  month?: number;
+}): string {
+  if (!filter || typeof filter.year !== 'number') {
+    return OVERTIME_CACHE_KEYS.FORMS_ALL;
+  }
+  if (typeof filter.month === 'number' && filter.month >= 1 && filter.month <= 12) {
+    return `${OVERTIME_CACHE_KEYS.FORMS_PREFIX}${filter.year}-${String(
+      filter.month
+    ).padStart(2, '0')}`;
+  }
+  return `${OVERTIME_CACHE_KEYS.FORMS_PREFIX}${filter.year}`;
+}
+
+export function buildOvertimeDateRangeBounds(filter?: {
+  year?: number;
+  month?: number;
+}): { startDate: string; endDate: string } | null {
+  if (!filter || typeof filter.year !== 'number') return null;
+  if (typeof filter.month === 'number' && filter.month >= 1 && filter.month <= 12) {
+    const mm = String(filter.month).padStart(2, '0');
+    const lastDay = new Date(filter.year, filter.month, 0).getDate();
+    return {
+      startDate: shiftIsoDateDays(`${filter.year}-${mm}-01`, -15),
+      endDate: shiftIsoDateDays(
+        `${filter.year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+        15
+      ),
+    };
+  }
+  return {
+    startDate: shiftIsoDateDays(`${filter.year}-01-01`, -15),
+    endDate: shiftIsoDateDays(`${filter.year}-12-31`, 15),
+  };
+}
+
+export function getCachedOvertimeForms(filter?: {
+  year?: number;
+  month?: number;
+}): OvertimeFormWithItems[] | null {
+  const exact = getCache<OvertimeFormWithItems[]>(
+    getOvertimeFormsCacheKey(filter)
+  );
+  if (exact) return exact;
+  const all = getCache<OvertimeFormWithItems[]>(OVERTIME_CACHE_KEYS.FORMS_ALL);
+  if (!all) return null;
+  const bounds = buildOvertimeDateRangeBounds(filter);
+  if (!bounds) return all;
+  return all.filter((f) => {
+    const d = (f.overtime_date || '').trim();
+    if (d && d >= bounds.startDate && d <= bounds.endDate) return true;
+    return (f.overtime_dates || []).some(
+      (dt) => dt >= bounds.startDate && dt <= bounds.endDate
+    );
+  });
+}
+
+let resolvedOvertimeFormsUseLegacy = false;
+
 /**
  * Fetches all non-deleted overtime forms with their active line items directly from Supabase
  * using `.is('deleted_at', null)` on both `overtime_forms` and `overtime_form_items`
  * with full 1,000-row pagination so high-order blocks are never silently truncated.
  */
-export async function fetchOvertimeForms(): Promise<{
+export async function fetchOvertimeForms(filter?: {
+  year?: number;
+  month?: number;
+}): Promise<{
   forms: OvertimeFormWithItems[];
   source: 'supabase' | 'local';
   schemaNeedsMigration?: boolean;
 }> {
-  const client = getOvertimeSupabaseClient();
-  let schemaNeedsMigration = false;
+  const cacheKey = getOvertimeFormsCacheKey(filter);
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
+    const client = getOvertimeSupabaseClient();
+    const bounds = buildOvertimeDateRangeBounds(filter);
+    let schemaNeedsMigration = resolvedOvertimeFormsUseLegacy;
 
-  try {
-    const formsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormRow>(
-      (from, to) =>
-        client
+    const queryFormsWithLegacy = () =>
+      fetchAllOvertimePagedRows<SupabaseOvertimeFormRow>((from, to) => {
+        let query = client
           .from('overtime_forms')
-          .select('*')
-          .is('deleted_at', null)
+          .select(OVERTIME_FORMS_LEGACY_COLUMNS)
+          .is('deleted_at', null);
+        if (bounds) {
+          query = query
+            .gte('overtime_date', bounds.startDate)
+            .lte('overtime_date', bounds.endDate);
+        }
+        return query
           .order('created_at', { ascending: false })
           .order('id', { ascending: true })
-          .range(from, to)
-    );
+          .range(from, to);
+      });
 
-    if (formsRes.error) {
-      throw formsRes.error;
-    }
+    try {
+      let formsRes = resolvedOvertimeFormsUseLegacy
+        ? await queryFormsWithLegacy()
+        : await fetchAllOvertimePagedRows<SupabaseOvertimeFormRow>((from, to) => {
+            let query = client
+              .from('overtime_forms')
+              .select(OVERTIME_FORMS_SELECT_COLUMNS)
+              .is('deleted_at', null);
+            if (bounds) {
+              query = query
+                .gte('overtime_date', bounds.startDate)
+                .lte('overtime_date', bounds.endDate);
+            }
+            return query
+              .order('created_at', { ascending: false })
+              .order('id', { ascending: true })
+              .range(from, to);
+          });
 
-    let itemsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
-      (from, to) =>
-        client
-          .from('overtime_form_items')
-          .select('*')
-          .is('deleted_at', null)
-          .order('block_order', { ascending: true })
-          .order('item_order', { ascending: true })
-          .order('id', { ascending: true })
-          .range(from, to)
-    );
-
-    if (itemsRes.error && isUndefinedColumnError(itemsRes.error)) {
-      schemaNeedsMigration = true;
-      itemsRes = await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
-        (from, to) =>
-          client
-            .from('overtime_form_items')
-            .select('*')
-            .order('block_order', { ascending: true })
-            .order('item_order', { ascending: true })
-            .order('id', { ascending: true })
-            .range(from, to)
-      );
-    }
-
-    if (itemsRes.error) {
-      throw itemsRes.error;
-    }
-
-    const formsRows = formsRes.data;
-    const itemRows = itemsRes.data;
-
-    const itemsByForm = new Map<string, OvertimeFormItemRecord[]>();
-    for (const rawItem of itemRows) {
-      if (rawItem.deleted_at) continue;
-      const mapped = mapSupabaseItemRow(rawItem);
-      if (mapped.deleted_at) continue;
-      if (!itemsByForm.has(mapped.form_id)) {
-        itemsByForm.set(mapped.form_id, []);
+      if (formsRes.error && isUndefinedColumnError(formsRes.error)) {
+        schemaNeedsMigration = true;
+        resolvedOvertimeFormsUseLegacy = true;
+        formsRes = await queryFormsWithLegacy();
       }
-      itemsByForm.get(mapped.form_id)!.push(mapped);
-    }
 
-    const hydrated: OvertimeFormWithItems[] = formsRows
-      .filter((f) => !f.deleted_at)
-      .map((f) => hydrateOvertimeFormRow(f, itemsByForm.get(f.id) || []));
+      if (formsRes.error) {
+        throw formsRes.error;
+      }
 
-    // Supabase is authoritative: clear legacy local delete/edit overrides so all users stay synced
-    clearStaleLocalOvertimeOverrides();
-    writeLocalForms(hydrated);
-    return { forms: hydrated, source: 'supabase', schemaNeedsMigration };
-  } catch {
-    const localForms = readLocalForms(false)
-      .filter((f) => !f.deleted_at)
-      .map((f) => ({
-        ...f,
-        items: (f.items || []).filter((item) => !item.deleted_at),
-      }))
-      .sort(
-        (a, b) =>
-          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      const formsRows = formsRes.data;
+      const activeFormIds = Array.from(
+        new Set(formsRows.filter((f) => !f.deleted_at).map((f) => f.id))
       );
-    return { forms: localForms, source: 'local', schemaNeedsMigration };
-  }
+
+      let itemRows: SupabaseOvertimeFormItemRow[] = [];
+      if (bounds) {
+        if (activeFormIds.length > 0) {
+          for (const idChunk of chunkArray(activeFormIds, 100)) {
+            let chunkRes =
+              await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+                (from, to) =>
+                  client
+                    .from('overtime_form_items')
+                    .select(OVERTIME_FORM_ITEMS_SELECT_COLUMNS)
+                    .in('form_id', idChunk)
+                    .is('deleted_at', null)
+                    .order('block_order', { ascending: true })
+                    .order('item_order', { ascending: true })
+                    .order('id', { ascending: true })
+                    .range(from, to)
+              );
+
+            if (chunkRes.error && isUndefinedColumnError(chunkRes.error)) {
+              schemaNeedsMigration = true;
+              chunkRes =
+                await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+                  (from, to) =>
+                    client
+                      .from('overtime_form_items')
+                      .select(OVERTIME_FORM_ITEMS_LEGACY_COLUMNS)
+                      .in('form_id', idChunk)
+                      .order('block_order', { ascending: true })
+                      .order('item_order', { ascending: true })
+                      .order('id', { ascending: true })
+                      .range(from, to)
+                );
+            }
+
+            if (chunkRes.error) {
+              throw chunkRes.error;
+            }
+            itemRows.push(...chunkRes.data);
+          }
+        }
+      } else {
+        let itemsRes =
+          await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+            (from, to) =>
+              client
+                .from('overtime_form_items')
+                .select(OVERTIME_FORM_ITEMS_SELECT_COLUMNS)
+                .is('deleted_at', null)
+                .order('block_order', { ascending: true })
+                .order('item_order', { ascending: true })
+                .order('id', { ascending: true })
+                .range(from, to)
+          );
+
+        if (itemsRes.error && isUndefinedColumnError(itemsRes.error)) {
+          schemaNeedsMigration = true;
+          itemsRes =
+            await fetchAllOvertimePagedRows<SupabaseOvertimeFormItemRow>(
+              (from, to) =>
+                client
+                  .from('overtime_form_items')
+                  .select(OVERTIME_FORM_ITEMS_LEGACY_COLUMNS)
+                  .order('block_order', { ascending: true })
+                  .order('item_order', { ascending: true })
+                  .order('id', { ascending: true })
+                  .range(from, to)
+            );
+        }
+
+        if (itemsRes.error) {
+          throw itemsRes.error;
+        }
+        itemRows = itemsRes.data;
+      }
+
+      const itemsByForm = new Map<string, OvertimeFormItemRecord[]>();
+      for (const rawItem of itemRows) {
+        if (rawItem.deleted_at) continue;
+        const mapped = mapSupabaseItemRow(rawItem);
+        if (mapped.deleted_at) continue;
+        if (!itemsByForm.has(mapped.form_id)) {
+          itemsByForm.set(mapped.form_id, []);
+        }
+        itemsByForm.get(mapped.form_id)!.push(mapped);
+      }
+
+      const hydrated: OvertimeFormWithItems[] = formsRows
+        .filter((f) => !f.deleted_at)
+        .map((f) => hydrateOvertimeFormRow(f, itemsByForm.get(f.id) || []));
+
+      if (!bounds) {
+        // Supabase is authoritative: clear legacy local delete/edit overrides so all users stay synced
+        clearStaleLocalOvertimeOverrides();
+        writeLocalForms(hydrated);
+      }
+      if (getCacheGeneration(cacheKey) === startGen) {
+        setCache(cacheKey, hydrated, true);
+      }
+      return { forms: hydrated, source: 'supabase', schemaNeedsMigration };
+    } catch {
+      const localForms = readLocalForms(false)
+        .filter((f) => !f.deleted_at)
+        .filter((f) => {
+          if (!bounds) return true;
+          const d = (f.overtime_date || '').trim();
+          if (d && d >= bounds.startDate && d <= bounds.endDate) return true;
+          return (f.overtime_dates || []).some(
+            (dt) => dt >= bounds.startDate && dt <= bounds.endDate
+          );
+        })
+        .map((f) => ({
+          ...f,
+          items: (f.items || []).filter((item) => !item.deleted_at),
+        }))
+        .sort(
+          (a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        );
+      if (getCacheGeneration(cacheKey) === startGen) {
+        setCache(cacheKey, localForms, true);
+      }
+      return { forms: localForms, source: 'local', schemaNeedsMigration };
+    }
+  });
 }
 
 /**
@@ -3787,12 +3975,21 @@ export async function fetchOvertimeFormById(
   if (!cleanId) return null;
 
   try {
-    const formRes = await client
+    let formRes = await client
       .from('overtime_forms')
-      .select('*')
+      .select(OVERTIME_FORMS_SELECT_COLUMNS)
       .eq('id', cleanId)
       .is('deleted_at', null)
       .maybeSingle();
+
+    if (formRes.error && isUndefinedColumnError(formRes.error)) {
+      formRes = await client
+        .from('overtime_forms')
+        .select(OVERTIME_FORMS_LEGACY_COLUMNS)
+        .eq('id', cleanId)
+        .is('deleted_at', null)
+        .maybeSingle();
+    }
 
     if (formRes.error) throw formRes.error;
     if (!formRes.data || (formRes.data as SupabaseOvertimeFormRow).deleted_at) {
@@ -3803,7 +4000,7 @@ export async function fetchOvertimeFormById(
       (from, to) =>
         client
           .from('overtime_form_items')
-          .select('*')
+          .select(OVERTIME_FORM_ITEMS_SELECT_COLUMNS)
           .eq('form_id', cleanId)
           .is('deleted_at', null)
           .order('block_order', { ascending: true })
@@ -3817,7 +4014,7 @@ export async function fetchOvertimeFormById(
         (from, to) =>
           client
             .from('overtime_form_items')
-            .select('*')
+            .select(OVERTIME_FORM_ITEMS_LEGACY_COLUMNS)
             .eq('form_id', cleanId)
             .order('block_order', { ascending: true })
             .order('item_order', { ascending: true })
@@ -3945,7 +4142,7 @@ export async function saveOvertimeFormToHistory(
           status: newForm.status,
           created_by: newForm.created_by,
         })
-        .select('*');
+        .select(OVERTIME_FORMS_LEGACY_COLUMNS);
 
       if (!insertedRes.error) {
         insertedForms = (insertedRes.data || []) as SupabaseOvertimeFormRow[];
@@ -3994,7 +4191,7 @@ export async function saveOvertimeFormToHistory(
             end_time: item.end_time,
           }))
         )
-        .select('*');
+        .select(OVERTIME_FORM_ITEMS_LEGACY_COLUMNS);
 
       if (!insertedItemsRes.error && insertedItemsRes.data?.length) {
         newForm.items = (
@@ -4011,6 +4208,7 @@ export async function saveOvertimeFormToHistory(
     ...existingLocal.filter((f) => f.id !== newForm.id),
   ];
   writeLocalForms(updatedLocal);
+  invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
 
   return newForm;
 }
@@ -4051,85 +4249,86 @@ export async function createOrOpenOvertimeShell(
   );
   const nowIso = new Date().toISOString();
 
-  const upsertLocalShell = (shell: OvertimeFormWithItems) => {
-    clearLocalUpdatedForm(shell.id);
-    const localForms = readLocalForms(false).filter((f) => f.id !== shell.id);
-    writeLocalForms([shell, ...localForms]);
-  };
-
-  const restoreDeletedRow = async (
-    deletedRow: SupabaseOvertimeFormRow
-  ): Promise<OvertimeFormWithItems> => {
-    // Clear old items for the restored shell (hard-delete first, fallback to soft-delete)
-    const hardDeleteItems = await client
-      .from('overtime_form_items')
-      .delete()
-      .eq('form_id', deletedRow.id);
-
-    if (hardDeleteItems.error) {
-      await client
-        .from('overtime_form_items')
-        .update({ deleted_at: nowIso })
-        .eq('form_id', deletedRow.id)
-        .is('deleted_at', null);
-    }
-
-    const baseRestorePayload = {
-      form_code: canonicalCode,
-      department: departmentLabel,
-      overtime_date: cleanDate,
-      total_blocks: 0,
-      total_employees: 0,
-      total_hours: 0,
-      status: 'Mới tạo',
-      deleted_at: null,
-      updated_at: nowIso,
+    const upsertLocalShell = (shell: OvertimeFormWithItems) => {
+      clearLocalUpdatedForm(shell.id);
+      const localForms = readLocalForms(false).filter((f) => f.id !== shell.id);
+      writeLocalForms([shell, ...localForms]);
+      invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
     };
 
-    let restoreRes = await client
-      .from('overtime_forms')
-      .update({ ...baseRestorePayload, is_locked: false })
-      .eq('id', deletedRow.id)
-      .select('*')
-      .single();
+    const restoreDeletedRow = async (
+      deletedRow: SupabaseOvertimeFormRow
+    ): Promise<OvertimeFormWithItems> => {
+      // Clear old items for the restored shell (hard-delete first, fallback to soft-delete)
+      const hardDeleteItems = await client
+        .from('overtime_form_items')
+        .delete()
+        .eq('form_id', deletedRow.id);
 
-    if (restoreRes.error && isUndefinedColumnError(restoreRes.error)) {
-      restoreRes = await client
-        .from('overtime_forms')
-        .update(baseRestorePayload)
-        .eq('id', deletedRow.id)
-        .select('*')
-        .single();
-    }
-
-    if (restoreRes.error) {
-      const code = restoreRes.error.code;
-      const isRls =
-        code === '42501' ||
-        restoreRes.error.message.toLowerCase().includes('row-level security');
-      if (isRls) {
-        throw new OvertimeSupabaseActionError(
-          'Supabase RLS đang chặn khôi phục vỏ phiếu trên bảng overtime_forms (lỗi 42501). Vui lòng chạy mã SQL chuẩn hóa trên Supabase.',
-          code,
-          true
-        );
+      if (hardDeleteItems.error) {
+        await client
+          .from('overtime_form_items')
+          .update({ deleted_at: nowIso })
+          .eq('form_id', deletedRow.id)
+          .is('deleted_at', null);
       }
-      throw restoreRes.error;
-    }
 
-    const hydrated = hydrateOvertimeFormRow(
-      restoreRes.data as SupabaseOvertimeFormRow,
-      []
-    );
-    upsertLocalShell(hydrated);
-    return hydrated;
-  };
+      const baseRestorePayload = {
+        form_code: canonicalCode,
+        department: departmentLabel,
+        overtime_date: cleanDate,
+        total_blocks: 0,
+        total_employees: 0,
+        total_hours: 0,
+        status: 'Mới tạo',
+        deleted_at: null,
+        updated_at: nowIso,
+      };
+
+      let restoreRes = await client
+        .from('overtime_forms')
+        .update({ ...baseRestorePayload, is_locked: false })
+        .eq('id', deletedRow.id)
+        .select(OVERTIME_FORMS_SELECT_COLUMNS)
+        .single();
+
+      if (restoreRes.error && isUndefinedColumnError(restoreRes.error)) {
+        restoreRes = await client
+          .from('overtime_forms')
+          .update(baseRestorePayload)
+          .eq('id', deletedRow.id)
+          .select(OVERTIME_FORMS_LEGACY_COLUMNS)
+          .single();
+      }
+
+      if (restoreRes.error) {
+        const code = restoreRes.error.code;
+        const isRls =
+          code === '42501' ||
+          restoreRes.error.message.toLowerCase().includes('row-level security');
+        if (isRls) {
+          throw new OvertimeSupabaseActionError(
+            'Supabase RLS đang chặn khôi phục vỏ phiếu trên bảng overtime_forms (lỗi 42501). Vui lòng chạy mã SQL chuẩn hóa trên Supabase.',
+            code,
+            true
+          );
+        }
+        throw restoreRes.error;
+      }
+
+      const hydrated = hydrateOvertimeFormRow(
+        restoreRes.data as SupabaseOvertimeFormRow,
+        []
+      );
+      upsertLocalShell(hydrated);
+      return hydrated;
+    };
 
   try {
     // 1. Check active (`deleted_at is null`) forms for this date or canonical code
     const activeRes = await client
       .from('overtime_forms')
-      .select('*')
+      .select(OVERTIME_FORMS_LEGACY_COLUMNS)
       .is('deleted_at', null)
       .or(`overtime_date.eq.${cleanDate},form_code.eq.${canonicalCode}`)
       .order('created_at', { ascending: false })
@@ -4154,7 +4353,7 @@ export async function createOrOpenOvertimeShell(
     // 2. Check for soft-deleted record holding canonical `TC-YYYYMMDD`
     const deletedByCodeRes = await client
       .from('overtime_forms')
-      .select('*')
+      .select(OVERTIME_FORMS_LEGACY_COLUMNS)
       .eq('form_code', canonicalCode)
       .not('deleted_at', 'is', null)
       .order('updated_at', { ascending: false })
@@ -4186,7 +4385,7 @@ export async function createOrOpenOvertimeShell(
         status: 'Mới tạo',
         created_by: options?.createdBy ?? null,
       })
-      .select('*')
+      .select(OVERTIME_FORMS_LEGACY_COLUMNS)
       .single();
 
     if (insertRes.error) {
@@ -4194,7 +4393,7 @@ export async function createOrOpenOvertimeShell(
       if (insertRes.error.code === '23505') {
         const collisionRes = await client
           .from('overtime_forms')
-          .select('*')
+          .select(OVERTIME_FORMS_LEGACY_COLUMNS)
           .eq('form_code', canonicalCode)
           .limit(1);
         const collidedRow = (collisionRes.data || [])[0] as
@@ -4297,12 +4496,21 @@ export async function updateOvertimeFormInHistory(
   let syncedToSupabase = false;
   try {
     // Kiểm tra lại trạng thái chốt mới nhất trên Supabase trước khi ghi đè
-    const latestCheckRes = await client
+    let latestCheckRes = await client
       .from('overtime_forms')
-      .select('*')
+      .select(OVERTIME_FORMS_SELECT_COLUMNS)
       .eq('id', existingForm.id)
       .is('deleted_at', null)
       .maybeSingle();
+
+    if (latestCheckRes.error && isUndefinedColumnError(latestCheckRes.error)) {
+      latestCheckRes = await client
+        .from('overtime_forms')
+        .select(OVERTIME_FORMS_LEGACY_COLUMNS)
+        .eq('id', existingForm.id)
+        .is('deleted_at', null)
+        .maybeSingle();
+    }
 
     if (
       !latestCheckRes.error &&
@@ -4370,7 +4578,7 @@ export async function updateOvertimeFormInHistory(
             end_time: item.end_time,
           }))
         )
-        .select('*');
+        .select(OVERTIME_FORM_ITEMS_LEGACY_COLUMNS);
 
       if (insertedItemsRes.error) throw insertedItemsRes.error;
       if (insertedItemsRes.data && insertedItemsRes.data.length > 0) {
@@ -4399,6 +4607,7 @@ export async function updateOvertimeFormInHistory(
     ? localForms.map((f) => (f.id === updatedForm.id ? updatedForm : f))
     : [updatedForm, ...localForms];
   writeLocalForms(nextLocal);
+  invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
 
   return updatedForm;
 }
@@ -4539,7 +4748,7 @@ export async function replaceOvertimeFormItemsFromExcel(
           end_time: item.end_time,
         }))
       )
-      .select('*');
+      .select(OVERTIME_FORM_ITEMS_LEGACY_COLUMNS);
 
     if (insertedItemsRes.error) {
       throw insertedItemsRes.error;
@@ -4548,6 +4757,7 @@ export async function replaceOvertimeFormItemsFromExcel(
 
   // 6. Lock form (`is_locked = true`, `status = 'Đã chốt'`) for KPI Bộ phận sync
   const lockedForm = await lockOvertimeForm(targetForm.id);
+  invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
   return {
     form: lockedForm,
     replacedExisting,
@@ -4786,11 +4996,11 @@ export async function batchReplaceOvertimeFormsFromExcel(
         const [byCodeRes, byDateRes] = await Promise.all([
           client
             .from('overtime_forms')
-            .select('*')
+            .select(OVERTIME_FORMS_LEGACY_COLUMNS)
             .in('form_code', codesToQuery),
           client
             .from('overtime_forms')
-            .select('*')
+            .select(OVERTIME_FORMS_LEGACY_COLUMNS)
             .is('deleted_at', null)
             .in('overtime_date', datesToQuery),
         ]);
@@ -4921,13 +5131,13 @@ export async function batchReplaceOvertimeFormsFromExcel(
             baseHeaderPayloads.map((p) => ({ ...p, is_locked: true })),
             { onConflict: 'id' }
           )
-          .select('*');
+          .select(OVERTIME_FORMS_SELECT_COLUMNS);
 
         if (upsertRes.error && isUndefinedColumnError(upsertRes.error)) {
           upsertRes = await client
             .from('overtime_forms')
             .upsert(baseHeaderPayloads, { onConflict: 'id' })
-            .select('*');
+            .select(OVERTIME_FORMS_LEGACY_COLUMNS);
         }
 
         if (upsertRes.error) {
@@ -4972,7 +5182,7 @@ export async function batchReplaceOvertimeFormsFromExcel(
           const insertItemsRes = await client
             .from('overtime_form_items')
             .insert(itemChunk)
-            .select('*');
+            .select(OVERTIME_FORM_ITEMS_LEGACY_COLUMNS);
 
           if (insertItemsRes.error) {
             throw insertItemsRes.error;
@@ -5024,6 +5234,7 @@ export async function batchReplaceOvertimeFormsFromExcel(
           (f) => !savedIdSet.has(f.id)
         );
         writeLocalForms([...hydratedBatchForms, ...existingLocal]);
+        invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
 
         return {
           forms: hydratedBatchForms,
@@ -5105,7 +5316,7 @@ export async function lockOvertimeForm(
     })
     .eq('id', cleanId)
     .is('deleted_at', null)
-    .select('*')
+    .select(OVERTIME_FORMS_SELECT_COLUMNS)
     .maybeSingle();
 
   if (updateRes.error && isUndefinedColumnError(updateRes.error)) {
@@ -5117,7 +5328,7 @@ export async function lockOvertimeForm(
       })
       .eq('id', cleanId)
       .is('deleted_at', null)
-      .select('*')
+      .select(OVERTIME_FORMS_LEGACY_COLUMNS)
       .maybeSingle();
   }
 
@@ -5169,6 +5380,7 @@ export async function lockOvertimeForm(
     ? localForms.map((f) => (f.id === cleanId ? lockedForm : f))
     : [lockedForm, ...localForms];
   writeLocalForms(nextLocal);
+  invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
 
   return lockedForm;
 }
@@ -5201,7 +5413,7 @@ export async function unlockOvertimeForm(
     })
     .eq('id', cleanId)
     .is('deleted_at', null)
-    .select('*')
+    .select(OVERTIME_FORMS_SELECT_COLUMNS)
     .maybeSingle();
 
   if (updateRes.error && isUndefinedColumnError(updateRes.error)) {
@@ -5213,7 +5425,7 @@ export async function unlockOvertimeForm(
       })
       .eq('id', cleanId)
       .is('deleted_at', null)
-      .select('*')
+      .select(OVERTIME_FORMS_LEGACY_COLUMNS)
       .maybeSingle();
   }
 
@@ -5265,6 +5477,7 @@ export async function unlockOvertimeForm(
     ? localForms.map((f) => (f.id === cleanId ? hydrated : f))
     : [hydrated, ...localForms];
   writeLocalForms(nextLocal);
+  invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
 
   return hydrated;
 }
@@ -5300,7 +5513,7 @@ export async function softDeleteOvertimeForms(
   // 0. Chặn xóa phiếu đã chốt trên Supabase
   const lockCheckRes = await client
     .from('overtime_forms')
-    .select('*')
+    .select('id,status,is_locked')
     .in('id', cleanIds)
     .is('deleted_at', null);
 
@@ -5389,6 +5602,7 @@ export async function softDeleteOvertimeForms(
   const cleanSet = new Set(cleanIds);
   const localForms = readLocalForms(false).filter((form) => !cleanSet.has(form.id));
   writeLocalForms(localForms);
+  invalidateCache(OVERTIME_CACHE_KEYS.FORMS_PREFIX);
 
   return {
     deletedIds: cleanIds,
@@ -5600,10 +5814,14 @@ interface SupabaseLeaveLogQueryRow extends SupabaseLeaveLogRow {
   is_deleted?: boolean | null;
 }
 
+export function getCachedOvertimeLeaveCheckRecords(): OvertimeLeaveCheckEntry[] | null {
+  return getCache<OvertimeLeaveCheckEntry[]>(OVERTIME_CACHE_KEYS.LEAVE_CHECK);
+}
+
 /**
  * Fetches all active (`deleted_at is null` and `is_deleted !== true`) leave records
  * directly from Supabase `leave_logs` for cross-checking against overtime scheduling.
- * Gracefully falls back when `deleted_at` column is absent on legacy schemas.
+ * Excludes heavy proof_image_url payloads and gracefully falls back when optional columns are absent.
  */
 export async function fetchActiveLeaveRecordsForOvertimeCheck(
   employees: Employee[] = []
@@ -5611,38 +5829,53 @@ export async function fetchActiveLeaveRecordsForOvertimeCheck(
   records: OvertimeLeaveCheckEntry[];
   source: 'supabase' | 'error';
 }> {
-  const client = getOvertimeSupabaseClient();
-  const empMap = new Map<string, Employee>(
-    (employees || []).map((e) => [e.id, e])
-  );
-
-  try {
-    const queryRes = await client.from('leave_logs').select('*');
-
-    if (queryRes.error) {
-      throw queryRes.error;
-    }
-
-    const rawRows = (queryRes.data || []) as SupabaseLeaveLogQueryRow[];
-    const activeRows = rawRows.filter(
-      (row) => !row.deleted_at && row.is_deleted !== true
+  return dedupeCacheFetch(OVERTIME_CACHE_KEYS.LEAVE_CHECK, async () => {
+    const startGen = getCacheGeneration(OVERTIME_CACHE_KEYS.LEAVE_CHECK);
+    const client = getOvertimeSupabaseClient();
+    const empMap = new Map<string, Employee>(
+      (employees || []).map((e) => [e.id, e])
     );
 
-    const records: OvertimeLeaveCheckEntry[] = activeRows.map((row) => {
-      const mapped = mapSupabaseRowToLeaveRecord(row, empMap);
-      const emp = empMap.get(mapped.employeeId);
-      return {
-        ...mapped,
-        employeeCode: row.employee_code || emp?.employeeCode || undefined,
-        deletedAt: row.deleted_at ?? null,
-        isDeleted: Boolean(row.is_deleted),
-      };
-    });
+    try {
+      let queryRes = await client
+        .from('leave_logs')
+        .select(OVERTIME_LEAVE_CHECK_SELECT_COLUMNS);
 
-    return { records, source: 'supabase' };
-  } catch {
-    return { records: [], source: 'error' };
-  }
+      if (queryRes.error) {
+        queryRes = await client
+          .from('leave_logs')
+          .select(OVERTIME_LEAVE_CHECK_LEGACY_COLUMNS);
+      }
+
+      if (queryRes.error) {
+        throw queryRes.error;
+      }
+
+      const rawRows = (queryRes.data || []) as SupabaseLeaveLogQueryRow[];
+      const activeRows = rawRows.filter(
+        (row) => !row.deleted_at && row.is_deleted !== true
+      );
+
+      const records: OvertimeLeaveCheckEntry[] = activeRows.map((row) => {
+        const mapped = mapSupabaseRowToLeaveRecord(row, empMap);
+        const emp = empMap.get(mapped.employeeId);
+        return {
+          ...mapped,
+          employeeCode: row.employee_code || emp?.employeeCode || undefined,
+          deletedAt: row.deleted_at ?? null,
+          isDeleted: Boolean(row.is_deleted),
+        };
+      });
+
+      if (getCacheGeneration(OVERTIME_CACHE_KEYS.LEAVE_CHECK) === startGen) {
+        setCache(OVERTIME_CACHE_KEYS.LEAVE_CHECK, records, false);
+      }
+
+      return { records, source: 'supabase' };
+    } catch {
+      return { records: [], source: 'error' };
+    }
+  });
 }
 
 /**

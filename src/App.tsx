@@ -56,6 +56,12 @@ import {
   deleteLeaveLogFromSupabase,
   fetchHrOrgSnapshotFromSupabase,
   fetchLeaveLogsFromSupabase,
+  getCachedAccounts,
+  getCachedCompanies,
+  getCachedDepartments,
+  getCachedEmployees,
+  getCachedLeaveLogs,
+  getCachedPositions,
   loadOrSeedSupabaseData,
   updateEmployeeInSupabase,
   updateEmployeeShortNameInSupabase,
@@ -301,6 +307,8 @@ function AppContent() {
 
   // User Accounts (`app_users`) & Auth State
   const [accounts, setAccounts] = useState<UserAccount[]>(() => {
+    const cached = getCachedAccounts();
+    if (cached && cached.length > 0) return cached;
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.ACCOUNTS);
       return saved ? JSON.parse(saved) : INITIAL_USER_ACCOUNTS;
@@ -333,6 +341,8 @@ function AppContent() {
 
   // Company Units (`companies`) & Active Company State
   const [companyUnits, setCompanyUnits] = useState<CompanyUnit[]>(() => {
+    const cached = getCachedCompanies();
+    if (cached && cached.length > 0) return cached;
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.COMPANIES);
       return saved ? JSON.parse(saved) : INITIAL_COMPANY_UNITS;
@@ -361,6 +371,8 @@ function AppContent() {
 
   // Core Data State (`departments`, `positions`, `employees`, `leave_logs`)
   const [groups, setGroups] = useState<DepartmentGroup[]>(() => {
+    const cached = getCachedDepartments();
+    if (cached) return cached;
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.GROUPS);
       return saved ? JSON.parse(saved) : [];
@@ -370,6 +382,8 @@ function AppContent() {
   });
 
   const [positions, setPositions] = useState<PositionItem[]>(() => {
+    const cached = getCachedPositions();
+    if (cached && cached.length > 0) return cached;
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.POSITIONS);
       return saved ? JSON.parse(saved) : INITIAL_POSITIONS;
@@ -379,6 +393,8 @@ function AppContent() {
   });
 
   const [employees, setEmployees] = useState<Employee[]>(() => {
+    const cached = getCachedEmployees();
+    if (cached) return cached;
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.EMPLOYEES);
       return saved ? JSON.parse(saved) : [];
@@ -388,6 +404,8 @@ function AppContent() {
   });
 
   const [records, setRecords] = useState<LeaveRecord[]>(() => {
+    const cached = getCachedLeaveLogs();
+    if (cached) return cached;
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.RECORDS);
       return saved ? JSON.parse(saved) : [];
@@ -864,47 +882,91 @@ function AppContent() {
   // Strictly use groups registered in Settings
   const effectiveGroups: DepartmentGroup[] = companyGroups;
 
-  // Derived Real-time Dashboard & Matrix Calculations
-  const appNow = new Date();
-  const realCurrentYear = appNow.getFullYear();
-  const realCurrentMonth = appNow.getMonth() + 1;
-  const realTodayIso = `${realCurrentYear}-${String(realCurrentMonth).padStart(
-    2,
-    '0'
-  )}-${String(appNow.getDate()).padStart(2, '0')}`;
+  // Derived Real-time Dashboard & Matrix Calculations (memoized per calendar day)
+  const [realTodayIso, setRealTodayIso] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(now.getDate()).padStart(2, '0')}`;
+  });
 
-  const kpis = calculateDashboardKPIs(
-    companyEmployees,
-    companyRecords,
-    realTodayIso,
-    realCurrentMonth,
-    realCurrentYear
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = new Date();
+      const nextIso = `${now.getFullYear()}-${String(
+        now.getMonth() + 1
+      ).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      setRealTodayIso((prev) => (prev === nextIso ? prev : nextIso));
+    }, 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const { realCurrentYear, realCurrentMonth, realTodayDate } = useMemo(() => {
+    const [y, m, d] = realTodayIso.split('-').map(Number);
+    return {
+      realCurrentYear: y,
+      realCurrentMonth: m,
+      realTodayDate: new Date(y, m - 1, d, 12, 0, 0),
+    };
+  }, [realTodayIso]);
+
+  const kpis = useMemo(
+    () =>
+      calculateDashboardKPIs(
+        companyEmployees,
+        companyRecords,
+        realTodayIso,
+        realCurrentMonth,
+        realCurrentYear
+      ),
+    [companyEmployees, companyRecords, realTodayIso, realCurrentMonth, realCurrentYear]
   );
-  const departmentDist = calculateDepartmentDistribution(
-    companyEmployees,
-    effectiveGroups,
-    realTodayIso
+
+  const departmentDist = useMemo(
+    () =>
+      calculateDepartmentDistribution(
+        companyEmployees,
+        effectiveGroups,
+        realTodayIso
+      ),
+    [companyEmployees, effectiveGroups, realTodayIso]
   );
-  const leaveTypeDist = calculateMonthlyLeaveTypeDistribution(
-    companyRecords,
-    realCurrentMonth,
-    realCurrentYear
+
+  const leaveTypeDist = useMemo(
+    () =>
+      calculateMonthlyLeaveTypeDistribution(
+        companyRecords,
+        realCurrentMonth,
+        realCurrentYear
+      ),
+    [companyRecords, realCurrentMonth, realCurrentYear]
   );
-  const matrixRows2026 = calculateAnnualMatrixReport(
-    companyEmployees,
-    companyRecords,
-    realCurrentYear,
-    'ALL',
-    undefined,
-    undefined,
-    appNow
+
+  const matrixRows2026 = useMemo(
+    () =>
+      calculateAnnualMatrixReport(
+        companyEmployees,
+        companyRecords,
+        realCurrentYear,
+        'ALL',
+        undefined,
+        undefined,
+        realTodayDate
+      ),
+    [companyEmployees, companyRecords, realCurrentYear, realTodayDate]
   );
-  const sortedRecords = [...companyRecords].sort((a, b) =>
-    b.startDate.localeCompare(a.startDate)
+
+  const sortedRecords = useMemo(
+    () =>
+      [...companyRecords].sort((a, b) =>
+        b.startDate.localeCompare(a.startDate)
+      ),
+    [companyRecords]
   );
 
   // Next suggested employee code (e.g., NV001)
-  const nextSuggestedCode = (() => {
+  const nextSuggestedCode = useMemo(() => {
     const nums = employees
       .map((e) => {
         const m = e.employeeCode.match(/\d+/);
@@ -913,7 +975,7 @@ function AppContent() {
       .filter((n) => !isNaN(n) && n < 100000);
     const maxNum = nums.length > 0 ? Math.max(...nums) : 0;
     return `NV${String(maxNum + 1).padStart(3, '0')}`;
-  })();
+  }, [employees]);
 
   const logSystemActivity = useCallback(
     (

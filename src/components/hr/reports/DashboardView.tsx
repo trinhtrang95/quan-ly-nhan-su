@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users,
   Calendar,
@@ -56,10 +56,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenAddLeave,
   onInspectAttachment,
 }) => {
-  const empMap = new Map<string, Employee>(employees.map((e) => [e.id, e]));
+  const empMap = useMemo(
+    () => new Map<string, Employee>(employees.map((e) => [e.id, e])),
+    [employees]
+  );
 
   // Real-time reference date for KPI and birthday calculations
-  const [currentTime, setCurrentTime] = useState(new Date());
+  const [currentTime, setCurrentTime] = useState(() => new Date());
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 60000);
     return () => clearInterval(timer);
@@ -72,40 +75,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [topMonthFilter, setTopMonthFilter] = useState<string>('ALL_YEAR');
   const [topTab, setTopTab] = useState<'leave' | 'late'>('leave');
 
+  const currentYear = currentTime.getFullYear();
+  const currentMonth = currentTime.getMonth() + 1;
+  const currentDay = currentTime.getDate();
+
   // Real-time today's YYYY-MM-DD
-  const todayStr = `${currentTime.getFullYear()}-${String(
-    currentTime.getMonth() + 1
-  ).padStart(2, '0')}-${String(currentTime.getDate()).padStart(2, '0')}`;
+  const todayStr = useMemo(
+    () =>
+      `${currentYear}-${String(currentMonth).padStart(2, '0')}-${String(
+        currentDay
+      ).padStart(2, '0')}`,
+    [currentYear, currentMonth, currentDay]
+  );
 
   // 1. Active employees & working today calculation (100% synced via shared getHeadcountStatsOnDate)
-  const todayHeadcount = getHeadcountStatsOnDate(employees, records, todayStr);
+  const todayHeadcount = useMemo(
+    () => getHeadcountStatsOnDate(employees, records, todayStr),
+    [employees, records, todayStr]
+  );
   const activeEmployeesCount = todayHeadcount.totalCount;
-  const activeHeadcountEmpIds = new Set(
-    todayHeadcount.activeEmployees.map((e) => e.id)
+  const activeHeadcountEmpIds = useMemo(
+    () => new Set(todayHeadcount.activeEmployees.map((e) => e.id)),
+    [todayHeadcount.activeEmployees]
   );
   const workingTodayCount = todayHeadcount.presentCount;
 
   // 2. Leave today records (Phép năm, Không lương, Chế độ)
-  const leaveTodayRecords = records.filter(
-    (r) =>
-      activeHeadcountEmpIds.has(r.employeeId) &&
-      r.type !== 'late_early' &&
-      isDateInRange(todayStr, r.startDate, r.endDate || r.startDate)
+  const leaveTodayRecords = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          activeHeadcountEmpIds.has(r.employeeId) &&
+          r.type !== 'late_early' &&
+          isDateInRange(todayStr, r.startDate, r.endDate || r.startDate)
+      ),
+    [records, activeHeadcountEmpIds, todayStr]
   );
   const leaveTodayCount = leaveTodayRecords.length;
 
   // 3. Late today records (Đi muộn / Về sớm hôm nay)
-  const lateTodayRecords = records.filter(
-    (r) =>
-      activeHeadcountEmpIds.has(r.employeeId) &&
-      r.type === 'late_early' &&
-      isDateInRange(todayStr, r.startDate, r.endDate || r.startDate)
+  const lateTodayRecords = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          activeHeadcountEmpIds.has(r.employeeId) &&
+          r.type === 'late_early' &&
+          isDateInRange(todayStr, r.startDate, r.endDate || r.startDate)
+      ),
+    [records, activeHeadcountEmpIds, todayStr]
   );
   const lateTodayCount = lateTodayRecords.length;
 
   // 4. Missing paper records ("Chưa có")
-  const missingPaperRecords = records.filter(
-    (r) => (r.paperStatus || (r.attachmentUrl ? 'Đã có' : 'Chưa có')) === 'Chưa có'
+  const missingPaperRecords = useMemo(
+    () =>
+      records.filter(
+        (r) =>
+          (r.paperStatus || (r.attachmentUrl ? 'Đã có' : 'Chưa có')) ===
+          'Chưa có'
+      ),
+    [records]
   );
   const missingPaperCount = missingPaperRecords.length;
 
@@ -133,43 +162,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   // Prepare SVG Donut slices for Department Distribution
-  let cumulativePercent = 0;
-  const donutSlices = departmentDist.map((item) => {
-    const pct = item.percentage;
-    const dashArray = `${Math.max(pct, 0.5)} ${100 - Math.max(pct, 0.5)}`;
-    const dashOffset = -cumulativePercent;
-    cumulativePercent += pct;
-    return {
-      ...item,
-      dashArray,
-      dashOffset,
-    };
-  });
+  const donutSlices = useMemo(() => {
+    let cumulativePercent = 0;
+    return departmentDist.map((item) => {
+      const pct = item.percentage;
+      const dashArray = `${Math.max(pct, 0.5)} ${100 - Math.max(pct, 0.5)}`;
+      const dashOffset = -cumulativePercent;
+      cumulativePercent += pct;
+      return {
+        ...item,
+        dashArray,
+        dashOffset,
+      };
+    });
+  }, [departmentDist]);
 
   // Max value for bar chart scaling & clean Y-axis ticks
-  const rawMaxLeave = Math.max(...leaveTypeDist.map((d) => d.count), 0);
-  const yAxisMax = Math.max(Math.ceil(rawMaxLeave / 4) * 4, 8);
-  const yTicks = [
-    yAxisMax,
-    Math.round(yAxisMax * 0.75),
-    Math.round(yAxisMax * 0.5),
-    Math.round(yAxisMax * 0.25),
-    0,
-  ];
+  const { yAxisMax, yTicks } = useMemo(() => {
+    const rawMaxLeave = Math.max(...leaveTypeDist.map((d) => d.count), 0);
+    const maxVal = Math.max(Math.ceil(rawMaxLeave / 4) * 4, 8);
+    return {
+      yAxisMax: maxVal,
+      yTicks: [
+        maxVal,
+        Math.round(maxVal * 0.75),
+        Math.round(maxVal * 0.5),
+        Math.round(maxVal * 0.25),
+        0,
+      ],
+    };
+  }, [leaveTypeDist]);
 
   // Available Month/Year options for Column 2 Top Ranking filter
-  const currentYear = currentTime.getFullYear();
-  const currentMonth = currentTime.getMonth() + 1;
-  const currentDay = currentTime.getDate();
-
-  const monthOptions = Array.from({ length: 12 }, (_, idx) => {
-    const m = idx + 1;
-    const value = `${currentYear}-${String(m).padStart(2, '0')}`;
-    return {
-      value,
-      label: `Tháng ${String(m).padStart(2, '0')}/${currentYear}`,
-    };
-  });
+  const monthOptions = useMemo(
+    () =>
+      Array.from({ length: 12 }, (_, idx) => {
+        const m = idx + 1;
+        const value = `${currentYear}-${String(m).padStart(2, '0')}`;
+        return {
+          value,
+          label: `Tháng ${String(m).padStart(2, '0')}/${currentYear}`,
+        };
+      }),
+    [currentYear]
+  );
 
   // Compute Upcoming Birthdays for Column 1 Bottom
   const upcomingBirthdays = React.useMemo(() => {

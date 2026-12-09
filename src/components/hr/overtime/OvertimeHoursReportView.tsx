@@ -13,6 +13,7 @@ import { DepartmentGroup, Employee } from '../../../types/hr';
 import { formatNumberVN } from '../../../utils/errorAndSecurityService';
 import {
   fetchOvertimeForms,
+  getCachedOvertimeForms,
   getLocalTodayIsoDate,
   isOvertimeFormLocked,
   OvertimeFormWithItems,
@@ -63,12 +64,26 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  const [forms, setForms] = useState<OvertimeFormWithItems[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const initialFormsCache = getCachedOvertimeForms({
+    year: initialDateParts.year,
+    month: initialDateParts.month,
+  });
+
+  const [forms, setForms] = useState<OvertimeFormWithItems[]>(
+    () => initialFormsCache ?? getCachedOvertimeForms() ?? []
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(
+    () => initialFormsCache === null
+  );
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useConfiguredPageSize();
+
+  const overtimeFilter = useMemo(
+    () => ({ year: selectedYear, month: selectedMonth }),
+    [selectedYear, selectedMonth]
+  );
 
   const onShowToastRef = useRef(onShowToast);
   onShowToastRef.current = onShowToast;
@@ -79,7 +94,7 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
         setIsLoading(true);
       }
       try {
-        const res = await fetchOvertimeForms();
+        const res = await fetchOvertimeForms(overtimeFilter);
         setForms(res.forms);
         if (notify) {
           onShowToastRef.current?.(
@@ -92,15 +107,19 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
         }
       }
     },
-    []
+    [overtimeFilter]
   );
 
   useEffect(() => {
-    void loadForms(false, false);
+    const cached = getCachedOvertimeForms(overtimeFilter);
+    if (cached) {
+      setForms(cached);
+    }
+    void loadForms(false, cached !== null);
     return subscribeToSyncDomain('overtime', () => {
       void loadForms(false, true);
     });
-  }, [loadForms]);
+  }, [loadForms, overtimeFilter]);
 
   const lockedFormsCount = useMemo(
     () => forms.filter((f) => !f.deleted_at && isOvertimeFormLocked(f)).length,
@@ -365,7 +384,7 @@ export const OvertimeHoursReportView: React.FC<OvertimeHoursReportViewProps> = (
           ),
         }}
       >
-        {isLoading ? (
+        {isLoading && forms.length === 0 ? (
           <div className="flex-1 py-16 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs">
             <Loader2 className="w-6 h-6 text-[#14539E] animate-spin" />
             <span>Đang tổng hợp dữ liệu giờ tăng ca...</span>

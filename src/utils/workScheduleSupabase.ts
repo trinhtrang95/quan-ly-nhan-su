@@ -1,3 +1,10 @@
+import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  invalidateCache,
+  setCache,
+} from '../services/appCache';
 import { getOvertimeSupabaseClient, overtimeSupabase } from './overtimeFormsService';
 import {
   normalizeTargetGroups,
@@ -28,6 +35,50 @@ const WORK_SHIFTS_STORAGE_KEY = 'hr_pro_work_shifts_v1';
 const COMPANY_HOLIDAYS_STORAGE_KEY = 'hr_pro_company_holidays_v1';
 const HOLIDAY_PLAN_STORAGE_KEY = 'hr_pro_holiday_plans_v1';
 const OVERTIME_SETTINGS_STORAGE_KEY = 'hr_pro_overtime_settings_v1';
+
+export const WORK_SCHEDULE_CACHE_KEYS = {
+  SHIFTS: 'hr:work_shifts',
+  HOLIDAYS_PREFIX: 'hr:company_holidays:',
+  HOLIDAYS_ALL: 'hr:company_holidays:ALL',
+  OVERTIME_SETTINGS: 'hr:overtime_settings',
+} as const;
+
+export const WORK_SHIFTS_SELECT_COLUMNS =
+  'id,name,start_time,end_time,break_start,break_end,weekly_schedule,early_minutes,color,rate_percent,is_default,target_groups,created_at,updated_at';
+export const COMPANY_HOLIDAYS_SELECT_COLUMNS =
+  'id,year,holiday_date,title,type,is_custom,created_at,updated_at';
+export const OVERTIME_SETTINGS_SELECT_COLUMNS =
+  'id,weekday_rate,weekend_rate,holiday_rate,min_ot_minutes,rounding_minutes,auto_approve_ot,weekend_is_ot_only,dinner_break_rule,sunday_lunch_rule,updated_at';
+
+export function getCompanyHolidaysCacheKey(year?: number): string {
+  return typeof year === 'number'
+    ? `${WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_PREFIX}${year}`
+    : WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL;
+}
+
+export function getCachedWorkShifts(): WorkShift[] | null {
+  return getCache<WorkShift[]>(WORK_SCHEDULE_CACHE_KEYS.SHIFTS);
+}
+
+export function getCachedCompanyHolidays(year: number): CompanyHoliday[] | null {
+  const exact = getCache<CompanyHoliday[]>(getCompanyHolidaysCacheKey(year));
+  if (exact) return exact;
+  const all = getCache<CompanyHoliday[]>(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL);
+  if (all) {
+    return all
+      .filter((h) => h.year === year)
+      .sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
+  }
+  return null;
+}
+
+export function getCachedAllCompanyHolidays(): CompanyHoliday[] | null {
+  return getCache<CompanyHoliday[]>(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL);
+}
+
+export function getCachedOvertimeSettings(): OvertimeSettings | null {
+  return getCache<OvertimeSettings>(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS);
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -446,6 +497,7 @@ function readLocalShifts(companyId?: string | null): WorkShift[] {
 }
 
 function writeLocalShifts(shifts: WorkShift[]): void {
+  setCache(WORK_SCHEDULE_CACHE_KEYS.SHIFTS, shifts, true);
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(WORK_SHIFTS_STORAGE_KEY, JSON.stringify(shifts));
@@ -470,14 +522,19 @@ function readLocalHolidays(year: number): CompanyHoliday[] {
 }
 
 function writeLocalHolidays(year: number, holidays: CompanyHoliday[]): void {
+  setCache(getCompanyHolidaysCacheKey(year), holidays, true);
   if (typeof window === 'undefined') return;
   try {
     const raw = localStorage.getItem(COMPANY_HOLIDAYS_STORAGE_KEY);
     const existing: CompanyHoliday[] = raw ? JSON.parse(raw) : [];
     const kept = existing.filter((h) => h.year !== year);
+    const merged = [...kept, ...holidays].sort((a, b) =>
+      a.holidayDate.localeCompare(b.holidayDate)
+    );
+    setCache(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL, merged, true);
     localStorage.setItem(
       COMPANY_HOLIDAYS_STORAGE_KEY,
-      JSON.stringify([...kept, ...holidays])
+      JSON.stringify(merged)
     );
   } catch {
     // Ignore quota errors
@@ -575,48 +632,59 @@ export async function fetchWorkShifts(companyId?: string | null): Promise<{
   source: 'supabase' | 'local';
   schemaNeedsMigration: boolean;
 }> {
-  try {
-    const rows = await overtimeSupabase.request<SupabaseWorkShiftRow[]>(
-      'work_shifts?select=*&order=is_default.desc,created_at.asc'
-    );
+  return dedupeCacheFetch(WORK_SCHEDULE_CACHE_KEYS.SHIFTS, async () => {
+    const startGen = getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.SHIFTS);
+    try {
+      const rows = await overtimeSupabase.request<SupabaseWorkShiftRow[]>(
+        `work_shifts?select=${WORK_SHIFTS_SELECT_COLUMNS}&order=is_default.desc,created_at.asc`
+      );
 
-    if (!Array.isArray(rows) || rows.length === 0) {
-      // Seed default Ca hành chính (HC) into Supabase
-      const defaultShift = createDefaultAdminShift(companyId);
-      const inserted = await overtimeSupabase.request<SupabaseWorkShiftRow[]>(
-        'work_shifts?select=*',
-        {
-          method: 'POST',
-          headers: { Prefer: 'return=representation' },
-          body: JSON.stringify(toSupabaseShiftPayload(defaultShift)),
+      if (!Array.isArray(rows) || rows.length === 0) {
+        // Seed default Ca hành chính (HC) into Supabase
+        const defaultShift = createDefaultAdminShift(companyId);
+        const inserted = await overtimeSupabase.request<SupabaseWorkShiftRow[]>(
+          `work_shifts?select=${WORK_SHIFTS_SELECT_COLUMNS}`,
+          {
+            method: 'POST',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify(toSupabaseShiftPayload(defaultShift)),
+          }
+        );
+        const mapped = sortShifts(
+          (Array.isArray(inserted) ? inserted : []).map(mapSupabaseRowToWorkShift)
+        );
+        const resultShifts = mapped.length > 0 ? mapped : [defaultShift];
+        if (getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.SHIFTS) === startGen) {
+          writeLocalShifts(resultShifts);
         }
-      );
-      const mapped = sortShifts(
-        (Array.isArray(inserted) ? inserted : []).map(mapSupabaseRowToWorkShift)
-      );
-      const resultShifts = mapped.length > 0 ? mapped : [defaultShift];
-      writeLocalShifts(resultShifts);
+        return {
+          shifts: resultShifts,
+          source: 'supabase',
+          schemaNeedsMigration: false,
+        };
+      }
+
+      const mapped = sortShifts(rows.map(mapSupabaseRowToWorkShift));
+      if (getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.SHIFTS) === startGen) {
+        writeLocalShifts(mapped);
+      }
       return {
-        shifts: resultShifts,
+        shifts: mapped,
         source: 'supabase',
         schemaNeedsMigration: false,
       };
+    } catch (err) {
+      const local = sortShifts(readLocalShifts(companyId));
+      if (getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.SHIFTS) === startGen) {
+        setCache(WORK_SCHEDULE_CACHE_KEYS.SHIFTS, local, true);
+      }
+      return {
+        shifts: local,
+        source: 'local',
+        schemaNeedsMigration: isMissingTableOrSchemaError(err),
+      };
     }
-
-    const mapped = sortShifts(rows.map(mapSupabaseRowToWorkShift));
-    writeLocalShifts(mapped);
-    return {
-      shifts: mapped,
-      source: 'supabase',
-      schemaNeedsMigration: false,
-    };
-  } catch (err) {
-    return {
-      shifts: sortShifts(readLocalShifts(companyId)),
-      source: 'local',
-      schemaNeedsMigration: isMissingTableOrSchemaError(err),
-    };
-  }
+  });
 }
 
 export async function saveWorkShift(
@@ -652,7 +720,7 @@ export async function saveWorkShift(
     if (oldId && existingShifts.some((s) => s.id.toUpperCase() === oldId)) {
       if (oldId === normalizedCode) {
         const rows = await overtimeSupabase.request<SupabaseWorkShiftRow[]>(
-          `work_shifts?id=eq.${encodeURIComponent(oldId)}&select=*`,
+          `work_shifts?id=eq.${encodeURIComponent(oldId)}&select=${WORK_SHIFTS_SELECT_COLUMNS}`,
           {
             method: 'PATCH',
             headers: { Prefer: 'return=representation' },
@@ -663,7 +731,7 @@ export async function saveWorkShift(
       } else {
         // Code changed -> insert/upsert new code & delete old code row
         const rows = await overtimeSupabase.request<SupabaseWorkShiftRow[]>(
-          'work_shifts?on_conflict=id&select=*',
+          `work_shifts?on_conflict=id&select=${WORK_SHIFTS_SELECT_COLUMNS}`,
           {
             method: 'POST',
             headers: {
@@ -680,7 +748,7 @@ export async function saveWorkShift(
       }
     } else {
       const rows = await overtimeSupabase.request<SupabaseWorkShiftRow[]>(
-        'work_shifts?on_conflict=id&select=*',
+        `work_shifts?on_conflict=id&select=${WORK_SHIFTS_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: {
@@ -692,6 +760,7 @@ export async function saveWorkShift(
       persisted = Array.isArray(rows) ? rows[0] : null;
     }
 
+    invalidateCache(WORK_SCHEDULE_CACHE_KEYS.SHIFTS);
     const fresh = await fetchWorkShifts(companyId);
     const savedShift = persisted
       ? mapSupabaseRowToWorkShift(persisted)
@@ -775,6 +844,7 @@ export async function setDefaultWorkShift(
       }
     );
 
+    invalidateCache(WORK_SCHEDULE_CACHE_KEYS.SHIFTS);
     return await fetchWorkShifts(companyId);
   } catch (err) {
     const nextList = sortShifts(
@@ -809,6 +879,7 @@ export async function deleteWorkShift(
         method: 'DELETE',
       }
     );
+    invalidateCache(WORK_SCHEDULE_CACHE_KEYS.SHIFTS);
     return await fetchWorkShifts(companyId);
   } catch (err) {
     const nextList = sortShifts(existingShifts.filter((s) => s.id !== shiftId));
@@ -909,72 +980,95 @@ export async function fetchCompanyHolidays(
   source: 'supabase' | 'local';
   schemaNeedsMigration: boolean;
 }> {
-  try {
-    const rows = await overtimeSupabase.request<SupabaseCompanyHolidayRow[]>(
-      `company_holidays?year=eq.${year}&select=*&order=holiday_date.asc`
-    );
+  const cacheKey = getCompanyHolidaysCacheKey(year);
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
+    try {
+      const rows = await overtimeSupabase.request<SupabaseCompanyHolidayRow[]>(
+        `company_holidays?year=eq.${year}&select=${COMPANY_HOLIDAYS_SELECT_COLUMNS}&order=holiday_date.asc`
+      );
 
-    const mapped = (Array.isArray(rows) ? rows : [])
-      .map(mapSupabaseRowToCompanyHoliday)
-      .sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
+      const mapped = (Array.isArray(rows) ? rows : [])
+        .map(mapSupabaseRowToCompanyHoliday)
+        .sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
 
-    writeLocalHolidays(year, mapped);
-    return {
-      holidays: mapped,
-      source: 'supabase',
-      schemaNeedsMigration: false,
-    };
-  } catch (err) {
-    return {
-      holidays: readLocalHolidays(year),
-      source: 'local',
-      schemaNeedsMigration: isMissingTableOrSchemaError(err),
-    };
-  }
+      if (getCacheGeneration(cacheKey) === startGen) {
+        writeLocalHolidays(year, mapped);
+      }
+      return {
+        holidays: mapped,
+        source: 'supabase',
+        schemaNeedsMigration: false,
+      };
+    } catch (err) {
+      const local = readLocalHolidays(year);
+      if (getCacheGeneration(cacheKey) === startGen) {
+        setCache(cacheKey, local, true);
+      }
+      return {
+        holidays: local,
+        source: 'local',
+        schemaNeedsMigration: isMissingTableOrSchemaError(err),
+      };
+    }
+  });
 }
 
 export async function fetchAllCompanyHolidays(): Promise<{
   holidays: CompanyHoliday[];
   source: 'supabase' | 'local';
 }> {
-  try {
-    const rows = await overtimeSupabase.request<SupabaseCompanyHolidayRow[]>(
-      'company_holidays?select=*&order=holiday_date.asc'
-    );
-
-    const mapped = (Array.isArray(rows) ? rows : [])
-      .map(mapSupabaseRowToCompanyHoliday)
-      .sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
-
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(COMPANY_HOLIDAYS_STORAGE_KEY, JSON.stringify(mapped));
-      } catch {
-        // Ignore storage error
-      }
-    }
-
-    return {
-      holidays: mapped,
-      source: 'supabase',
-    };
-  } catch {
-    if (typeof window === 'undefined') {
-      return { holidays: [], source: 'local' };
-    }
+  return dedupeCacheFetch(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL, async () => {
+    const startGen = getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL);
     try {
-      const raw = localStorage.getItem(COMPANY_HOLIDAYS_STORAGE_KEY);
-      const parsed = raw ? (JSON.parse(raw) as CompanyHoliday[]) : [];
+      const rows = await overtimeSupabase.request<SupabaseCompanyHolidayRow[]>(
+        `company_holidays?select=${COMPANY_HOLIDAYS_SELECT_COLUMNS}&order=holiday_date.asc`
+      );
+
+      const mapped = (Array.isArray(rows) ? rows : [])
+        .map(mapSupabaseRowToCompanyHoliday)
+        .sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
+
+      if (getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL) === startGen) {
+        setCache(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL, mapped, true);
+      }
+
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(COMPANY_HOLIDAYS_STORAGE_KEY, JSON.stringify(mapped));
+        } catch {
+          // Ignore storage error
+        }
+      }
+
       return {
-        holidays: Array.isArray(parsed)
-          ? parsed.sort((a, b) => a.holidayDate.localeCompare(b.holidayDate))
-          : [],
-        source: 'local',
+        holidays: mapped,
+        source: 'supabase',
       };
     } catch {
-      return { holidays: [], source: 'local' };
+      if (typeof window === 'undefined') {
+        return { holidays: [], source: 'local' };
+      }
+      try {
+        const raw = localStorage.getItem(COMPANY_HOLIDAYS_STORAGE_KEY);
+        const parsed = raw ? (JSON.parse(raw) as CompanyHoliday[]) : [];
+        const local = Array.isArray(parsed)
+          ? parsed.sort((a, b) => a.holidayDate.localeCompare(b.holidayDate))
+          : [];
+        if (
+          getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL) === startGen
+        ) {
+          setCache(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_ALL, local, true);
+        }
+        return {
+          holidays: local,
+          source: 'local',
+        };
+      } catch {
+        return { holidays: [], source: 'local' };
+      }
     }
-  }
+  });
 }
 
 export async function replaceGeneratedCompanyHolidays(
@@ -1013,6 +1107,7 @@ export async function replaceGeneratedCompanyHolidays(
       });
     }
 
+    invalidateCache(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_PREFIX);
     return await fetchCompanyHolidays(year, companyId);
   } catch (err) {
     writeLocalHolidays(year, nextCombinedList);
@@ -1043,7 +1138,7 @@ export async function addManualCompanyHoliday(
   const cleanName = input.name.trim();
   try {
     const inserted = await overtimeSupabase.request<SupabaseCompanyHolidayRow[]>(
-      'company_holidays?select=*',
+      `company_holidays?select=${COMPANY_HOLIDAYS_SELECT_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -1058,6 +1153,7 @@ export async function addManualCompanyHoliday(
       }
     );
     const createdRow = Array.isArray(inserted) ? inserted[0] : null;
+    invalidateCache(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_PREFIX);
     const fresh = await fetchCompanyHolidays(input.year, companyId);
     const created = createdRow
       ? mapSupabaseRowToCompanyHoliday(createdRow)
@@ -1122,6 +1218,7 @@ export async function deleteCompanyHoliday(
         }
       );
     }
+    invalidateCache(WORK_SCHEDULE_CACHE_KEYS.HOLIDAYS_PREFIX);
     return await fetchCompanyHolidays(year, companyId);
   } catch (err) {
     const nextList = existingHolidays.filter((h) => h.id !== holidayId);
@@ -1331,6 +1428,7 @@ function readLocalOvertimeSettings(): OvertimeSettings {
 }
 
 function writeLocalOvertimeSettings(settings: OvertimeSettings): void {
+  setCache(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS, settings, true);
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(OVERTIME_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
@@ -1360,49 +1458,67 @@ export async function fetchOvertimeSettings(): Promise<{
   source: 'supabase' | 'local';
   schemaNeedsMigration: boolean;
 }> {
-  try {
-    const rows = await overtimeSupabase.request<SupabaseOvertimeSettingsRow[]>(
-      'overtime_settings?id=eq.default&select=*&limit=1'
-    );
+  return dedupeCacheFetch(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS, async () => {
+    const startGen = getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS);
+    try {
+      const rows = await overtimeSupabase.request<SupabaseOvertimeSettingsRow[]>(
+        `overtime_settings?id=eq.default&select=${OVERTIME_SETTINGS_SELECT_COLUMNS}&limit=1`
+      );
 
-    if (Array.isArray(rows) && rows.length > 0) {
-      const mapped = mapSupabaseRowToOvertimeSettings(rows[0]);
-      writeLocalOvertimeSettings(mapped);
+      if (Array.isArray(rows) && rows.length > 0) {
+        const mapped = mapSupabaseRowToOvertimeSettings(rows[0]);
+        if (
+          getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS) ===
+          startGen
+        ) {
+          writeLocalOvertimeSettings(mapped);
+        }
+        return {
+          settings: mapped,
+          source: 'supabase',
+          schemaNeedsMigration: false,
+        };
+      }
+
+      // Seed default row if table exists but empty
+      const seededPayload = toSupabaseOvertimeSettingsPayload(DEFAULT_OVERTIME_SETTINGS);
+      const inserted = await overtimeSupabase.request<SupabaseOvertimeSettingsRow[]>(
+        `overtime_settings?on_conflict=id&select=${OVERTIME_SETTINGS_SELECT_COLUMNS}`,
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'return=representation,resolution=merge-duplicates',
+          },
+          body: JSON.stringify(seededPayload),
+        }
+      );
+      const mapped = mapSupabaseRowToOvertimeSettings(
+        Array.isArray(inserted) && inserted[0] ? inserted[0] : seededPayload
+      );
+      if (
+        getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS) === startGen
+      ) {
+        writeLocalOvertimeSettings(mapped);
+      }
       return {
         settings: mapped,
         source: 'supabase',
         schemaNeedsMigration: false,
       };
-    }
-
-    // Seed default row if table exists but empty
-    const seededPayload = toSupabaseOvertimeSettingsPayload(DEFAULT_OVERTIME_SETTINGS);
-    const inserted = await overtimeSupabase.request<SupabaseOvertimeSettingsRow[]>(
-      'overtime_settings?on_conflict=id&select=*',
-      {
-        method: 'POST',
-        headers: {
-          Prefer: 'return=representation,resolution=merge-duplicates',
-        },
-        body: JSON.stringify(seededPayload),
+    } catch (err) {
+      const local = readLocalOvertimeSettings();
+      if (
+        getCacheGeneration(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS) === startGen
+      ) {
+        setCache(WORK_SCHEDULE_CACHE_KEYS.OVERTIME_SETTINGS, local, true);
       }
-    );
-    const mapped = mapSupabaseRowToOvertimeSettings(
-      Array.isArray(inserted) && inserted[0] ? inserted[0] : seededPayload
-    );
-    writeLocalOvertimeSettings(mapped);
-    return {
-      settings: mapped,
-      source: 'supabase',
-      schemaNeedsMigration: false,
-    };
-  } catch (err) {
-    return {
-      settings: readLocalOvertimeSettings(),
-      source: 'local',
-      schemaNeedsMigration: isMissingTableOrSchemaError(err),
-    };
-  }
+      return {
+        settings: local,
+        source: 'local',
+        schemaNeedsMigration: isMissingTableOrSchemaError(err),
+      };
+    }
+  });
 }
 
 export async function saveOvertimeSettings(
@@ -1419,7 +1535,7 @@ export async function saveOvertimeSettings(
 
   try {
     const rows = await overtimeSupabase.request<SupabaseOvertimeSettingsRow[]>(
-      'overtime_settings?on_conflict=id&select=*',
+      `overtime_settings?on_conflict=id&select=${OVERTIME_SETTINGS_SELECT_COLUMNS}`,
       {
         method: 'POST',
         headers: {

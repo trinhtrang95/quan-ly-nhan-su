@@ -1,3 +1,10 @@
+import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  invalidateCache,
+  setCache,
+} from '../services/appCache';
 import { getOvertimeSupabaseClient, overtimeSupabase } from './overtimeFormsService';
 import {
   DEFAULT_DEPARTMENT_KPI_ITEMS,
@@ -16,6 +23,73 @@ const KPI_RECORDS_STORAGE_KEY = 'hr_pro_department_kpi_records_v1';
 const KPI_THRESHOLDS_STORAGE_KEY = 'hr_pro_kpi_work_thresholds_v1';
 const KPI_GROUP_THRESHOLDS_STORAGE_KEY = 'hr_pro_kpi_group_thresholds_v1';
 const DEPARTMENT_OVERALL_GROUP_KEY = '__DEPARTMENT_OVERALL__';
+
+export const DEPT_KPI_CACHE_KEYS = {
+  PREFIX: 'hr:dept_kpi:',
+  THRESHOLDS: 'hr:dept_kpi:thresholds',
+  ITEMS: 'hr:dept_kpi:items',
+  RECORDS_PREFIX: 'hr:dept_kpi:records:',
+} as const;
+
+export const DEPT_KPI_THRESHOLDS_SELECT_COLUMNS =
+  'group_name,admin_min_pct,ot150_max_pct,ot200_max_pct,updated_at';
+export const DEPT_KPI_ITEMS_SELECT_COLUMNS =
+  'id,category_code,category_name,item_order,title_vi,title_kr,plan_vi,plan_kr,unit,weight,operator,auto_source,target_value,is_active,created_at';
+export const DEPT_KPI_RECORDS_SELECT_COLUMNS =
+  'id,kpi_item_id,period_type,year,period_value,actual_value,note,updated_at';
+
+export interface DepartmentGroupThresholdsCacheEntry {
+  overallThresholds: WorkHoursThresholds;
+  groupThresholds: GroupThresholdsMap;
+}
+
+export function getDepartmentKpiRecordsCacheKey(
+  year?: number,
+  options?: { periodType?: KpiPeriodMode; periodValue?: number }
+): string {
+  const yearPart = typeof year === 'number' ? String(year) : 'ALL';
+  if (options?.periodType && typeof options.periodValue === 'number') {
+    return `${DEPT_KPI_CACHE_KEYS.RECORDS_PREFIX}${yearPart}:${options.periodType}:${options.periodValue}`;
+  }
+  if (options?.periodType) {
+    return `${DEPT_KPI_CACHE_KEYS.RECORDS_PREFIX}${yearPart}:${options.periodType}`;
+  }
+  return `${DEPT_KPI_CACHE_KEYS.RECORDS_PREFIX}${yearPart}`;
+}
+
+export function getCachedDepartmentGroupThresholds(): DepartmentGroupThresholdsCacheEntry | null {
+  return getCache<DepartmentGroupThresholdsCacheEntry>(
+    DEPT_KPI_CACHE_KEYS.THRESHOLDS
+  );
+}
+
+export function getCachedDepartmentKpiItems(): DepartmentKpiItem[] | null {
+  return getCache<DepartmentKpiItem[]>(DEPT_KPI_CACHE_KEYS.ITEMS);
+}
+
+export function getCachedDepartmentKpiRecords(
+  year?: number,
+  options?: { periodType?: KpiPeriodMode; periodValue?: number }
+): DepartmentKpiRecord[] | null {
+  const exact = getCache<DepartmentKpiRecord[]>(
+    getDepartmentKpiRecordsCacheKey(year, options)
+  );
+  if (exact) return exact;
+  if (options?.periodType) {
+    const yearAll = getCache<DepartmentKpiRecord[]>(
+      getDepartmentKpiRecordsCacheKey(year)
+    );
+    if (yearAll) {
+      return yearAll.filter(
+        (r) =>
+          r.period_type === options.periodType &&
+          (options.periodValue === undefined ||
+            r.period_value === options.periodValue)
+      );
+    }
+  }
+  return null;
+}
 
 interface SupabaseGroupKpiThresholdRow {
   group_name: string;
@@ -243,54 +317,71 @@ export async function fetchDepartmentGroupThresholds(): Promise<{
   groupThresholds: GroupThresholdsMap;
   source: 'supabase' | 'local';
 }> {
-  const localOverall = loadWorkHoursThresholds();
-  const localGroups = loadLocalGroupThresholds();
+  return dedupeCacheFetch(DEPT_KPI_CACHE_KEYS.THRESHOLDS, async () => {
+    const startGen = getCacheGeneration(DEPT_KPI_CACHE_KEYS.THRESHOLDS);
+    const localOverall = loadWorkHoursThresholds();
+    const localGroups = loadLocalGroupThresholds();
 
-  try {
-    const rows = await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
-      'department_group_kpi_thresholds?select=*'
-    );
-    if (!Array.isArray(rows)) {
+    try {
+      const rows = await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
+        `department_group_kpi_thresholds?select=${DEPT_KPI_THRESHOLDS_SELECT_COLUMNS}`
+      );
+      if (!Array.isArray(rows)) {
+        return {
+          overallThresholds: localOverall,
+          groupThresholds: localGroups,
+          source: 'local',
+        };
+      }
+
+      let overallThresholds = { ...DEFAULT_WORK_HOURS_THRESHOLDS };
+      const groupThresholds: GroupThresholdsMap = {};
+
+      for (const row of rows) {
+        const name = (row?.group_name || '').trim();
+        if (!name) continue;
+        const mapped: WorkHoursThresholds = sanitizeThresholds({
+          adminMinPct: row.admin_min_pct ?? undefined,
+          ot150MaxPct: row.ot150_max_pct ?? undefined,
+          ot200MaxPct: row.ot200_max_pct ?? undefined,
+        });
+        if (name === DEPARTMENT_OVERALL_GROUP_KEY) {
+          overallThresholds = mapped;
+        } else {
+          groupThresholds[name] = mapped;
+        }
+      }
+
+      saveWorkHoursThresholds(overallThresholds);
+      saveLocalGroupThresholds(groupThresholds);
+      if (getCacheGeneration(DEPT_KPI_CACHE_KEYS.THRESHOLDS) === startGen) {
+        setCache(
+          DEPT_KPI_CACHE_KEYS.THRESHOLDS,
+          { overallThresholds, groupThresholds },
+          true
+        );
+      }
+
+      return {
+        overallThresholds,
+        groupThresholds,
+        source: 'supabase',
+      };
+    } catch {
+      if (getCacheGeneration(DEPT_KPI_CACHE_KEYS.THRESHOLDS) === startGen) {
+        setCache(
+          DEPT_KPI_CACHE_KEYS.THRESHOLDS,
+          { overallThresholds: localOverall, groupThresholds: localGroups },
+          true
+        );
+      }
       return {
         overallThresholds: localOverall,
         groupThresholds: localGroups,
         source: 'local',
       };
     }
-
-    let overallThresholds = { ...DEFAULT_WORK_HOURS_THRESHOLDS };
-    const groupThresholds: GroupThresholdsMap = {};
-
-    for (const row of rows) {
-      const name = (row?.group_name || '').trim();
-      if (!name) continue;
-      const mapped: WorkHoursThresholds = sanitizeThresholds({
-        adminMinPct: row.admin_min_pct ?? undefined,
-        ot150MaxPct: row.ot150_max_pct ?? undefined,
-        ot200MaxPct: row.ot200_max_pct ?? undefined,
-      });
-      if (name === DEPARTMENT_OVERALL_GROUP_KEY) {
-        overallThresholds = mapped;
-      } else {
-        groupThresholds[name] = mapped;
-      }
-    }
-
-    saveWorkHoursThresholds(overallThresholds);
-    saveLocalGroupThresholds(groupThresholds);
-
-    return {
-      overallThresholds,
-      groupThresholds,
-      source: 'supabase',
-    };
-  } catch {
-    return {
-      overallThresholds: localOverall,
-      groupThresholds: localGroups,
-      source: 'local',
-    };
-  }
+  });
 }
 
 export async function saveDepartmentAndGroupThresholds(params: {
@@ -324,7 +415,7 @@ export async function saveDepartmentAndGroupThresholds(params: {
   try {
     if (groupRows.length > 0) {
       await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
-        'department_group_kpi_thresholds?on_conflict=group_name&select=*',
+        `department_group_kpi_thresholds?on_conflict=group_name&select=${DEPT_KPI_THRESHOLDS_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
@@ -336,7 +427,7 @@ export async function saveDepartmentAndGroupThresholds(params: {
     // Best-effort sync of overall department threshold row as well
     try {
       await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
-        'department_group_kpi_thresholds?on_conflict=group_name&select=*',
+        `department_group_kpi_thresholds?on_conflict=group_name&select=${DEPT_KPI_THRESHOLDS_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
@@ -355,12 +446,23 @@ export async function saveDepartmentAndGroupThresholds(params: {
       // If DB enforces a constraint limiting group_name to technical groups, keep local overall cache
     }
 
+    setCache(
+      DEPT_KPI_CACHE_KEYS.THRESHOLDS,
+      { overallThresholds: cleanOverall, groupThresholds: cleanGroups },
+      true
+    );
+
     return {
       overallThresholds: cleanOverall,
       groupThresholds: cleanGroups,
       source: 'supabase',
     };
   } catch {
+    setCache(
+      DEPT_KPI_CACHE_KEYS.THRESHOLDS,
+      { overallThresholds: cleanOverall, groupThresholds: cleanGroups },
+      true
+    );
     return {
       overallThresholds: cleanOverall,
       groupThresholds: cleanGroups,
@@ -384,6 +486,7 @@ export async function deleteDepartmentGroupThreshold(
     }
   }
   saveLocalGroupThresholds(nextLocal);
+  invalidateCache(DEPT_KPI_CACHE_KEYS.THRESHOLDS);
 
   try {
     await overtimeSupabase.request(
@@ -424,14 +527,16 @@ export async function renameDepartmentGroupThreshold(
     saveLocalGroupThresholds(nextLocal);
   }
 
+  invalidateCache(DEPT_KPI_CACHE_KEYS.THRESHOLDS);
+
   try {
     const existingRows = await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
-      `department_group_kpi_thresholds?group_name=eq.${encodeURIComponent(oldClean)}&select=*&limit=1`
+      `department_group_kpi_thresholds?group_name=eq.${encodeURIComponent(oldClean)}&select=${DEPT_KPI_THRESHOLDS_SELECT_COLUMNS}&limit=1`
     );
     const oldRow = Array.isArray(existingRows) ? existingRows[0] : null;
     if (oldRow) {
       await overtimeSupabase.request<SupabaseGroupKpiThresholdRow[]>(
-        'department_group_kpi_thresholds?on_conflict=group_name&select=*',
+        `department_group_kpi_thresholds?on_conflict=group_name&select=${DEPT_KPI_THRESHOLDS_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
@@ -460,51 +565,64 @@ export async function fetchDepartmentKpiItems(): Promise<{
   items: DepartmentKpiItem[];
   source: 'supabase' | 'local';
 }> {
-  try {
-    const rows = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
-      'department_kpi_items?select=*&order=item_order.asc,created_at.asc'
-    );
-    if (Array.isArray(rows) && rows.length > 0) {
-      const mapped = rows.map(mapSupabaseRowToKpiItem);
-      writeLocalItems(mapped);
-      return { items: mapped, source: 'supabase' };
-    }
-
-    // Seed defaults if table exists but empty
-    const seededPayload = DEFAULT_DEPARTMENT_KPI_ITEMS.map((item) => ({
-      id: item.id,
-      category_code: item.category_code,
-      category_name: item.category_name,
-      item_order: item.item_order,
-      title_vi: item.title_vi,
-      title_kr: item.title_kr,
-      plan_vi: item.plan_vi,
-      plan_kr: item.plan_kr,
-      unit: item.unit,
-      weight: item.weight,
-      operator: item.operator,
-      auto_source: item.auto_source,
-      target_value: item.target_value,
-      is_active: item.is_active,
-    }));
-    const inserted = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
-      'department_kpi_items?select=*',
-      {
-        method: 'POST',
-        headers: { Prefer: 'return=representation' },
-        body: JSON.stringify(seededPayload),
+  return dedupeCacheFetch(DEPT_KPI_CACHE_KEYS.ITEMS, async () => {
+    const startGen = getCacheGeneration(DEPT_KPI_CACHE_KEYS.ITEMS);
+    try {
+      const rows = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
+        `department_kpi_items?select=${DEPT_KPI_ITEMS_SELECT_COLUMNS}&order=item_order.asc,created_at.asc`
+      );
+      if (Array.isArray(rows) && rows.length > 0) {
+        const mapped = rows.map(mapSupabaseRowToKpiItem);
+        writeLocalItems(mapped);
+        if (getCacheGeneration(DEPT_KPI_CACHE_KEYS.ITEMS) === startGen) {
+          setCache(DEPT_KPI_CACHE_KEYS.ITEMS, mapped, true);
+        }
+        return { items: mapped, source: 'supabase' };
       }
-    );
-    const mapped = (
-      Array.isArray(inserted) && inserted.length > 0
-        ? inserted.map(mapSupabaseRowToKpiItem)
-        : [...DEFAULT_DEPARTMENT_KPI_ITEMS]
-    ).sort((a, b) => a.item_order - b.item_order);
-    writeLocalItems(mapped);
-    return { items: mapped, source: 'supabase' };
-  } catch {
-    return { items: readLocalItems(), source: 'local' };
-  }
+
+      // Seed defaults if table exists but empty
+      const seededPayload = DEFAULT_DEPARTMENT_KPI_ITEMS.map((item) => ({
+        id: item.id,
+        category_code: item.category_code,
+        category_name: item.category_name,
+        item_order: item.item_order,
+        title_vi: item.title_vi,
+        title_kr: item.title_kr,
+        plan_vi: item.plan_vi,
+        plan_kr: item.plan_kr,
+        unit: item.unit,
+        weight: item.weight,
+        operator: item.operator,
+        auto_source: item.auto_source,
+        target_value: item.target_value,
+        is_active: item.is_active,
+      }));
+      const inserted = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
+        `department_kpi_items?select=${DEPT_KPI_ITEMS_SELECT_COLUMNS}`,
+        {
+          method: 'POST',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify(seededPayload),
+        }
+      );
+      const mapped = (
+        Array.isArray(inserted) && inserted.length > 0
+          ? inserted.map(mapSupabaseRowToKpiItem)
+          : [...DEFAULT_DEPARTMENT_KPI_ITEMS]
+      ).sort((a, b) => a.item_order - b.item_order);
+      writeLocalItems(mapped);
+      if (getCacheGeneration(DEPT_KPI_CACHE_KEYS.ITEMS) === startGen) {
+        setCache(DEPT_KPI_CACHE_KEYS.ITEMS, mapped, true);
+      }
+      return { items: mapped, source: 'supabase' };
+    } catch {
+      const local = readLocalItems();
+      if (getCacheGeneration(DEPT_KPI_CACHE_KEYS.ITEMS) === startGen) {
+        setCache(DEPT_KPI_CACHE_KEYS.ITEMS, local, true);
+      }
+      return { items: local, source: 'local' };
+    }
+  });
 }
 
 export interface CreateDepartmentKpiItemInput {
@@ -554,7 +672,7 @@ export async function createDepartmentKpiItem(
 
   try {
     const inserted = await overtimeSupabase.request<SupabaseKpiItemRow[]>(
-      'department_kpi_items?select=*',
+      `department_kpi_items?select=${DEPT_KPI_ITEMS_SELECT_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -565,6 +683,7 @@ export async function createDepartmentKpiItem(
       Array.isArray(inserted) && inserted[0]
         ? mapSupabaseRowToKpiItem(inserted[0])
         : mapSupabaseRowToKpiItem(payload);
+    invalidateCache(DEPT_KPI_CACHE_KEYS.ITEMS);
     const fresh = await fetchDepartmentKpiItems();
     return { items: fresh.items, created, source: fresh.source };
   } catch {
@@ -576,6 +695,7 @@ export async function createDepartmentKpiItem(
       (a, b) => a.item_order - b.item_order
     );
     writeLocalItems(next);
+    setCache(DEPT_KPI_CACHE_KEYS.ITEMS, next, true);
     return { items: next, created, source: 'local' };
   }
 }
@@ -591,13 +711,14 @@ export async function updateDepartmentKpiItemTarget(
   const numericTarget = Number(targetValue);
   try {
     await overtimeSupabase.request<SupabaseKpiItemRow[]>(
-      `department_kpi_items?id=eq.${encodeURIComponent(itemId)}&select=*`,
+      `department_kpi_items?id=eq.${encodeURIComponent(itemId)}&select=${DEPT_KPI_ITEMS_SELECT_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
         body: JSON.stringify({ target_value: numericTarget }),
       }
     );
+    invalidateCache(DEPT_KPI_CACHE_KEYS.ITEMS);
     const fresh = await fetchDepartmentKpiItems();
     return { items: fresh.items, source: fresh.source };
   } catch {
@@ -605,6 +726,7 @@ export async function updateDepartmentKpiItemTarget(
       it.id === itemId ? { ...it, target_value: numericTarget } : it
     );
     writeLocalItems(next);
+    setCache(DEPT_KPI_CACHE_KEYS.ITEMS, next, true);
     return { items: next, source: 'local' };
   }
 }
@@ -623,40 +745,78 @@ export async function deleteDepartmentKpiItem(
         method: 'DELETE',
       }
     );
+    invalidateCache(DEPT_KPI_CACHE_KEYS.ITEMS);
     const fresh = await fetchDepartmentKpiItems();
     return { items: fresh.items, source: fresh.source };
   } catch {
     const next = existingItems.filter((it) => it.id !== itemId);
     writeLocalItems(next);
+    setCache(DEPT_KPI_CACHE_KEYS.ITEMS, next, true);
     return { items: next, source: 'local' };
   }
 }
 
-export async function fetchDepartmentKpiRecords(year?: number): Promise<{
+export async function fetchDepartmentKpiRecords(
+  year?: number,
+  options?: { periodType?: KpiPeriodMode; periodValue?: number }
+): Promise<{
   records: DepartmentKpiRecord[];
   source: 'supabase' | 'local';
 }> {
-  try {
-    const filter = typeof year === 'number' ? `year=eq.${year}&` : '';
-    const rows = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
-      `department_kpi_records?${filter}select=*`
-    );
-    const mapped = (Array.isArray(rows) ? rows : []).map(mapSupabaseRowToKpiRecord);
-    if (typeof year === 'number') {
-      const existingOtherYears = readLocalRecords().filter((r) => r.year !== year);
-      writeLocalRecords([...existingOtherYears, ...mapped]);
-    } else {
-      writeLocalRecords(mapped);
+  const cacheKey = getDepartmentKpiRecordsCacheKey(year, options);
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
+    try {
+      const filters: string[] = [];
+      if (typeof year === 'number') filters.push(`year=eq.${year}`);
+      if (options?.periodType) {
+        filters.push(`period_type=eq.${encodeURIComponent(options.periodType)}`);
+      }
+      if (typeof options?.periodValue === 'number') {
+        filters.push(`period_value=eq.${options.periodValue}`);
+      }
+      const filterStr = filters.length > 0 ? `${filters.join('&')}&` : '';
+      const rows = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
+        `department_kpi_records?${filterStr}select=${DEPT_KPI_RECORDS_SELECT_COLUMNS}`
+      );
+      const mapped = (Array.isArray(rows) ? rows : []).map(
+        mapSupabaseRowToKpiRecord
+      );
+      if (typeof year === 'number' && !options?.periodType) {
+        const existingOtherYears = readLocalRecords().filter(
+          (r) => r.year !== year
+        );
+        writeLocalRecords([...existingOtherYears, ...mapped]);
+      } else if (typeof year !== 'number' && !options?.periodType) {
+        writeLocalRecords(mapped);
+      }
+      if (getCacheGeneration(cacheKey) === startGen) {
+        setCache(cacheKey, mapped, true);
+      }
+      return { records: mapped, source: 'supabase' };
+    } catch {
+      const local = readLocalRecords().filter((r) => {
+        if (typeof year === 'number' && r.year !== year) return false;
+        if (options?.periodType && r.period_type !== options.periodType) {
+          return false;
+        }
+        if (
+          typeof options?.periodValue === 'number' &&
+          r.period_value !== options.periodValue
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (getCacheGeneration(cacheKey) === startGen) {
+        setCache(cacheKey, local, true);
+      }
+      return {
+        records: local,
+        source: 'local',
+      };
     }
-    return { records: mapped, source: 'supabase' };
-  } catch {
-    const local = readLocalRecords();
-    return {
-      records:
-        typeof year === 'number' ? local.filter((r) => r.year === year) : local,
-      source: 'local',
-    };
-  }
+  });
 }
 
 export async function upsertDepartmentKpiRecord(params: {
@@ -689,14 +849,14 @@ export async function upsertDepartmentKpiRecord(params: {
         kpiItemId
       )}&period_type=eq.${encodeURIComponent(
         periodType
-      )}&year=eq.${year}&period_value=eq.${periodValue}&select=*&limit=1`
+      )}&year=eq.${year}&period_value=eq.${periodValue}&select=${DEPT_KPI_RECORDS_SELECT_COLUMNS}&limit=1`
     );
 
     let savedRow: SupabaseKpiRecordRow | null = null;
     if (Array.isArray(existingRows) && existingRows.length > 0) {
       const targetId = existingRows[0].id;
       const patched = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
-        `department_kpi_records?id=eq.${encodeURIComponent(targetId)}&select=*`,
+        `department_kpi_records?id=eq.${encodeURIComponent(targetId)}&select=${DEPT_KPI_RECORDS_SELECT_COLUMNS}`,
         {
           method: 'PATCH',
           headers: { Prefer: 'return=representation' },
@@ -714,7 +874,7 @@ export async function upsertDepartmentKpiRecord(params: {
           ? crypto.randomUUID()
           : `kpi-rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const inserted = await overtimeSupabase.request<SupabaseKpiRecordRow[]>(
-        'department_kpi_records?select=*',
+        `department_kpi_records?select=${DEPT_KPI_RECORDS_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: { Prefer: 'return=representation' },
@@ -745,6 +905,7 @@ export async function upsertDepartmentKpiRecord(params: {
           note,
           updated_at: nowIso,
         };
+    invalidateCache(DEPT_KPI_CACHE_KEYS.RECORDS_PREFIX);
     const fresh = await fetchDepartmentKpiRecords(year);
     return { records: fresh.records, saved, source: fresh.source };
   } catch {
@@ -770,6 +931,8 @@ export async function upsertDepartmentKpiRecord(params: {
       saved,
     ];
     writeLocalRecords(next);
+    invalidateCache(DEPT_KPI_CACHE_KEYS.RECORDS_PREFIX);
+    setCache(getDepartmentKpiRecordsCacheKey(year), next, true);
     return { records: next, saved, source: 'local' };
   }
 }

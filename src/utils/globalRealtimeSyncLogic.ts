@@ -58,6 +58,31 @@ export const TABLE_TO_SYNC_DOMAINS: Record<string, readonly SyncDomain[]> = {
   st_change_requests: ['st_work'],
   st_customer_quotes: ['st_work'],
   st_verification: ['st_work'],
+  st_price_adjustments: ['st_work'],
+  st_price_adjustment_categories: ['st_work'],
+};
+
+export const DOMAIN_TO_CACHE_PREFIXES: Record<SyncDomain, readonly string[]> = {
+  hr_org: [
+    'hr:companies',
+    'hr:departments',
+    'hr:positions',
+    'hr:accounts',
+    'hr:employees',
+  ],
+  leave_logs: ['hr:leaves:', 'hr:overtime:leave_check'],
+  overtime: ['hr:overtime:forms:'],
+  overtime_glossary: ['hr:overtime:glossary'],
+  work_schedule: [
+    'hr:work_shifts',
+    'hr:company_holidays:',
+    'hr:overtime_settings',
+  ],
+  attendance_symbols: ['hr:attendance_symbols'],
+  company_departments: ['hr:company_departments'],
+  department_kpi: ['hr:dept_kpi:'],
+  ai_settings: [],
+  st_work: ['st:'],
 };
 
 export const GLOBAL_SYNC_TABLES: readonly string[] = Object.keys(
@@ -86,6 +111,22 @@ export function mapTableToSyncDomains(tableName: string): SyncDomain[] {
   if (!clean) return [];
   const mapped = TABLE_TO_SYNC_DOMAINS[clean];
   return mapped ? [...mapped] : [];
+}
+
+export function getCachePrefixesForSyncDomain(domain: SyncDomain): string[] {
+  const prefixes = DOMAIN_TO_CACHE_PREFIXES[domain];
+  return prefixes ? [...prefixes] : [];
+}
+
+export function getCachePrefixesForTable(tableName: string): string[] {
+  const domains = mapTableToSyncDomains(tableName);
+  const unique = new Set<string>();
+  for (const domain of domains) {
+    for (const prefix of getCachePrefixesForSyncDomain(domain)) {
+      unique.add(prefix);
+    }
+  }
+  return Array.from(unique);
 }
 
 export interface VisibilityRevalidateCheckInput {

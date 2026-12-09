@@ -1,4 +1,11 @@
 import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  invalidateCache,
+  setCache,
+} from '../services/appCache';
+import {
   getOvertimeSupabaseClient,
   overtimeSupabase,
 } from './overtimeFormsService';
@@ -28,6 +35,9 @@ export interface SupabaseGlossaryRow {
 }
 
 export const OVERTIME_GLOSSARY_STORAGE_KEY = 'hr_pro_overtime_glossary_v1';
+export const OVERTIME_GLOSSARY_CACHE_KEY = 'hr:overtime:glossary';
+export const OVERTIME_GLOSSARY_SELECT_COLUMNS =
+  'id,reason_vi,reason_kr,target_groups,updated_at,created_at,deleted_at,is_verified';
 
 export const DEFAULT_OVERTIME_GLOSSARY: OvertimeGlossaryEntry[] = [
   {
@@ -851,6 +861,7 @@ export function readLocalOvertimeGlossary(): OvertimeGlossaryEntry[] {
 }
 
 function writeLocalOvertimeGlossary(entries: OvertimeGlossaryEntry[]): void {
+  setCache(OVERTIME_GLOSSARY_CACHE_KEY, entries, true);
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(
@@ -860,6 +871,10 @@ function writeLocalOvertimeGlossary(entries: OvertimeGlossaryEntry[]): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function getCachedOvertimeGlossary(): OvertimeGlossaryEntry[] | null {
+  return getCache<OvertimeGlossaryEntry[]>(OVERTIME_GLOSSARY_CACHE_KEY);
 }
 
 // Tracks whether the optional Supabase `overtime_glossary` table is available in this session
@@ -968,29 +983,38 @@ export function subscribeToOvertimeGlossaryRealtime(
  * Never reads or merges stale `localStorage` entries when online; only falls back to `localStorage` if offline/error.
  */
 export async function fetchOvertimeGlossary(): Promise<OvertimeGlossaryEntry[]> {
-  try {
-    const rows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
-      'overtime_glossary?select=*&deleted_at=is.null&order=updated_at.desc'
-    );
-    remoteGlossaryAvailable = true;
+  return dedupeCacheFetch(OVERTIME_GLOSSARY_CACHE_KEY, async () => {
+    const startGen = getCacheGeneration(OVERTIME_GLOSSARY_CACHE_KEY);
+    try {
+      const rows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
+        `overtime_glossary?select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}&deleted_at=is.null&order=updated_at.desc`
+      );
+      remoteGlossaryAvailable = true;
 
-    const remoteEntries = Array.isArray(rows)
-      ? rows
-          .filter((row) => !row.deleted_at && row.reason_vi && row.reason_kr)
-          .map((row) =>
-            normalizeGlossaryRow({
-              ...(row as unknown as Record<string, unknown>),
-              deleted_at: null,
-            })
-          )
-      : [];
+      const remoteEntries = Array.isArray(rows)
+        ? rows
+            .filter((row) => !row.deleted_at && row.reason_vi && row.reason_kr)
+            .map((row) =>
+              normalizeGlossaryRow({
+                ...(row as unknown as Record<string, unknown>),
+                deleted_at: null,
+              })
+            )
+        : [];
 
-    writeLocalOvertimeGlossary(remoteEntries);
-    return remoteEntries;
-  } catch {
-    remoteGlossaryAvailable = false;
-    return readLocalOvertimeGlossary();
-  }
+      if (getCacheGeneration(OVERTIME_GLOSSARY_CACHE_KEY) === startGen) {
+        writeLocalOvertimeGlossary(remoteEntries);
+      }
+      return remoteEntries;
+    } catch {
+      remoteGlossaryAvailable = false;
+      const local = readLocalOvertimeGlossary();
+      if (getCacheGeneration(OVERTIME_GLOSSARY_CACHE_KEY) === startGen) {
+        setCache(OVERTIME_GLOSSARY_CACHE_KEY, local, true);
+      }
+      return local;
+    }
+  });
 }
 
 export async function loadOvertimeGlossary(): Promise<OvertimeGlossaryEntry[]> {
@@ -1034,7 +1058,7 @@ export async function upsertOvertimeGlossaryEntry(
     const existingRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
       `overtime_glossary?reason_vi_normalized=eq.${encodeURIComponent(
         normalizedVi
-      )}&select=*&limit=1`
+      )}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}&limit=1`
     );
     remoteGlossaryAvailable = true;
     const existingRemote = Array.isArray(existingRows)
@@ -1076,7 +1100,7 @@ export async function upsertOvertimeGlossaryEntry(
       const patchedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
         `overtime_glossary?id=eq.${encodeURIComponent(
           existingRemote.id
-        )}&select=*`,
+        )}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'PATCH',
           headers: {
@@ -1088,7 +1112,7 @@ export async function upsertOvertimeGlossaryEntry(
       persisted = Array.isArray(patchedRows) ? patchedRows[0] : existingRemote;
     } else {
       const insertedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
-        'overtime_glossary?select=*',
+        `overtime_glossary?select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: {
@@ -1108,6 +1132,7 @@ export async function upsertOvertimeGlossaryEntry(
       persisted = Array.isArray(insertedRows) ? insertedRows[0] : null;
     }
 
+    invalidateCache(OVERTIME_GLOSSARY_CACHE_KEY);
     const syncedEntries = await fetchOvertimeGlossary();
     const savedEntry = persisted?.id
       ? normalizeGlossaryRow({
@@ -1254,7 +1279,7 @@ export async function updateGlossaryEntry(
       }
 
       const patchedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
-        `overtime_glossary?id=eq.${encodeURIComponent(id)}&select=*`,
+        `overtime_glossary?id=eq.${encodeURIComponent(id)}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'PATCH',
           headers: {
@@ -1264,6 +1289,7 @@ export async function updateGlossaryEntry(
         }
       );
       const persisted = Array.isArray(patchedRows) ? patchedRows[0] : null;
+      invalidateCache(OVERTIME_GLOSSARY_CACHE_KEY);
       const syncedEntries = await fetchOvertimeGlossary();
       const updatedEntry = persisted?.id
         ? normalizeGlossaryRow({
@@ -1282,7 +1308,7 @@ export async function updateGlossaryEntry(
     const existingRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
       `overtime_glossary?reason_vi_normalized=eq.${encodeURIComponent(
         newNormalizedVi
-      )}&select=*&limit=1`
+      )}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}&limit=1`
     );
     remoteGlossaryAvailable = true;
     const existingRemote = Array.isArray(existingRows) ? existingRows[0] : null;
@@ -1302,7 +1328,7 @@ export async function updateGlossaryEntry(
       const patchedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
         `overtime_glossary?id=eq.${encodeURIComponent(
           existingRemote.id
-        )}&select=*`,
+        )}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'PATCH',
           headers: { Prefer: 'return=representation' },
@@ -1312,7 +1338,7 @@ export async function updateGlossaryEntry(
       persisted = Array.isArray(patchedRows) ? patchedRows[0] : existingRemote;
     } else {
       const insertedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
-        'overtime_glossary?select=*',
+        `overtime_glossary?select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: { Prefer: 'return=representation' },
@@ -1325,6 +1351,7 @@ export async function updateGlossaryEntry(
       persisted = Array.isArray(insertedRows) ? insertedRows[0] : null;
     }
 
+    invalidateCache(OVERTIME_GLOSSARY_CACHE_KEY);
     const syncedEntries = await fetchOvertimeGlossary();
     const updatedEntry = persisted?.id
       ? normalizeGlossaryRow({
@@ -1400,7 +1427,7 @@ export async function approveGlossaryEntry(id: string): Promise<{
   try {
     if (UUID_REGEX.test(id)) {
       const patchedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
-        `overtime_glossary?id=eq.${encodeURIComponent(id)}&select=*`,
+        `overtime_glossary?id=eq.${encodeURIComponent(id)}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'PATCH',
           headers: {
@@ -1414,6 +1441,7 @@ export async function approveGlossaryEntry(id: string): Promise<{
       );
       remoteGlossaryAvailable = true;
       const persisted = Array.isArray(patchedRows) ? patchedRows[0] : null;
+      invalidateCache(OVERTIME_GLOSSARY_CACHE_KEY);
       const syncedEntries = await fetchOvertimeGlossary();
       const updatedEntry = persisted?.id
         ? normalizeGlossaryRow({
@@ -1472,7 +1500,7 @@ export async function createManualGlossaryEntry(
     const existingRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
       `overtime_glossary?reason_vi_normalized=eq.${encodeURIComponent(
         normalizedVi
-      )}&select=*&limit=1`
+      )}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}&limit=1`
     );
     remoteGlossaryAvailable = true;
     const existingRemote = Array.isArray(existingRows) ? existingRows[0] : null;
@@ -1486,7 +1514,7 @@ export async function createManualGlossaryEntry(
       const patchedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
         `overtime_glossary?id=eq.${encodeURIComponent(
           existingRemote.id
-        )}&select=*`,
+        )}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'PATCH',
           headers: {
@@ -1505,7 +1533,7 @@ export async function createManualGlossaryEntry(
       persisted = Array.isArray(patchedRows) ? patchedRows[0] : existingRemote;
     } else {
       const insertedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
-        'overtime_glossary?select=*',
+        `overtime_glossary?select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: {
@@ -1525,6 +1553,7 @@ export async function createManualGlossaryEntry(
       persisted = Array.isArray(insertedRows) ? insertedRows[0] : null;
     }
 
+    invalidateCache(OVERTIME_GLOSSARY_CACHE_KEY);
     const syncedEntries = await fetchOvertimeGlossary();
     const createdEntry = persisted?.id
       ? normalizeGlossaryRow({
@@ -1578,7 +1607,7 @@ export async function deleteGlossaryEntry(id: string): Promise<{
     let deletedEntry: OvertimeGlossaryEntry | null = null;
     if (UUID_REGEX.test(id)) {
       const deletedRows = await overtimeSupabase.request<SupabaseGlossaryRow[]>(
-        `overtime_glossary?id=eq.${encodeURIComponent(id)}&select=*`,
+        `overtime_glossary?id=eq.${encodeURIComponent(id)}&select=${OVERTIME_GLOSSARY_SELECT_COLUMNS}`,
         {
           method: 'DELETE',
           headers: {
@@ -1594,6 +1623,7 @@ export async function deleteGlossaryEntry(id: string): Promise<{
       }
     }
 
+    invalidateCache(OVERTIME_GLOSSARY_CACHE_KEY);
     const syncedEntries = await fetchOvertimeGlossary();
     return {
       entries: syncedEntries,

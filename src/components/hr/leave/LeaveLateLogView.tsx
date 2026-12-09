@@ -59,7 +59,10 @@ import {
   resolveDefaultShiftStartTime,
   shiftCalendarMonth,
 } from '../../../utils/leaveCalendarLogic';
-import { fetchWorkShifts } from '../../../services/settingsService';
+import {
+  fetchWorkShifts,
+  getCachedWorkShifts,
+} from '../../../services/settingsService';
 import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
 import { WorkShift } from '../../../utils/workScheduleLogic';
 import { LeaveCalendarView } from './LeaveCalendarView';
@@ -199,7 +202,9 @@ export const LeaveLateLogView: React.FC<LeaveLateLogViewProps> = ({
     }
   }, [initialTypeFilter]);
 
-  const [workShifts, setWorkShifts] = useState<WorkShift[]>([]);
+  const [workShifts, setWorkShifts] = useState<WorkShift[]>(
+    () => getCachedWorkShifts() ?? []
+  );
 
   useEffect(() => {
     let active = true;

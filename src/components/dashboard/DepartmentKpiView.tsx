@@ -30,6 +30,7 @@ import {
 } from '../../utils/hrCalculations';
 import {
   fetchDepartmentGroupThresholds,
+  getCachedDepartmentGroupThresholds,
   loadLocalGroupThresholds,
   loadWorkHoursThresholds,
   saveDepartmentAndGroupThresholds,
@@ -37,6 +38,7 @@ import {
 import { exportDepartmentKpiToExcel } from '../../utils/departmentKpiExport';
 import {
   fetchOvertimeForms,
+  getCachedOvertimeForms,
   getLocalTodayIsoDate,
   OvertimeFormWithItems,
 } from '../../utils/overtimeFormsService';
@@ -44,6 +46,8 @@ import { CompanyHoliday, WorkShift } from '../../utils/workScheduleLogic';
 import {
   fetchAllCompanyHolidays,
   fetchWorkShifts,
+  getCachedAllCompanyHolidays,
+  getCachedWorkShifts,
 } from '../../utils/workScheduleSupabase';
 import { subscribeToSyncDomain } from '../../hooks/useGlobalRealtimeSync';
 import { DataTableCardShell } from '../common/DataTableCardShell';
@@ -96,24 +100,75 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
   const [selectedWeek, setSelectedWeek] = useState<number>(todayInfo.weekNumber);
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
 
-  const [thresholds, setThresholds] = useState<WorkHoursThresholds>(() =>
-    loadWorkHoursThresholds()
+  const initialCachedThresholds = getCachedDepartmentGroupThresholds();
+  const initialCachedShifts = getCachedWorkShifts();
+  const initialCachedHolidays = getCachedAllCompanyHolidays();
+  const initialOvertimeFilter = { year: todayInfo.weekYear };
+  const initialCachedOvertime =
+    getCachedOvertimeForms(initialOvertimeFilter) ?? getCachedOvertimeForms();
+
+  const [thresholds, setThresholds] = useState<WorkHoursThresholds>(
+    () => initialCachedThresholds?.overallThresholds ?? loadWorkHoursThresholds()
   );
-  const [groupThresholds, setGroupThresholds] = useState<GroupThresholdsMap>(() =>
-    loadLocalGroupThresholds()
+  const [groupThresholds, setGroupThresholds] = useState<GroupThresholdsMap>(
+    () => initialCachedThresholds?.groupThresholds ?? loadLocalGroupThresholds()
   );
 
   // Operational data for auto-computation
-  const [workShifts, setWorkShifts] = useState<WorkShift[]>([]);
-  const [holidays, setHolidays] = useState<CompanyHoliday[]>([]);
-  const [overtimeForms, setOvertimeForms] = useState<OvertimeFormWithItems[]>([]);
+  const [workShifts, setWorkShifts] = useState<WorkShift[]>(
+    () => initialCachedShifts ?? []
+  );
+  const [holidays, setHolidays] = useState<CompanyHoliday[]>(
+    () => initialCachedHolidays ?? []
+  );
+  const [overtimeForms, setOvertimeForms] = useState<OvertimeFormWithItems[]>(
+    () => initialCachedOvertime ?? []
+  );
 
   // UI states
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(
+    () =>
+      initialCachedShifts === null ||
+      initialCachedHolidays === null ||
+      initialCachedOvertime === null
+  );
   const [isExporting, setIsExporting] = useState<boolean>(false);
   const [isThresholdModalOpen, setIsThresholdModalOpen] = useState<boolean>(false);
   const [detailViewMode, setDetailViewMode] = useState<'table' | 'chart'>('table');
   const [expandedDepts, setExpandedDepts] = useState<Record<string, boolean>>({});
+
+  const activePeriodValueForFetch =
+    periodMode === 'week'
+      ? selectedWeek
+      : periodMode === 'month'
+        ? selectedMonth
+        : 0;
+
+  const periodRangeForFetch = useMemo(
+    () => getPeriodDateRange(periodMode, selectedYear, activePeriodValueForFetch),
+    [periodMode, selectedYear, activePeriodValueForFetch]
+  );
+
+  const overtimeFilter = useMemo(() => {
+    if (periodMode === 'month') {
+      return { year: selectedYear, month: selectedMonth };
+    }
+    if (periodMode === 'year') {
+      return { year: selectedYear };
+    }
+    const startYear = Number(periodRangeForFetch.startDate.slice(0, 4));
+    const endYear = Number(periodRangeForFetch.endDate.slice(0, 4));
+    if (Number.isFinite(startYear) && startYear === endYear) {
+      return { year: startYear };
+    }
+    return undefined;
+  }, [
+    periodMode,
+    selectedYear,
+    selectedMonth,
+    periodRangeForFetch.startDate,
+    periodRangeForFetch.endDate,
+  ]);
 
   const onShowToastRef = useRef(onShowToast);
   onShowToastRef.current = onShowToast;
@@ -127,7 +182,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
         const [shiftsRes, holidaysRes, formsRes, thresholdsRes] = await Promise.all([
           fetchWorkShifts(activeCompanyId),
           fetchAllCompanyHolidays(),
-          fetchOvertimeForms(),
+          fetchOvertimeForms(overtimeFilter),
           fetchDepartmentGroupThresholds(),
         ]);
         setWorkShifts(shiftsRes.shifts);
@@ -145,12 +200,20 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
         }
       }
     },
-    [activeCompanyId]
+    [activeCompanyId, overtimeFilter]
   );
 
   useEffect(() => {
-    void loadAllData(false, false);
-  }, [loadAllData]);
+    const cachedForms = getCachedOvertimeForms(overtimeFilter);
+    if (cachedForms) {
+      setOvertimeForms(cachedForms);
+    }
+    const hasAllCached =
+      getCachedWorkShifts() !== null &&
+      getCachedAllCompanyHolidays() !== null &&
+      cachedForms !== null;
+    void loadAllData(false, hasAllCached);
+  }, [loadAllData, overtimeFilter]);
 
   // Centralized global sync subscriptions for KPI thresholds, overtime forms, shifts, and holidays
   useEffect(() => {
@@ -162,7 +225,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
           return;
         }
         if (domain === 'overtime') {
-          void fetchOvertimeForms()
+          void fetchOvertimeForms(overtimeFilter)
             .then((res) => setOvertimeForms(res.forms))
             .catch(() => {});
           return;
@@ -180,7 +243,7 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
         }
       }
     );
-  }, [activeCompanyId, loadAllData]);
+  }, [activeCompanyId, loadAllData, overtimeFilter]);
 
   const weekOptions = useMemo(
     () => getCompanyWeeksOfYear(selectedYear),

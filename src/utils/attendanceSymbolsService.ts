@@ -1,3 +1,9 @@
+import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  setCache,
+} from '../services/appCache';
 import { getOvertimeSupabaseClient, overtimeSupabase } from './overtimeFormsService';
 import {
   AttendanceSymbol,
@@ -12,6 +18,9 @@ import {
 } from './attendanceSymbolsLogic';
 
 const ATTENDANCE_SYMBOLS_STORAGE_KEY = 'hr_pro_attendance_symbols_v1';
+export const ATTENDANCE_SYMBOLS_CACHE_KEY = 'hr:attendance_symbols';
+export const ATTENDANCE_SYMBOLS_SELECT_COLUMNS =
+  'code,name,description,work_value,paid_ratio,color_theme,category,is_system,sort_order,created_at,updated_at';
 
 export interface SupabaseAttendanceSymbolRow {
   id?: string | null;
@@ -167,15 +176,21 @@ export function readLocalAttendanceSymbols(): AttendanceSymbol[] {
 }
 
 export function writeLocalAttendanceSymbols(symbols: AttendanceSymbol[]): void {
+  const sorted = sortAttendanceSymbols(symbols);
+  setCache(ATTENDANCE_SYMBOLS_CACHE_KEY, sorted, true);
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(
       ATTENDANCE_SYMBOLS_STORAGE_KEY,
-      JSON.stringify(sortAttendanceSymbols(symbols))
+      JSON.stringify(sorted)
     );
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function getCachedAttendanceSymbols(): AttendanceSymbol[] | null {
+  return getCache<AttendanceSymbol[]>(ATTENDANCE_SYMBOLS_CACHE_KEY);
 }
 
 export async function fetchAttendanceSymbols(): Promise<{
@@ -183,53 +198,67 @@ export async function fetchAttendanceSymbols(): Promise<{
   source: 'supabase' | 'local';
   schemaNeedsMigration: boolean;
 }> {
-  try {
-    const rows = await overtimeSupabase.request<SupabaseAttendanceSymbolRow[]>(
-      'attendance_symbols?select=*&order=sort_order.asc,created_at.asc'
-    );
-
-    if (Array.isArray(rows) && rows.length > 0) {
-      const mapped = sortAttendanceSymbols(
-        rows.map(mapSupabaseRowToAttendanceSymbol)
+  return dedupeCacheFetch(ATTENDANCE_SYMBOLS_CACHE_KEY, async () => {
+    const startGen = getCacheGeneration(ATTENDANCE_SYMBOLS_CACHE_KEY);
+    try {
+      const rows = await overtimeSupabase.request<SupabaseAttendanceSymbolRow[]>(
+        `attendance_symbols?select=${ATTENDANCE_SYMBOLS_SELECT_COLUMNS}&order=sort_order.asc,created_at.asc`
       );
-      writeLocalAttendanceSymbols(mapped);
+
+      if (Array.isArray(rows) && rows.length > 0) {
+        const mapped = sortAttendanceSymbols(
+          rows.map(mapSupabaseRowToAttendanceSymbol)
+        );
+        if (getCacheGeneration(ATTENDANCE_SYMBOLS_CACHE_KEY) === startGen) {
+          writeLocalAttendanceSymbols(mapped);
+        }
+        return {
+          symbols: mapped,
+          source: 'supabase',
+          schemaNeedsMigration: false,
+        };
+      }
+
+      // Seed defaults if table exists on Supabase but is currently empty
+      const seedPayloads = DEFAULT_ATTENDANCE_SYMBOLS.map(toSupabasePayload);
+      const inserted = await overtimeSupabase.request<
+        SupabaseAttendanceSymbolRow[]
+      >(
+        `attendance_symbols?on_conflict=code&select=${ATTENDANCE_SYMBOLS_SELECT_COLUMNS}`,
+        {
+          method: 'POST',
+          headers: {
+            Prefer: 'return=representation,resolution=merge-duplicates',
+          },
+          body: JSON.stringify(seedPayloads),
+        }
+      );
+
+      const mapped = sortAttendanceSymbols(
+        Array.isArray(inserted) && inserted.length > 0
+          ? inserted.map(mapSupabaseRowToAttendanceSymbol)
+          : DEFAULT_ATTENDANCE_SYMBOLS
+      );
+      if (getCacheGeneration(ATTENDANCE_SYMBOLS_CACHE_KEY) === startGen) {
+        writeLocalAttendanceSymbols(mapped);
+      }
       return {
         symbols: mapped,
         source: 'supabase',
         schemaNeedsMigration: false,
       };
+    } catch (err) {
+      const local = readLocalAttendanceSymbols();
+      if (getCacheGeneration(ATTENDANCE_SYMBOLS_CACHE_KEY) === startGen) {
+        setCache(ATTENDANCE_SYMBOLS_CACHE_KEY, local, true);
+      }
+      return {
+        symbols: local,
+        source: 'local',
+        schemaNeedsMigration: isMissingTableOrSchemaError(err),
+      };
     }
-
-    // Seed defaults if table exists on Supabase but is currently empty
-    const seedPayloads = DEFAULT_ATTENDANCE_SYMBOLS.map(toSupabasePayload);
-    const inserted = await overtimeSupabase.request<
-      SupabaseAttendanceSymbolRow[]
-    >('attendance_symbols?on_conflict=code&select=*', {
-      method: 'POST',
-      headers: {
-        Prefer: 'return=representation,resolution=merge-duplicates',
-      },
-      body: JSON.stringify(seedPayloads),
-    });
-
-    const mapped = sortAttendanceSymbols(
-      Array.isArray(inserted) && inserted.length > 0
-        ? inserted.map(mapSupabaseRowToAttendanceSymbol)
-        : DEFAULT_ATTENDANCE_SYMBOLS
-    );
-    writeLocalAttendanceSymbols(mapped);
-    return {
-      symbols: mapped,
-      source: 'supabase',
-      schemaNeedsMigration: false,
-    };
-  } catch (err) {
-    return {
-      symbols: readLocalAttendanceSymbols(),
-      source: 'local',
-      schemaNeedsMigration: isMissingTableOrSchemaError(err),
-    };
-  }
+  });
 }
 
 export async function upsertAttendanceSymbol(
@@ -271,7 +300,7 @@ export async function upsertAttendanceSymbol(
     let rows: SupabaseAttendanceSymbolRow[];
     if (origCode && origCode !== normCode) {
       rows = await overtimeSupabase.request<SupabaseAttendanceSymbolRow[]>(
-        `attendance_symbols?code=eq.${encodeURIComponent(origCode)}&select=*`,
+        `attendance_symbols?code=eq.${encodeURIComponent(origCode)}&select=${ATTENDANCE_SYMBOLS_SELECT_COLUMNS}`,
         {
           method: 'PATCH',
           headers: {
@@ -282,7 +311,7 @@ export async function upsertAttendanceSymbol(
       );
     } else {
       rows = await overtimeSupabase.request<SupabaseAttendanceSymbolRow[]>(
-        'attendance_symbols?on_conflict=code&select=*',
+        `attendance_symbols?on_conflict=code&select=${ATTENDANCE_SYMBOLS_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: {

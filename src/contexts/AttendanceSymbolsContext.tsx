@@ -18,6 +18,7 @@ import {
   AttendanceSymbolUpsertInput,
   deleteAttendanceSymbol,
   fetchAttendanceSymbols,
+  getCachedAttendanceSymbols,
   readLocalAttendanceSymbols,
   upsertAttendanceSymbol,
 } from '../services/settingsService';
@@ -75,10 +76,10 @@ const AttendanceSymbolsContext = createContext<AttendanceSymbolsContextValue>({
 export const AttendanceSymbolsProvider: React.FC<{
   children: React.ReactNode;
 }> = ({ children }) => {
-  const [symbols, setSymbols] = useState<AttendanceSymbol[]>(() =>
-    readLocalAttendanceSymbols()
+  const [symbols, setSymbols] = useState<AttendanceSymbol[]>(
+    () => getCachedAttendanceSymbols() ?? readLocalAttendanceSymbols()
   );
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [schemaNeedsMigration, setSchemaNeedsMigration] =
     useState<boolean>(false);
@@ -95,7 +96,7 @@ export const AttendanceSymbolsProvider: React.FC<{
   }, []);
 
   useEffect(() => {
-    void refreshSymbols(false);
+    void refreshSymbols(true);
 
     return subscribeToSyncDomain('attendance_symbols', () => {
       void refreshSymbols(true);

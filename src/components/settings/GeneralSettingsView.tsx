@@ -29,6 +29,9 @@ import {
   fetchCompanyHolidays,
   fetchOvertimeSettings,
   fetchWorkShifts,
+  getCachedCompanyHolidays,
+  getCachedOvertimeSettings,
+  getCachedWorkShifts,
   loadHolidayPlanForYear,
   replaceGeneratedCompanyHolidays,
   saveHolidayPlanForYear,
@@ -68,19 +71,27 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
     useState<GeneralSettingsSubTab>('shifts');
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
 
-  const [shifts, setShifts] = useState<WorkShift[]>([]);
-  const [isLoadingShifts, setIsLoadingShifts] = useState<boolean>(true);
+  const [shifts, setShifts] = useState<WorkShift[]>(
+    () => getCachedWorkShifts() ?? []
+  );
+  const [isLoadingShifts, setIsLoadingShifts] = useState<boolean>(
+    () => getCachedWorkShifts() === null
+  );
   const [isSavingShift, setIsSavingShift] = useState<boolean>(false);
 
-  const [holidays, setHolidays] = useState<CompanyHoliday[]>([]);
-  const [isLoadingHolidays, setIsLoadingHolidays] = useState<boolean>(true);
+  const [holidays, setHolidays] = useState<CompanyHoliday[]>(
+    () => getCachedCompanyHolidays(currentYear) ?? []
+  );
+  const [isLoadingHolidays, setIsLoadingHolidays] = useState<boolean>(
+    () => getCachedCompanyHolidays(currentYear) === null
+  );
   const [isSavingHoliday, setIsSavingHoliday] = useState<boolean>(false);
 
   const [overtimeSettings, setOvertimeSettings] = useState<OvertimeSettings>(
-    () => ({ ...DEFAULT_OVERTIME_SETTINGS })
+    () => getCachedOvertimeSettings() ?? { ...DEFAULT_OVERTIME_SETTINGS }
   );
   const [isLoadingOvertimeSettings, setIsLoadingOvertimeSettings] =
-    useState<boolean>(true);
+    useState<boolean>(() => getCachedOvertimeSettings() === null);
   const [isSavingOvertimeSettings, setIsSavingOvertimeSettings] =
     useState<boolean>(false);
 
@@ -167,9 +178,17 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
 
   // Initial load + centralized work_schedule silent sync
   useEffect(() => {
-    void loadShifts(false);
-    void loadHolidays(selectedYear, false);
-    void loadOvertimeSettings(false);
+    const cachedShifts = getCachedWorkShifts();
+    const cachedHolidays = getCachedCompanyHolidays(selectedYear);
+    const cachedOvertime = getCachedOvertimeSettings();
+
+    if (cachedShifts) setShifts(cachedShifts);
+    if (cachedHolidays) setHolidays(cachedHolidays);
+    if (cachedOvertime) setOvertimeSettings(cachedOvertime);
+
+    void loadShifts(cachedShifts !== null);
+    void loadHolidays(selectedYear, cachedHolidays !== null);
+    void loadOvertimeSettings(cachedOvertime !== null);
 
     return subscribeToSyncDomain('work_schedule', () => {
       void loadShifts(true);

@@ -14,6 +14,9 @@ import {
   fetchOvertimeForms,
   fetchOvertimeGlossary,
   formatOvertimeFormCodeDisplay,
+  getCachedOvertimeForms,
+  getCachedOvertimeGlossary,
+  getCachedOvertimeLeaveCheckRecords,
   getLocalTodayIsoDate,
   isOvertimeFormLocked,
   lockOvertimeForm,
@@ -50,6 +53,9 @@ import {
   fetchAllCompanyHolidays,
   fetchOvertimeSettings,
   fetchWorkShifts,
+  getCachedAllCompanyHolidays,
+  getCachedOvertimeSettings,
+  getCachedWorkShifts,
 } from '../../../services/settingsService';
 import { subscribeToSyncDomain } from '../../../hooks/useGlobalRealtimeSync';
 import { GlossaryManagerModal } from './GlossaryManagerModal';
@@ -81,20 +87,31 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
   onShowToast,
 }) => {
   const [activeTab, setActiveTab] = useState<OvertimeTabId>(initialTab);
-  const [forms, setForms] = useState<OvertimeFormWithItems[]>([]);
-  const [isLoadingForms, setIsLoadingForms] = useState<boolean>(true);
+  const [forms, setForms] = useState<OvertimeFormWithItems[]>(
+    () => getCachedOvertimeForms() ?? []
+  );
+  const [isLoadingForms, setIsLoadingForms] = useState<boolean>(
+    () => getCachedOvertimeForms() === null
+  );
   const [schemaNeedsMigration, setSchemaNeedsMigration] = useState<boolean>(false);
-  const [glossaryEntries, setGlossaryEntries] = useState<OvertimeGlossaryEntry[]>([]);
-  const [isLoadingGlossary, setIsLoadingGlossary] = useState<boolean>(true);
+  const [glossaryEntries, setGlossaryEntries] = useState<OvertimeGlossaryEntry[]>(
+    () => getCachedOvertimeGlossary() ?? []
+  );
+  const [isLoadingGlossary, setIsLoadingGlossary] = useState<boolean>(
+    () => getCachedOvertimeGlossary() === null
+  );
   const [supabaseLeaveRecords, setSupabaseLeaveRecords] = useState<
     OvertimeLeaveCheckEntry[] | null
-  >(null);
-  const [workShifts, setWorkShifts] = useState<WorkShift[]>(() => [
-    createDefaultAdminShift(),
-  ]);
-  const [companyHolidays, setCompanyHolidays] = useState<CompanyHoliday[]>([]);
+  >(() => getCachedOvertimeLeaveCheckRecords());
+  const [workShifts, setWorkShifts] = useState<WorkShift[]>(() => {
+    const cached = getCachedWorkShifts();
+    return cached && cached.length > 0 ? cached : [createDefaultAdminShift()];
+  });
+  const [companyHolidays, setCompanyHolidays] = useState<CompanyHoliday[]>(
+    () => getCachedAllCompanyHolidays() ?? []
+  );
   const [overtimeSettings, setOvertimeSettings] = useState<OvertimeSettings>(
-    () => ({ ...DEFAULT_OVERTIME_SETTINGS })
+    () => getCachedOvertimeSettings() ?? { ...DEFAULT_OVERTIME_SETTINGS }
   );
 
   const employeeMap = useMemo(
@@ -198,9 +215,9 @@ export const OvertimeWorkspace: React.FC<OvertimeWorkspaceProps> = ({
   }, []);
 
   useEffect(() => {
-    void loadForms();
+    void loadForms({ silent: getCachedOvertimeForms() !== null });
     void loadLeaveRecords();
-    void loadGlossary();
+    void loadGlossary({ silent: getCachedOvertimeGlossary() !== null });
     void loadScheduleData();
 
     return subscribeToSyncDomain(

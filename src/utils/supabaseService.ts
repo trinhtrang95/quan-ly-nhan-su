@@ -23,6 +23,170 @@ import {
 } from '../data/mockData';
 import { formatDateVN, LEAVE_TYPE_META, loadLeaveBalancesMap } from './hrCalculations';
 import { partitionLeaveRecordsForUpsert } from './leaveExcelImport';
+import {
+  dedupeCacheFetch,
+  getCache,
+  getCacheGeneration,
+  invalidateCache,
+  setCache,
+  subscribeCache,
+} from '../services/appCache';
+
+export const HR_CACHE_KEYS = {
+  PREFIX: 'hr:',
+  COMPANIES: 'hr:companies',
+  DEPARTMENTS: 'hr:departments',
+  POSITIONS: 'hr:positions',
+  ACCOUNTS: 'hr:accounts',
+  EMPLOYEES: 'hr:employees',
+  LEAVES_PREFIX: 'hr:leaves:',
+  LEAVES_ALL: 'hr:leaves:ALL',
+} as const;
+
+export const COMPANIES_SELECT_COLUMNS =
+  'id,code,name,logo_url,address,phone,default_leave_quota,is_initialized,created_at';
+export const DEPARTMENTS_FULL_COLUMNS =
+  'id,company_id,name,description,headcount,created_at';
+export const DEPARTMENTS_LEGACY_COLUMNS =
+  'id,company_id,name,description,created_at';
+export const POSITIONS_SELECT_COLUMNS = 'id,company_id,name,created_at';
+export const APP_USERS_FULL_COLUMNS =
+  'id,username,password,full_name,role,status,department,company_id,created_at';
+export const APP_USERS_LEGACY_COLUMNS =
+  'id,username,password,full_name,role,company_id,created_at';
+export const EMPLOYEES_SELECT_COLUMNS =
+  'id,employee_code,full_name,short_name,dob,gender,cccd,cccd_date,phone,address,department,position,join_date,avatar_url,annual_leave_quota,carried_over_leave,opening_used_leave,status,resign_date,resign_reason,company_id,created_at';
+export const EMPLOYEES_STANDARD_COLUMNS =
+  'id,employee_code,full_name,dob,gender,cccd,cccd_date,phone,address,department,position,join_date,avatar_url,annual_leave_quota,status,resign_date,resign_reason,company_id,created_at';
+export const EMPLOYEES_LEGACY_COLUMNS =
+  'id,employee_code,full_name,dob,gender,cccd,cccd_date,phone,address,department,position,join_date,avatar_url,annual_leave_quota,status,company_id,created_at';
+export const LEAVE_LOGS_FULL_COLUMNS =
+  'id,employee_id,leave_type,start_date,end_date,duration,reason,proof_image_url,paper_status,created_at';
+export const LEAVE_LOGS_STANDARD_COLUMNS =
+  'id,employee_id,leave_type,start_date,end_date,duration,reason,proof_image_url,created_at';
+export const LEAVE_LOGS_MINIMAL_COLUMNS =
+  'id,employee_id,leave_type,start_date,duration,reason,created_at';
+export const OVERTIME_RECORDS_SELECT_COLUMNS =
+  'id,employee_id,employee_code,employee_name,department,overtime_date,reason_vi,reason_kr,start_time,end_time,total_hours,block_id,is_deleted,deleted_at,created_at';
+
+export interface LeaveFetchFilter {
+  year?: number;
+  month?: number;
+}
+
+export function buildLeaveDateRangeQuery(filter?: LeaveFetchFilter): string {
+  const yearNum = Number(filter?.year);
+  if (!Number.isInteger(yearNum) || yearNum < 1900 || yearNum > 2200) {
+    return '';
+  }
+  const monthNum = Number(filter?.month);
+  if (Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12) {
+    const mm = String(monthNum).padStart(2, '0');
+    const lastDay = String(
+      new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate()
+    ).padStart(2, '0');
+    return `&start_date=gte.${yearNum}-${mm}-01&start_date=lte.${yearNum}-${mm}-${lastDay}`;
+  }
+  return `&start_date=gte.${yearNum}-01-01&start_date=lte.${yearNum}-12-31`;
+}
+
+export function getLeaveLogsCacheKey(filter?: LeaveFetchFilter): string {
+  const yearNum = Number(filter?.year);
+  if (!Number.isInteger(yearNum) || yearNum < 1900 || yearNum > 2200) {
+    return HR_CACHE_KEYS.LEAVES_ALL;
+  }
+  const monthNum = Number(filter?.month);
+  if (Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12) {
+    return `${HR_CACHE_KEYS.LEAVES_PREFIX}${yearNum}-${String(monthNum).padStart(
+      2,
+      '0'
+    )}`;
+  }
+  return `${HR_CACHE_KEYS.LEAVES_PREFIX}${yearNum}`;
+}
+
+export function getCachedCompanies(): CompanyUnit[] | null {
+  return getCache<CompanyUnit[]>(HR_CACHE_KEYS.COMPANIES);
+}
+
+export function getCachedDepartments(): DepartmentGroup[] | null {
+  return getCache<DepartmentGroup[]>(HR_CACHE_KEYS.DEPARTMENTS);
+}
+
+export function getCachedPositions(): PositionItem[] | null {
+  return getCache<PositionItem[]>(HR_CACHE_KEYS.POSITIONS);
+}
+
+export function getCachedAccounts(): UserAccount[] | null {
+  return getCache<UserAccount[]>(HR_CACHE_KEYS.ACCOUNTS);
+}
+
+export function getCachedEmployees(): Employee[] | null {
+  return getCache<Employee[]>(HR_CACHE_KEYS.EMPLOYEES);
+}
+
+export function getCachedLeaveLogs(filter?: LeaveFetchFilter): LeaveRecord[] | null {
+  const key = getLeaveLogsCacheKey(filter);
+  const direct = getCache<LeaveRecord[]>(key);
+  if (direct) return direct;
+  if (key !== HR_CACHE_KEYS.LEAVES_ALL) {
+    const all = getCache<LeaveRecord[]>(HR_CACHE_KEYS.LEAVES_ALL);
+    if (all) {
+      const yearNum = Number(filter?.year);
+      const monthNum = Number(filter?.month);
+      if (Number.isInteger(monthNum) && monthNum >= 1 && monthNum <= 12) {
+        const ym = `${yearNum}-${String(monthNum).padStart(2, '0')}`;
+        return all.filter((r) => (r.startDate || '').startsWith(ym));
+      }
+      if (Number.isInteger(yearNum)) {
+        const yPrefix = `${yearNum}-`;
+        return all.filter((r) => (r.startDate || '').startsWith(yPrefix));
+      }
+    }
+  }
+  return null;
+}
+
+export function invalidateHrCache(
+  scope:
+    | 'all'
+    | 'org'
+    | 'companies'
+    | 'departments'
+    | 'positions'
+    | 'accounts'
+    | 'employees'
+    | 'leaves' = 'all'
+): void {
+  if (scope === 'all') {
+    invalidateCache(HR_CACHE_KEYS.PREFIX);
+    return;
+  }
+  if (scope === 'org') {
+    invalidateCache(HR_CACHE_KEYS.COMPANIES);
+    invalidateCache(HR_CACHE_KEYS.DEPARTMENTS);
+    invalidateCache(HR_CACHE_KEYS.POSITIONS);
+    invalidateCache(HR_CACHE_KEYS.ACCOUNTS);
+    invalidateCache(HR_CACHE_KEYS.EMPLOYEES);
+    return;
+  }
+  if (scope === 'companies') invalidateCache(HR_CACHE_KEYS.COMPANIES);
+  if (scope === 'departments') invalidateCache(HR_CACHE_KEYS.DEPARTMENTS);
+  if (scope === 'positions') invalidateCache(HR_CACHE_KEYS.POSITIONS);
+  if (scope === 'accounts') invalidateCache(HR_CACHE_KEYS.ACCOUNTS);
+  if (scope === 'employees') invalidateCache(HR_CACHE_KEYS.EMPLOYEES);
+  if (scope === 'leaves') {
+    invalidateCache(HR_CACHE_KEYS.LEAVES_PREFIX);
+    invalidateCache('hr:overtime:leave_check');
+  }
+}
+
+export function subscribeHrCache<T = unknown>(
+  key: string,
+  callback: (data: T | null) => void
+): () => void {
+  return subscribeCache<T>(key, callback);
+}
 
 function resolveEnvVar(key: string, defaultVal: string): string {
   if (typeof process !== 'undefined' && process.env && process.env[key]) {
@@ -209,7 +373,11 @@ async function supabaseRestFetch<T>(
 
       if (!res.ok) {
         const errText = await res.text().catch(() => res.statusText);
-        throw new Error(`Supabase REST error (${res.status}): ${errText}`);
+        const err = new Error(`Supabase REST error (${res.status}): ${errText}`) as Error & {
+          status?: number;
+        };
+        err.status = res.status;
+        throw err;
       }
 
       if (res.status === 204) {
@@ -220,12 +388,126 @@ async function supabaseRestFetch<T>(
       return text ? (JSON.parse(text) as T) : (undefined as unknown as T);
     } catch (err) {
       lastErr = err;
+      const status = (err as { status?: number } | null)?.status;
+      // Never retry deterministic 4xx client/schema errors
+      if (typeof status === 'number' && status >= 400 && status < 500) {
+        throw err;
+      }
       if (attempt < 2) {
         await new Promise((r) => setTimeout(r, 250 * (attempt + 1)));
       }
     }
   }
 
+  throw lastErr;
+}
+
+let resolvedDepartmentColumns: string | null = null;
+let resolvedAppUserColumns: string | null = null;
+let resolvedEmployeeColumns: string | null = null;
+let resolvedLeaveLogColumns: string | null = null;
+
+async function fetchDepartmentRowsFromSupabase(): Promise<SupabaseDepartmentRow[]> {
+  const tiers = resolvedDepartmentColumns
+    ? [resolvedDepartmentColumns]
+    : [DEPARTMENTS_FULL_COLUMNS, DEPARTMENTS_LEGACY_COLUMNS];
+  let lastErr: unknown;
+  for (const cols of tiers) {
+    try {
+      const rows =
+        (await supabaseRestFetch<SupabaseDepartmentRow[]>(
+          `departments?select=${cols}&order=created_at.asc`
+        )) || [];
+      resolvedDepartmentColumns = cols;
+      return rows;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function fetchAppUserRowsFromSupabase(
+  querySuffix: string = '&order=created_at.asc'
+): Promise<SupabaseAppUserRow[]> {
+  const tiers = resolvedAppUserColumns
+    ? [resolvedAppUserColumns]
+    : [APP_USERS_FULL_COLUMNS, APP_USERS_LEGACY_COLUMNS];
+  let lastErr: unknown;
+  for (const cols of tiers) {
+    try {
+      const rows =
+        (await supabaseRestFetch<SupabaseAppUserRow[]>(
+          `app_users?select=${cols}${querySuffix}`
+        )) || [];
+      resolvedAppUserColumns = cols;
+      return rows;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function fetchEmployeeRowsFromSupabase(): Promise<SupabaseEmployeeRow[]> {
+  const tiers = resolvedEmployeeColumns
+    ? [resolvedEmployeeColumns]
+    : [
+        EMPLOYEES_SELECT_COLUMNS,
+        EMPLOYEES_STANDARD_COLUMNS,
+        EMPLOYEES_LEGACY_COLUMNS,
+      ];
+  let lastErr: unknown;
+  for (const cols of tiers) {
+    try {
+      const rows =
+        (await supabaseRestFetch<SupabaseEmployeeRow[]>(
+          `employees?select=${cols}&order=employee_code.asc`
+        )) || [];
+      resolvedEmployeeColumns = cols;
+      return rows;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr;
+}
+
+async function fetchLeaveLogRowsFromSupabase(
+  dateFilterQuery: string = ''
+): Promise<SupabaseLeaveLogRow[]> {
+  const columnTiers = resolvedLeaveLogColumns
+    ? [resolvedLeaveLogColumns]
+    : [
+        LEAVE_LOGS_FULL_COLUMNS,
+        LEAVE_LOGS_STANDARD_COLUMNS,
+        LEAVE_LOGS_MINIMAL_COLUMNS,
+      ];
+  let lastErr: unknown;
+  for (const cols of columnTiers) {
+    try {
+      const rows =
+        (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
+          `leave_logs?select=${cols}${dateFilterQuery}&order=start_date.desc`
+        )) || [];
+      resolvedLeaveLogColumns = cols;
+      return rows;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  for (const cols of columnTiers) {
+    try {
+      const rows =
+        (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
+          `leave_logs?select=${cols}${dateFilterQuery}`
+        )) || [];
+      resolvedLeaveLogColumns = cols;
+      return rows;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
   throw lastErr;
 }
 
@@ -970,8 +1252,8 @@ export async function authenticateAppUserInSupabase(
   const cleanUser = usernameInput.trim();
   if (!cleanUser) return null;
 
-  const rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
-    `app_users?select=*&username=ilike.${encodeURIComponent(cleanUser)}`
+  const rows = await fetchAppUserRowsFromSupabase(
+    `&username=ilike.${encodeURIComponent(cleanUser)}`
   );
 
   if (!rows || rows.length === 0) {
@@ -1222,7 +1504,7 @@ export async function seedInitialDataToSupabase(
   }));
 
   const insertedEmps = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-    'employees?select=*',
+    `employees?select=${EMPLOYEES_LEGACY_COLUMNS}`,
     {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
@@ -1264,7 +1546,7 @@ export async function seedInitialDataToSupabase(
     });
 
     const insertedLogs = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      'leave_logs?select=*',
+      `leave_logs?select=${LEAVE_LOGS_STANDARD_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -1281,12 +1563,17 @@ export async function seedInitialDataToSupabase(
     mapSupabaseRowToLeaveRecord(row, empMap)
   );
 
+  invalidateHrCache('employees');
+  invalidateHrCache('leaves');
+  setCache(HR_CACHE_KEYS.EMPLOYEES, employees, true);
+  setCache(HR_CACHE_KEYS.LEAVES_ALL, records, true);
+
   return { employees, records };
 }
 
 /**
  * Loads `companies`, `departments`, `positions`, `app_users`, `employees`, and `leave_logs` from Supabase.
- * Strictly treats Supabase as the Single Source of Truth.
+ * Strictly treats Supabase as the Single Source of Truth with SWR appCache hydration.
  */
 export async function loadOrSeedSupabaseData(
   _localInitializedFlag: boolean = true,
@@ -1303,31 +1590,32 @@ export async function loadOrSeedSupabaseData(
 }> {
   if (initPromise && !options?.force) return initPromise;
 
-  const currentPromise = (async () => {
+  const runBootstrap = async () => {
+    const compGen = getCacheGeneration(HR_CACHE_KEYS.COMPANIES);
+    const deptGen = getCacheGeneration(HR_CACHE_KEYS.DEPARTMENTS);
+    const posGen = getCacheGeneration(HR_CACHE_KEYS.POSITIONS);
+    const accGen = getCacheGeneration(HR_CACHE_KEYS.ACCOUNTS);
+    const empGen = getCacheGeneration(HR_CACHE_KEYS.EMPLOYEES);
+    const leaveGen = getCacheGeneration(HR_CACHE_KEYS.LEAVES_ALL);
+
     try {
       const [compRows, deptRows, posRows, userRows, empRows, logRows] =
         await Promise.all([
           supabaseRestFetch<SupabaseCompanyRow[]>(
-            'companies?select=*&order=created_at.asc'
+            `companies?select=${COMPANIES_SELECT_COLUMNS}&order=created_at.asc`
           ).catch(() => [] as SupabaseCompanyRow[]),
-          supabaseRestFetch<SupabaseDepartmentRow[]>(
-            'departments?select=*&order=created_at.asc'
-          ).catch(() => [] as SupabaseDepartmentRow[]),
-          supabaseRestFetch<SupabasePositionRow[]>(
-            'positions?select=*&order=created_at.asc'
-          ).catch(() => [] as SupabasePositionRow[]),
-          supabaseRestFetch<SupabaseAppUserRow[]>(
-            'app_users?select=*&order=created_at.asc'
-          ).catch(() => [] as SupabaseAppUserRow[]),
-          supabaseRestFetch<SupabaseEmployeeRow[]>(
-            'employees?select=*&order=employee_code.asc'
+          fetchDepartmentRowsFromSupabase().catch(
+            () => [] as SupabaseDepartmentRow[]
           ),
-          supabaseRestFetch<SupabaseLeaveLogRow[]>(
-            'leave_logs?select=*&order=start_date.desc'
-          ).catch(() =>
-            supabaseRestFetch<SupabaseLeaveLogRow[]>('leave_logs?select=*').catch(
-              () => [] as SupabaseLeaveLogRow[]
-            )
+          supabaseRestFetch<SupabasePositionRow[]>(
+            `positions?select=${POSITIONS_SELECT_COLUMNS}&order=created_at.asc`
+          ).catch(() => [] as SupabasePositionRow[]),
+          fetchAppUserRowsFromSupabase('&order=created_at.asc').catch(
+            () => [] as SupabaseAppUserRow[]
+          ),
+          fetchEmployeeRowsFromSupabase(),
+          fetchLeaveLogRowsFromSupabase().catch(
+            () => [] as SupabaseLeaveLogRow[]
           ),
         ]);
 
@@ -1384,7 +1672,7 @@ export async function loadOrSeedSupabaseData(
             name: p.name,
           }));
           const insertedPos = await supabaseRestFetch<SupabasePositionRow[]>(
-            'positions?select=*',
+            `positions?select=${POSITIONS_SELECT_COLUMNS}`,
             {
               method: 'POST',
               headers: { Prefer: 'return=representation' },
@@ -1400,6 +1688,25 @@ export async function loadOrSeedSupabaseData(
         }
       }
 
+      if (getCacheGeneration(HR_CACHE_KEYS.COMPANIES) === compGen) {
+        setCache(HR_CACHE_KEYS.COMPANIES, companies, true);
+      }
+      if (getCacheGeneration(HR_CACHE_KEYS.DEPARTMENTS) === deptGen) {
+        setCache(HR_CACHE_KEYS.DEPARTMENTS, departments, true);
+      }
+      if (getCacheGeneration(HR_CACHE_KEYS.POSITIONS) === posGen) {
+        setCache(HR_CACHE_KEYS.POSITIONS, positions, true);
+      }
+      if (getCacheGeneration(HR_CACHE_KEYS.ACCOUNTS) === accGen) {
+        setCache(HR_CACHE_KEYS.ACCOUNTS, accounts, true);
+      }
+      if (getCacheGeneration(HR_CACHE_KEYS.EMPLOYEES) === empGen) {
+        setCache(HR_CACHE_KEYS.EMPLOYEES, employees, true);
+      }
+      if (getCacheGeneration(HR_CACHE_KEYS.LEAVES_ALL) === leaveGen) {
+        setCache(HR_CACHE_KEYS.LEAVES_ALL, records, true);
+      }
+
       return {
         companies,
         departments,
@@ -1412,12 +1719,12 @@ export async function loadOrSeedSupabaseData(
       };
     } catch {
       return {
-        companies: INITIAL_COMPANY_UNITS,
-        departments: [],
-        positions: INITIAL_POSITIONS,
-        accounts: INITIAL_USER_ACCOUNTS,
-        employees: [],
-        records: [],
+        companies: getCachedCompanies() || INITIAL_COMPANY_UNITS,
+        departments: getCachedDepartments() || [],
+        positions: getCachedPositions() || INITIAL_POSITIONS,
+        accounts: getCachedAccounts() || INITIAL_USER_ACCOUNTS,
+        employees: getCachedEmployees() || [],
+        records: getCachedLeaveLogs() || [],
         isInitialized: true,
         connected: false,
       };
@@ -1426,11 +1733,14 @@ export async function loadOrSeedSupabaseData(
         initPromise = null;
       }
     }
-  })();
+  };
 
-  if (!options?.force) {
-    initPromise = currentPromise;
+  if (options?.force) {
+    return runBootstrap();
   }
+
+  const currentPromise = dedupeCacheFetch('hr:bootstrap_all', runBootstrap);
+  initPromise = currentPromise;
   return currentPromise;
 }
 
@@ -1451,7 +1761,7 @@ export async function createCompanyInSupabase(
   };
 
   const rows = await supabaseRestFetch<SupabaseCompanyRow[]>(
-    'companies?select=*',
+    `companies?select=${COMPANIES_SELECT_COLUMNS}`,
     {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
@@ -1463,6 +1773,7 @@ export async function createCompanyInSupabase(
     throw new Error('Failed to create company in Supabase');
   }
 
+  invalidateHrCache('companies');
   return mapSupabaseRowToCompany(rows[0]);
 }
 
@@ -1484,7 +1795,7 @@ export async function updateCompanyInSupabase(
   }
 
   const rows = await supabaseRestFetch<SupabaseCompanyRow[]>(
-    `companies?id=eq.${encodeURIComponent(id)}&select=*`,
+    `companies?id=eq.${encodeURIComponent(id)}&select=${COMPANIES_SELECT_COLUMNS}`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
@@ -1496,11 +1807,13 @@ export async function updateCompanyInSupabase(
     throw new Error('Failed to update company in Supabase');
   }
 
+  invalidateHrCache('companies');
   return mapSupabaseRowToCompany(rows[0]);
 }
 
 export async function deleteCompanyFromSupabase(id: string): Promise<void> {
   await softDeleteInSupabase(`companies?id=eq.${encodeURIComponent(id)}`);
+  invalidateHrCache('companies');
 }
 
 /* ============================================================================
@@ -1530,7 +1843,7 @@ export async function createDepartmentInSupabase(
   let rows: SupabaseDepartmentRow[];
   try {
     rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
-      'departments?select=*',
+      `departments?select=${DEPARTMENTS_FULL_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -1545,7 +1858,7 @@ export async function createDepartmentInSupabase(
       description: `${baseDescription}<!--HEADCOUNT:${normalizedHeadcount}-->`,
     };
     rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
-      'departments?select=*',
+      `departments?select=${DEPARTMENTS_LEGACY_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -1558,6 +1871,7 @@ export async function createDepartmentInSupabase(
     throw new Error('Failed to create department in Supabase');
   }
 
+  invalidateHrCache('departments');
   return mapSupabaseRowToDepartment(rows[0], 0);
 }
 
@@ -1586,7 +1900,7 @@ export async function updateDepartmentInSupabase(
   let rows: SupabaseDepartmentRow[];
   try {
     rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
-      `departments?id=eq.${encodeURIComponent(id)}&select=*`,
+      `departments?id=eq.${encodeURIComponent(id)}&select=${DEPARTMENTS_FULL_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -1601,7 +1915,7 @@ export async function updateDepartmentInSupabase(
       description: `${baseDescription}<!--HEADCOUNT:${normalizedHeadcount}-->`,
     };
     rows = await supabaseRestFetch<SupabaseDepartmentRow[]>(
-      `departments?id=eq.${encodeURIComponent(id)}&select=*`,
+      `departments?id=eq.${encodeURIComponent(id)}&select=${DEPARTMENTS_LEGACY_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -1614,6 +1928,7 @@ export async function updateDepartmentInSupabase(
     throw new Error('Failed to update department in Supabase');
   }
 
+  invalidateHrCache('departments');
   return mapSupabaseRowToDepartment(rows[0], 0);
 }
 
@@ -1621,19 +1936,29 @@ export async function fetchDepartmentsAndEmployeesFromSupabase(): Promise<{
   departments: DepartmentGroup[];
   employees: Employee[];
 }> {
-  const [deptRows, empRows] = await Promise.all([
-    supabaseRestFetch<SupabaseDepartmentRow[]>(
-      'departments?select=*&order=created_at.asc'
-    ),
-    supabaseRestFetch<SupabaseEmployeeRow[]>(
-      'employees?select=*&order=employee_code.asc'
-    ),
-  ]);
+  return dedupeCacheFetch('hr:dept_and_emp', async () => {
+    const deptGen = getCacheGeneration(HR_CACHE_KEYS.DEPARTMENTS);
+    const empGen = getCacheGeneration(HR_CACHE_KEYS.EMPLOYEES);
 
-  return {
-    departments: (deptRows || []).map((r, i) => mapSupabaseRowToDepartment(r, i)),
-    employees: (empRows || []).map(mapSupabaseRowToEmployee),
-  };
+    const [deptRows, empRows] = await Promise.all([
+      fetchDepartmentRowsFromSupabase(),
+      fetchEmployeeRowsFromSupabase(),
+    ]);
+
+    const departments = (deptRows || []).map((r, i) =>
+      mapSupabaseRowToDepartment(r, i)
+    );
+    const employees = (empRows || []).map(mapSupabaseRowToEmployee);
+
+    if (getCacheGeneration(HR_CACHE_KEYS.DEPARTMENTS) === deptGen) {
+      setCache(HR_CACHE_KEYS.DEPARTMENTS, departments, true);
+    }
+    if (getCacheGeneration(HR_CACHE_KEYS.EMPLOYEES) === empGen) {
+      setCache(HR_CACHE_KEYS.EMPLOYEES, employees, true);
+    }
+
+    return { departments, employees };
+  });
 }
 
 export async function fetchHrOrgSnapshotFromSupabase(): Promise<{
@@ -1643,57 +1968,80 @@ export async function fetchHrOrgSnapshotFromSupabase(): Promise<{
   accounts: UserAccount[];
   employees: Employee[];
 }> {
-  const [compRows, deptRows, posRows, userRows, empRows] = await Promise.all([
-    supabaseRestFetch<SupabaseCompanyRow[]>(
-      'companies?select=*&order=created_at.asc'
-    ),
-    supabaseRestFetch<SupabaseDepartmentRow[]>(
-      'departments?select=*&order=created_at.asc'
-    ),
-    supabaseRestFetch<SupabasePositionRow[]>(
-      'positions?select=*&order=created_at.asc'
-    ),
-    supabaseRestFetch<SupabaseAppUserRow[]>(
-      'app_users?select=*&order=created_at.asc'
-    ),
-    supabaseRestFetch<SupabaseEmployeeRow[]>(
-      'employees?select=*&order=employee_code.asc'
-    ),
-  ]);
+  return dedupeCacheFetch('hr:org_snapshot', async () => {
+    const compGen = getCacheGeneration(HR_CACHE_KEYS.COMPANIES);
+    const deptGen = getCacheGeneration(HR_CACHE_KEYS.DEPARTMENTS);
+    const posGen = getCacheGeneration(HR_CACHE_KEYS.POSITIONS);
+    const accGen = getCacheGeneration(HR_CACHE_KEYS.ACCOUNTS);
+    const empGen = getCacheGeneration(HR_CACHE_KEYS.EMPLOYEES);
 
-  return {
-    companies: (compRows || []).map(mapSupabaseRowToCompany),
-    departments: (deptRows || []).map((r, i) => mapSupabaseRowToDepartment(r, i)),
-    positions:
+    const [compRows, deptRows, posRows, userRows, empRows] = await Promise.all([
+      supabaseRestFetch<SupabaseCompanyRow[]>(
+        `companies?select=${COMPANIES_SELECT_COLUMNS}&order=created_at.asc`
+      ),
+      fetchDepartmentRowsFromSupabase(),
+      supabaseRestFetch<SupabasePositionRow[]>(
+        `positions?select=${POSITIONS_SELECT_COLUMNS}&order=created_at.asc`
+      ),
+      fetchAppUserRowsFromSupabase('&order=created_at.asc'),
+      fetchEmployeeRowsFromSupabase(),
+    ]);
+
+    const companies = (compRows || []).map(mapSupabaseRowToCompany);
+    const departments = (deptRows || []).map((r, i) =>
+      mapSupabaseRowToDepartment(r, i)
+    );
+    const positions =
       posRows && posRows.length > 0
         ? posRows.map(mapSupabaseRowToPosition)
-        : INITIAL_POSITIONS,
-    accounts:
+        : INITIAL_POSITIONS;
+    const accounts =
       userRows && userRows.length > 0
         ? userRows.map(mapSupabaseRowToAppUser)
-        : INITIAL_USER_ACCOUNTS,
-    employees: (empRows || []).map(mapSupabaseRowToEmployee),
-  };
+        : INITIAL_USER_ACCOUNTS;
+    const employees = (empRows || []).map(mapSupabaseRowToEmployee);
+
+    if (getCacheGeneration(HR_CACHE_KEYS.COMPANIES) === compGen) {
+      setCache(HR_CACHE_KEYS.COMPANIES, companies, true);
+    }
+    if (getCacheGeneration(HR_CACHE_KEYS.DEPARTMENTS) === deptGen) {
+      setCache(HR_CACHE_KEYS.DEPARTMENTS, departments, true);
+    }
+    if (getCacheGeneration(HR_CACHE_KEYS.POSITIONS) === posGen) {
+      setCache(HR_CACHE_KEYS.POSITIONS, positions, true);
+    }
+    if (getCacheGeneration(HR_CACHE_KEYS.ACCOUNTS) === accGen) {
+      setCache(HR_CACHE_KEYS.ACCOUNTS, accounts, true);
+    }
+    if (getCacheGeneration(HR_CACHE_KEYS.EMPLOYEES) === empGen) {
+      setCache(HR_CACHE_KEYS.EMPLOYEES, employees, true);
+    }
+
+    return { companies, departments, positions, accounts, employees };
+  });
 }
 
 export async function fetchLeaveLogsFromSupabase(
-  employeesList: Employee[] = []
+  employeesList: Employee[] = [],
+  filter?: LeaveFetchFilter
 ): Promise<LeaveRecord[]> {
-  let logRows: SupabaseLeaveLogRow[] = [];
-  try {
-    logRows =
-      (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-        'leave_logs?select=*&order=start_date.desc'
-      )) || [];
-  } catch {
-    logRows =
-      (await supabaseRestFetch<SupabaseLeaveLogRow[]>('leave_logs?select=*')) ||
-      [];
-  }
-  const empMap = new Map<string, Employee>(
-    employeesList.map((e) => [e.id, e])
-  );
-  return logRows.map((row) => mapSupabaseRowToLeaveRecord(row, empMap));
+  const cacheKey = getLeaveLogsCacheKey(filter);
+  const dateFilterQuery = buildLeaveDateRangeQuery(filter);
+
+  return dedupeCacheFetch(cacheKey, async () => {
+    const startGen = getCacheGeneration(cacheKey);
+    const logRows = await fetchLeaveLogRowsFromSupabase(dateFilterQuery);
+    const empMap = new Map<string, Employee>(
+      employeesList.map((e) => [e.id, e])
+    );
+    const mapped = logRows.map((row) =>
+      mapSupabaseRowToLeaveRecord(row, empMap)
+    );
+    if (getCacheGeneration(cacheKey) === startGen) {
+      setCache(cacheKey, mapped, true);
+    }
+    return mapped;
+  });
 }
 
 export async function reorderDepartmentsInSupabase(
@@ -1714,10 +2062,12 @@ export async function reorderDepartmentsInSupabase(
     })),
     async () => undefined
   ).catch(() => {});
+  invalidateHrCache('departments');
 }
 
 export async function deleteDepartmentFromSupabase(id: string): Promise<void> {
   await softDeleteInSupabase(`departments?id=eq.${encodeURIComponent(id)}`);
+  invalidateHrCache('departments');
 }
 
 /* ============================================================================
@@ -1733,7 +2083,7 @@ export async function createPositionInSupabase(
   };
 
   const rows = await supabaseRestFetch<SupabasePositionRow[]>(
-    'positions?select=*',
+    `positions?select=${POSITIONS_SELECT_COLUMNS}`,
     {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
@@ -1745,6 +2095,7 @@ export async function createPositionInSupabase(
     throw new Error('Failed to create position in Supabase');
   }
 
+  invalidateHrCache('positions');
   return mapSupabaseRowToPosition(rows[0]);
 }
 
@@ -1759,7 +2110,7 @@ export async function updatePositionInSupabase(
   }
 
   const rows = await supabaseRestFetch<SupabasePositionRow[]>(
-    `positions?id=eq.${encodeURIComponent(id)}&select=*`,
+    `positions?id=eq.${encodeURIComponent(id)}&select=${POSITIONS_SELECT_COLUMNS}`,
     {
       method: 'PATCH',
       headers: { Prefer: 'return=representation' },
@@ -1771,11 +2122,13 @@ export async function updatePositionInSupabase(
     throw new Error('Failed to update position in Supabase');
   }
 
+  invalidateHrCache('positions');
   return mapSupabaseRowToPosition(rows[0]);
 }
 
 export async function deletePositionFromSupabase(id: string): Promise<void> {
   await softDeleteInSupabase(`positions?id=eq.${encodeURIComponent(id)}`);
+  invalidateHrCache('positions');
 }
 
 /* ============================================================================
@@ -1801,18 +2154,24 @@ export async function createAppUserInSupabase(
 
   let rows: SupabaseAppUserRow[] | null = null;
   try {
-    rows = await supabaseRestFetch<SupabaseAppUserRow[]>('app_users?select=*', {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify([extendedPayload]),
-    });
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+      `app_users?select=${APP_USERS_FULL_COLUMNS}`,
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([extendedPayload]),
+      }
+    );
   } catch {
     // Graceful fallback if optional columns (`department`, `status`) do not exist yet
-    rows = await supabaseRestFetch<SupabaseAppUserRow[]>('app_users?select=*', {
-      method: 'POST',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify([basePayload]),
-    });
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+      `app_users?select=${APP_USERS_LEGACY_COLUMNS}`,
+      {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify([basePayload]),
+      }
+    );
   }
 
   if (!rows || rows.length === 0) {
@@ -1827,6 +2186,7 @@ export async function createAppUserInSupabase(
     });
   }
 
+  invalidateHrCache('accounts');
   return mapSupabaseRowToAppUser(rows[0]);
 }
 
@@ -1834,19 +2194,32 @@ export async function updateAppUserRoleInSupabase(
   id: string,
   role: UserRole
 ): Promise<UserAccount> {
-  const rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
-    `app_users?id=eq.${encodeURIComponent(id)}&select=*`,
-    {
-      method: 'PATCH',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ role }),
-    }
-  );
+  let rows: SupabaseAppUserRow[] | null = null;
+  try {
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+      `app_users?id=eq.${encodeURIComponent(id)}&select=${APP_USERS_FULL_COLUMNS}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ role }),
+      }
+    );
+  } catch {
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+      `app_users?id=eq.${encodeURIComponent(id)}&select=${APP_USERS_LEGACY_COLUMNS}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ role }),
+      }
+    );
+  }
 
   if (!rows || rows.length === 0) {
     throw new Error('Failed to update app_user role in Supabase');
   }
 
+  invalidateHrCache('accounts');
   return mapSupabaseRowToAppUser(rows[0]);
 }
 
@@ -1854,19 +2227,32 @@ export async function resetAppUserPasswordInSupabase(
   id: string,
   newPassword: string
 ): Promise<UserAccount> {
-  const rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
-    `app_users?id=eq.${encodeURIComponent(id)}&select=*`,
-    {
-      method: 'PATCH',
-      headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({ password: newPassword }),
-    }
-  );
+  let rows: SupabaseAppUserRow[] | null = null;
+  try {
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+      `app_users?id=eq.${encodeURIComponent(id)}&select=${APP_USERS_FULL_COLUMNS}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ password: newPassword }),
+      }
+    );
+  } catch {
+    rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
+      `app_users?id=eq.${encodeURIComponent(id)}&select=${APP_USERS_LEGACY_COLUMNS}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ password: newPassword }),
+      }
+    );
+  }
 
   if (!rows || rows.length === 0) {
     throw new Error('Failed to reset app_user password in Supabase');
   }
 
+  invalidateHrCache('accounts');
   return mapSupabaseRowToAppUser(rows[0]);
 }
 
@@ -1878,18 +2264,20 @@ export async function updateAppUserStatusInSupabase(
   saveAppUserMetaFallback(id, usernameHint, { status });
   try {
     const rows = await supabaseRestFetch<SupabaseAppUserRow[]>(
-      `app_users?id=eq.${encodeURIComponent(id)}&select=*`,
+      `app_users?id=eq.${encodeURIComponent(id)}&select=${APP_USERS_FULL_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
         body: JSON.stringify({ status }),
       }
     );
+    invalidateHrCache('accounts');
     if (!rows || rows.length === 0) {
       return null;
     }
     return mapSupabaseRowToAppUser(rows[0]);
   } catch {
+    invalidateHrCache('accounts');
     // Graceful fallback when `status` column is not present on `app_users`
     return null;
   }
@@ -1897,6 +2285,7 @@ export async function updateAppUserStatusInSupabase(
 
 export async function deleteAppUserFromSupabase(id: string): Promise<void> {
   await softDeleteInSupabase(`app_users?id=eq.${encodeURIComponent(id)}`);
+  invalidateHrCache('accounts');
 }
 
 /* ============================================================================
@@ -1925,6 +2314,7 @@ export async function clearAllDataInSupabase(): Promise<void> {
     ],
     async () => undefined
   );
+  invalidateHrCache('all');
 }
 
 /**
@@ -1949,7 +2339,7 @@ export async function restoreFromBackupInSupabase(
     : [];
   try {
     const existingComps = await supabaseRestFetch<SupabaseCompanyRow[]>(
-      'companies?select=*'
+      `companies?select=${COMPANIES_SELECT_COLUMNS}`
     );
     const existingIds = new Set((existingComps || []).map((c) => String(c.id)));
     for (const comp of finalCompanies) {
@@ -1960,7 +2350,7 @@ export async function restoreFromBackupInSupabase(
       }
     }
     const refreshedComps = await supabaseRestFetch<SupabaseCompanyRow[]>(
-      'companies?select=*&order=created_at.asc'
+      `companies?select=${COMPANIES_SELECT_COLUMNS}&order=created_at.asc`
     );
     if (refreshedComps && refreshedComps.length > 0) {
       finalCompanies = refreshedComps.map(mapSupabaseRowToCompany);
@@ -1988,7 +2378,7 @@ export async function restoreFromBackupInSupabase(
         description: `${g.code || ''}|${g.color || '#0D9488'}|${g.description || ''}`,
       }));
       const insertedDepts = await supabaseRestFetch<SupabaseDepartmentRow[]>(
-        'departments?select=*',
+        `departments?select=${DEPARTMENTS_LEGACY_COLUMNS}`,
         {
           method: 'POST',
           headers: { Prefer: 'return=representation' },
@@ -2020,7 +2410,7 @@ export async function restoreFromBackupInSupabase(
         name: p.name,
       }));
       const insertedPos = await supabaseRestFetch<SupabasePositionRow[]>(
-        'positions?select=*',
+        `positions?select=${POSITIONS_SELECT_COLUMNS}`,
         {
           method: 'POST',
           headers: { Prefer: 'return=representation' },
@@ -2081,7 +2471,7 @@ export async function restoreFromBackupInSupabase(
       let insertedEmps: SupabaseEmployeeRow[] | null = null;
       try {
         insertedEmps = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-          'employees?select=*',
+          `employees?select=${EMPLOYEES_SELECT_COLUMNS}`,
           {
             method: 'POST',
             headers: { Prefer: 'return=representation' },
@@ -2093,7 +2483,7 @@ export async function restoreFromBackupInSupabase(
           ({ resign_date: _d, resign_reason: _r, ...rest }) => rest
         );
         insertedEmps = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-          'employees?select=*',
+          `employees?select=${EMPLOYEES_LEGACY_COLUMNS}`,
           {
             method: 'POST',
             headers: { Prefer: 'return=representation' },
@@ -2156,9 +2546,7 @@ export async function restoreFromBackupInSupabase(
     ? backup.accounts
     : INITIAL_USER_ACCOUNTS;
   try {
-    const existingUsers = await supabaseRestFetch<SupabaseAppUserRow[]>(
-      'app_users?select=*'
-    );
+    const existingUsers = await fetchAppUserRowsFromSupabase('');
     const existingUsernames = new Set(
       (existingUsers || []).map((u) => u.username.toLowerCase())
     );
@@ -2167,15 +2555,21 @@ export async function restoreFromBackupInSupabase(
         await createAppUserInSupabase(acc, targetCompId).catch(() => {});
       }
     }
-    const refreshedUsers = await supabaseRestFetch<SupabaseAppUserRow[]>(
-      'app_users?select=*&order=created_at.asc'
-    );
+    const refreshedUsers = await fetchAppUserRowsFromSupabase('&order=created_at.asc');
     if (refreshedUsers && refreshedUsers.length > 0) {
       finalAccounts = refreshedUsers.map(mapSupabaseRowToAppUser);
     }
   } catch {
     // Keep finalAccounts
   }
+
+  invalidateHrCache('all');
+  setCache(HR_CACHE_KEYS.COMPANIES, finalCompanies, true);
+  setCache(HR_CACHE_KEYS.DEPARTMENTS, finalDepartments, true);
+  setCache(HR_CACHE_KEYS.POSITIONS, finalPositions, true);
+  setCache(HR_CACHE_KEYS.EMPLOYEES, finalEmployees, true);
+  setCache(HR_CACHE_KEYS.LEAVES_ALL, finalRecords, true);
+  setCache(HR_CACHE_KEYS.ACCOUNTS, finalAccounts, true);
 
   return {
     companies: finalCompanies,
@@ -2238,7 +2632,7 @@ export async function createEmployeeInSupabase(
   let rows: SupabaseEmployeeRow[] | null = null;
   try {
     rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-      'employees?select=*',
+      `employees?select=${EMPLOYEES_SELECT_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2248,7 +2642,7 @@ export async function createEmployeeInSupabase(
   } catch {
     const { resign_date: _d, resign_reason: _r, ...legacyPayload } = fullPayload;
     rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-      'employees?select=*',
+      `employees?select=${EMPLOYEES_LEGACY_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2266,6 +2660,7 @@ export async function createEmployeeInSupabase(
     { id: mapped.id, employeeCode: mapped.employeeCode },
     empData.shortName
   );
+  invalidateHrCache('employees');
   return mapped;
 }
 
@@ -2291,7 +2686,7 @@ export async function bulkCreateEmployeesInSupabase(
   let rows: SupabaseEmployeeRow[] | null = null;
   try {
     rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-      'employees?select=*',
+      `employees?select=${EMPLOYEES_SELECT_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2303,7 +2698,7 @@ export async function bulkCreateEmployeesInSupabase(
       ({ resign_date: _d, resign_reason: _r, ...rest }) => rest
     );
     rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-      'employees?select=*',
+      `employees?select=${EMPLOYEES_LEGACY_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2312,6 +2707,7 @@ export async function bulkCreateEmployeesInSupabase(
     );
   }
 
+  invalidateHrCache('employees');
   return (rows || []).map(mapSupabaseRowToEmployee);
 }
 
@@ -2336,7 +2732,7 @@ export async function updateEmployeeInSupabase(
   let rows: SupabaseEmployeeRow[] | null = null;
   try {
     rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-      `employees?id=eq.${encodeURIComponent(id)}&select=*`,
+      `employees?id=eq.${encodeURIComponent(id)}&select=${EMPLOYEES_SELECT_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -2346,7 +2742,7 @@ export async function updateEmployeeInSupabase(
   } catch {
     const { resign_date: _d, resign_reason: _r, ...legacyPayload } = payload;
     rows = await supabaseRestFetch<SupabaseEmployeeRow[]>(
-      `employees?id=eq.${encodeURIComponent(id)}&select=*`,
+      `employees?id=eq.${encodeURIComponent(id)}&select=${EMPLOYEES_LEGACY_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -2359,6 +2755,7 @@ export async function updateEmployeeInSupabase(
     throw new Error('Failed to update employee in Supabase');
   }
 
+  invalidateHrCache('employees');
   return mapSupabaseRowToEmployee(rows[0]);
 }
 
@@ -2384,6 +2781,7 @@ export async function updateEmployeeShortNameInSupabase(
   try {
     return await updateEmployeeInSupabase(id, nextPayload);
   } catch {
+    invalidateHrCache('employees');
     return {
       ...emp,
       shortName: cleanShortName || undefined,
@@ -2415,6 +2813,8 @@ export async function deleteEmployeesFromSupabase(ids: string[]): Promise<void> 
     ],
     async () => undefined
   );
+  invalidateHrCache('employees');
+  invalidateHrCache('leaves');
 }
 
 /**
@@ -2448,7 +2848,7 @@ export async function createLeaveLogInSupabase(
 
   try {
     const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      'leave_logs?select=*',
+      `leave_logs?select=${LEAVE_LOGS_FULL_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2456,6 +2856,7 @@ export async function createLeaveLogInSupabase(
       }
     );
     if (rows && rows.length > 0) {
+      invalidateHrCache('leaves');
       return mapSupabaseRowToLeaveRecord(rows[0], empMap);
     }
   } catch (err1) {
@@ -2481,7 +2882,7 @@ export async function createLeaveLogInSupabase(
 
   try {
     const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      'leave_logs?select=*',
+      `leave_logs?select=${LEAVE_LOGS_STANDARD_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2489,6 +2890,7 @@ export async function createLeaveLogInSupabase(
       }
     );
     if (rows && rows.length > 0) {
+      invalidateHrCache('leaves');
       return mapSupabaseRowToLeaveRecord(rows[0], empMap);
     }
   } catch (err2) {
@@ -2513,7 +2915,7 @@ export async function createLeaveLogInSupabase(
   };
 
   const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-    'leave_logs?select=*',
+    `leave_logs?select=${LEAVE_LOGS_MINIMAL_COLUMNS}`,
     {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
@@ -2525,6 +2927,7 @@ export async function createLeaveLogInSupabase(
     throw new Error('Failed to insert leave log into Supabase');
   }
 
+  invalidateHrCache('leaves');
   return mapSupabaseRowToLeaveRecord(rows[0], empMap);
 }
 
@@ -2563,7 +2966,7 @@ export async function bulkCreateLeaveLogsInSupabase(
 
   try {
     const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      'leave_logs?select=*',
+      `leave_logs?select=${LEAVE_LOGS_FULL_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2571,6 +2974,7 @@ export async function bulkCreateLeaveLogsInSupabase(
       }
     );
     if (rows && rows.length > 0) {
+      invalidateHrCache('leaves');
       return rows.map((r) => mapSupabaseRowToLeaveRecord(r, empMap));
     }
   } catch (err1) {
@@ -2607,7 +3011,7 @@ export async function bulkCreateLeaveLogsInSupabase(
 
   try {
     const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      'leave_logs?select=*',
+      `leave_logs?select=${LEAVE_LOGS_STANDARD_COLUMNS}`,
       {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -2615,6 +3019,7 @@ export async function bulkCreateLeaveLogsInSupabase(
       }
     );
     if (rows && rows.length > 0) {
+      invalidateHrCache('leaves');
       return rows.map((r) => mapSupabaseRowToLeaveRecord(r, empMap));
     }
   } catch (err2) {
@@ -2650,7 +3055,7 @@ export async function bulkCreateLeaveLogsInSupabase(
   });
 
   const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-    'leave_logs?select=*',
+    `leave_logs?select=${LEAVE_LOGS_MINIMAL_COLUMNS}`,
     {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
@@ -2662,6 +3067,7 @@ export async function bulkCreateLeaveLogsInSupabase(
     throw new Error('Failed to bulk insert leave logs into Supabase');
   }
 
+  invalidateHrCache('leaves');
   return rows.map((r) => mapSupabaseRowToLeaveRecord(r, empMap));
 }
 
@@ -2695,20 +3101,18 @@ export async function upsertLeaveLogsInSupabase(
   if (affectedEmpIds.length > 0 && affectedEmpIds.length <= 120) {
     const inClause = `(${affectedEmpIds.map((id) => `"${id}"`).join(',')})`;
     try {
-      existingRows =
-        (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-          `leave_logs?employee_id=in.${encodeURIComponent(inClause)}&select=*`
-        )) || [];
+      existingRows = await fetchLeaveLogRowsFromSupabase(
+        `&employee_id=in.${encodeURIComponent(inClause)}`
+      );
     } catch {
-      existingRows =
-        (await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-          'leave_logs?select=*'
-        )) || [];
+      existingRows = await fetchLeaveLogRowsFromSupabase().catch(
+        () => [] as SupabaseLeaveLogRow[]
+      );
     }
   } else {
-    existingRows =
-      (await supabaseRestFetch<SupabaseLeaveLogRow[]>('leave_logs?select=*')) ||
-      [];
+    existingRows = await fetchLeaveLogRowsFromSupabase().catch(
+      () => [] as SupabaseLeaveLogRow[]
+    );
   }
 
   const activeExistingRecords = existingRows
@@ -2740,6 +3144,7 @@ export async function upsertLeaveLogsInSupabase(
       ? await bulkCreateLeaveLogsInSupabase(toInsert, empMap)
       : [];
 
+  invalidateHrCache('leaves');
   return {
     inserted,
     updated,
@@ -2784,7 +3189,7 @@ export async function updateLeaveLogInSupabase(
 
   try {
     const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      `leave_logs?id=eq.${encodeURIComponent(id)}&select=*`,
+      `leave_logs?id=eq.${encodeURIComponent(id)}&select=${LEAVE_LOGS_FULL_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -2792,6 +3197,7 @@ export async function updateLeaveLogInSupabase(
       }
     );
     if (rows && rows.length > 0) {
+      invalidateHrCache('leaves');
       return mapSupabaseRowToLeaveRecord(rows[0], empMap);
     }
   } catch (err1) {
@@ -2817,7 +3223,7 @@ export async function updateLeaveLogInSupabase(
 
   try {
     const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      `leave_logs?id=eq.${encodeURIComponent(id)}&select=*`,
+      `leave_logs?id=eq.${encodeURIComponent(id)}&select=${LEAVE_LOGS_STANDARD_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -2825,6 +3231,7 @@ export async function updateLeaveLogInSupabase(
       }
     );
     if (rows && rows.length > 0) {
+      invalidateHrCache('leaves');
       return mapSupabaseRowToLeaveRecord(rows[0], empMap);
     }
   } catch (err2) {
@@ -2850,7 +3257,7 @@ export async function updateLeaveLogInSupabase(
 
   try {
     const rows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-      `leave_logs?id=eq.${encodeURIComponent(id)}&select=*`,
+      `leave_logs?id=eq.${encodeURIComponent(id)}&select=${LEAVE_LOGS_MINIMAL_COLUMNS}`,
       {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
@@ -2858,6 +3265,7 @@ export async function updateLeaveLogInSupabase(
       }
     );
     if (rows && rows.length > 0) {
+      invalidateHrCache('leaves');
       return mapSupabaseRowToLeaveRecord(rows[0], empMap);
     }
   } catch {
@@ -2876,12 +3284,14 @@ export async function deleteLeaveLogFromSupabase(
 ): Promise<void> {
   if (id && !id.startsWith('rec-')) {
     await softDeleteInSupabase(`leave_logs?id=eq.${encodeURIComponent(id)}`);
+    invalidateHrCache('leaves');
     return;
   }
   if (rec && rec.employeeId && rec.startDate) {
     await softDeleteInSupabase(
       `leave_logs?employee_id=eq.${encodeURIComponent(rec.employeeId)}&start_date=eq.${encodeURIComponent(rec.startDate)}`
     );
+    invalidateHrCache('leaves');
   }
 }
 
@@ -2897,12 +3307,8 @@ export async function syncLocalLeaveLogsToSupabase(
   records: LeaveRecord[];
 }> {
   const empMap = new Map<string, Employee>(employees.map((e) => [e.id, e]));
-  const existingRows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-    'leave_logs?select=*&order=start_date.desc'
-  ).catch(() =>
-    supabaseRestFetch<SupabaseLeaveLogRow[]>('leave_logs?select=*').catch(
-      () => [] as SupabaseLeaveLogRow[]
-    )
+  const existingRows = await fetchLeaveLogRowsFromSupabase().catch(
+    () => [] as SupabaseLeaveLogRow[]
   );
 
   const existingIds = new Set((existingRows || []).map((r) => String(r.id)));
@@ -2949,17 +3355,16 @@ export async function syncLocalLeaveLogsToSupabase(
     }
   }
 
-  const finalRows = await supabaseRestFetch<SupabaseLeaveLogRow[]>(
-    'leave_logs?select=*&order=start_date.desc'
-  ).catch(() =>
-    supabaseRestFetch<SupabaseLeaveLogRow[]>('leave_logs?select=*').catch(
-      () => [] as SupabaseLeaveLogRow[]
-    )
+  const finalRows = await fetchLeaveLogRowsFromSupabase().catch(
+    () => [] as SupabaseLeaveLogRow[]
   );
 
   const finalRecords = (finalRows || []).map((row) =>
     mapSupabaseRowToLeaveRecord(row, empMap)
   );
+
+  invalidateHrCache('leaves');
+  setCache(HR_CACHE_KEYS.LEAVES_ALL, finalRecords, true);
 
   return {
     syncedCount,
@@ -3101,7 +3506,7 @@ export async function insertOvertimeRecords(
 
   try {
     const inserted = await supabaseRestFetch<OvertimeRecord[]>(
-      'overtime_records?select=*',
+      `overtime_records?select=${OVERTIME_RECORDS_SELECT_COLUMNS}`,
       {
         method: 'POST',
         headers: {

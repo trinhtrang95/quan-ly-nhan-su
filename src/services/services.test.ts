@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as hrService from './hrService';
 import * as settingsService from './settingsService';
 import * as stWorkService from './stWorkService';
+import * as departmentKpiSupabase from '../utils/departmentKpiSupabase';
+import { getCacheGeneration, invalidateCache } from './appCache';
 import { getSupabaseClient } from './supabaseClient';
 
 test('services layer exposes HR, Settings, and ST Work CRUD & Realtime APIs', () => {
@@ -2091,6 +2093,380 @@ test('ALL 7 ST tables use selective columns (zero select=*), support DB year fil
   });
   assert.equal(stWorkService.getCachedStChangeRequests(2026), null);
   assert.equal(stWorkService.getCachedStVerifications()?.length, 1);
+});
+
+test('HR, Settings, Overtime, and Department KPI select constants contain zero wildcards and builders generate expected queries/keys', () => {
+  const selectColumnConstants = [
+    hrService.COMPANIES_SELECT_COLUMNS,
+    hrService.DEPARTMENTS_FULL_COLUMNS,
+    hrService.DEPARTMENTS_LEGACY_COLUMNS,
+    hrService.POSITIONS_SELECT_COLUMNS,
+    hrService.APP_USERS_FULL_COLUMNS,
+    hrService.APP_USERS_LEGACY_COLUMNS,
+    hrService.EMPLOYEES_SELECT_COLUMNS,
+    hrService.EMPLOYEES_LEGACY_COLUMNS,
+    hrService.LEAVE_LOGS_FULL_COLUMNS,
+    hrService.LEAVE_LOGS_STANDARD_COLUMNS,
+    hrService.LEAVE_LOGS_MINIMAL_COLUMNS,
+    hrService.OVERTIME_RECORDS_SELECT_COLUMNS,
+    hrService.OVERTIME_FORMS_SELECT_COLUMNS,
+    hrService.OVERTIME_FORMS_LEGACY_COLUMNS,
+    hrService.OVERTIME_FORM_ITEMS_SELECT_COLUMNS,
+    hrService.OVERTIME_FORM_ITEMS_LEGACY_COLUMNS,
+    hrService.OVERTIME_LEAVE_CHECK_SELECT_COLUMNS,
+    hrService.OVERTIME_LEAVE_CHECK_LEGACY_COLUMNS,
+    hrService.OVERTIME_GLOSSARY_SELECT_COLUMNS,
+    settingsService.WORK_SHIFTS_SELECT_COLUMNS,
+    settingsService.COMPANY_HOLIDAYS_SELECT_COLUMNS,
+    settingsService.OVERTIME_SETTINGS_SELECT_COLUMNS,
+    settingsService.ATTENDANCE_SYMBOLS_SELECT_COLUMNS,
+    settingsService.COMPANY_DEPARTMENTS_SELECT_COLUMNS,
+    departmentKpiSupabase.DEPT_KPI_THRESHOLDS_SELECT_COLUMNS,
+    departmentKpiSupabase.DEPT_KPI_ITEMS_SELECT_COLUMNS,
+    departmentKpiSupabase.DEPT_KPI_RECORDS_SELECT_COLUMNS,
+  ];
+
+  for (const cols of selectColumnConstants) {
+    assert.equal(typeof cols, 'string');
+    assert.ok(cols.trim().length > 0);
+    assert.equal(cols.includes('*'), false, `Select columns must not contain "*": ${cols}`);
+  }
+
+  assert.equal(
+    hrService.getLeaveLogsCacheKey(),
+    hrService.HR_CACHE_KEYS.LEAVES_ALL
+  );
+  assert.equal(hrService.getLeaveLogsCacheKey({ year: 2026 }), 'hr:leaves:2026');
+  assert.equal(
+    hrService.getLeaveLogsCacheKey({ year: 2026, month: 5 }),
+    'hr:leaves:2026-05'
+  );
+  assert.equal(
+    hrService.buildLeaveDateRangeQuery({ year: 2026, month: 2 }),
+    '&start_date=gte.2026-02-01&start_date=lte.2026-02-28'
+  );
+  assert.equal(
+    hrService.buildLeaveDateRangeQuery({ year: 2026 }),
+    '&start_date=gte.2026-01-01&start_date=lte.2026-12-31'
+  );
+
+  assert.equal(
+    hrService.getOvertimeFormsCacheKey(),
+    hrService.OVERTIME_CACHE_KEYS.FORMS_ALL
+  );
+  assert.equal(
+    hrService.getOvertimeFormsCacheKey({ year: 2026, month: 12 }),
+    'hr:overtime:forms:2026-12'
+  );
+  assert.deepEqual(
+    hrService.buildOvertimeDateRangeBounds({ year: 2026, month: 12 }),
+    { startDate: '2026-11-16', endDate: '2027-01-15' }
+  );
+
+  assert.equal(
+    departmentKpiSupabase.getDepartmentKpiRecordsCacheKey(2026, {
+      periodType: 'month',
+      periodValue: 12,
+    }),
+    'hr:dept_kpi:records:2026:month:12'
+  );
+  assert.equal(
+    settingsService.getCompanyHolidaysCacheKey(2026),
+    'hr:company_holidays:2026'
+  );
+});
+
+test('HR & Overtime fetches use selective queries, hydrate appCache, dedupe concurrent fetches, and respect scoped invalidation', async (t) => {
+  const originalFetch = globalThis.fetch;
+  const fetchedUrls: string[] = [];
+
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    invalidateCache('hr:');
+  });
+
+  invalidateCache('hr:');
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    fetchedUrls.push(url);
+
+    let payload: unknown = [];
+    if (url.includes('/rest/v1/companies?')) {
+      payload = [
+        {
+          id: 'comp-1',
+          code: 'HQ',
+          name: 'Cong ty A',
+          short_name: 'CTA',
+          address: 'HN',
+          phone: '',
+          default_leave_quota: 12,
+          is_initialized: true,
+        },
+      ];
+    } else if (url.includes('/rest/v1/departments?')) {
+      payload = [
+        {
+          id: 'dept-1',
+          company_id: 'comp-1',
+          name: 'ST',
+          code: 'ST',
+          color: '#0D9488',
+          sort_order: 0,
+        },
+      ];
+    } else if (url.includes('/rest/v1/positions?')) {
+      payload = [{ id: 'pos-1', company_id: 'comp-1', name: 'Nhân viên' }];
+    } else if (url.includes('/rest/v1/app_users?')) {
+      payload = [
+        {
+          id: 'u-1',
+          username: 'admin',
+          full_name: 'Admin',
+          role: 'admin',
+          status: 'active',
+        },
+      ];
+    } else if (url.includes('/rest/v1/employees?')) {
+      payload = [
+        {
+          id: 'emp-1',
+          company_id: 'comp-1',
+          employee_code: 'NV001',
+          full_name: 'Nguyen Van A',
+          department: 'ST',
+          position: 'Nhân viên',
+          annual_leave_quota: 12,
+          status: 'Đang làm việc',
+        },
+      ];
+    } else if (url.includes('/rest/v1/leave_logs?')) {
+      if (url.includes('start_date=gte.2026-12-01')) {
+        payload = [
+          {
+            id: 'lv-12',
+            employee_id: 'emp-1',
+            leave_type: 'annual_leave',
+            start_date: '2026-12-05',
+            end_date: '2026-12-05',
+            duration: 1,
+            reason: 'Nghi phep',
+            paper_status: 'Đã có',
+          },
+        ];
+      } else {
+        payload = [
+          {
+            id: 'lv-11',
+            employee_id: 'emp-1',
+            leave_type: 'annual_leave',
+            start_date: '2026-11-10',
+            end_date: '2026-11-10',
+            duration: 1,
+            reason: 'Nghi thang 11',
+            paper_status: 'Đã có',
+          },
+          {
+            id: 'lv-12',
+            employee_id: 'emp-1',
+            leave_type: 'annual_leave',
+            start_date: '2026-12-05',
+            end_date: '2026-12-05',
+            duration: 1,
+            reason: 'Nghi phep',
+            paper_status: 'Đã có',
+          },
+        ];
+      }
+    } else if (url.includes('/rest/v1/overtime_forms?')) {
+      payload = [
+        {
+          id: 'ot-form-1',
+          form_code: 'TC-20261205',
+          department: 'Kỹ thuật',
+          overtime_date: '2026-12-05',
+          total_blocks: 1,
+          total_employees: 1,
+          total_hours: 2,
+          status: 'active',
+          is_locked: false,
+          created_at: '2026-12-05T08:00:00Z',
+          deleted_at: null,
+        },
+      ];
+    } else if (url.includes('/rest/v1/overtime_form_items?')) {
+      payload = [
+        {
+          id: 'ot-item-1',
+          form_id: 'ot-form-1',
+          overtime_date: '2026-12-05',
+          block_order: 0,
+          item_order: 0,
+          block_id: 'blk-1',
+          employee_id: 'emp-1',
+          employee_code: 'NV001',
+          full_name: 'Nguyen Van A',
+          reason_vi: 'Hỗ trợ SX',
+          reason_kr: '생산 지원',
+          start_time: '17:00',
+          end_time: '19:00',
+          deleted_at: null,
+        },
+      ];
+    }
+
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof globalThis.fetch;
+
+  const bootstrap = await hrService.loadOrSeedSupabaseData(true, { force: true });
+  assert.equal(bootstrap.connected, true);
+  assert.equal(bootstrap.employees.length, 1);
+  assert.equal(bootstrap.records.length, 2);
+
+  // Verify appCache hydrated across all HR tables and synchronous slicing works
+  assert.equal(hrService.getCachedCompanies()?.length, 1);
+  assert.equal(hrService.getCachedDepartments()?.length, 1);
+  assert.equal(hrService.getCachedPositions()?.length, 1);
+  assert.equal(hrService.getCachedAccounts()?.length, 1);
+  assert.equal(hrService.getCachedEmployees()?.length, 1);
+  assert.equal(hrService.getCachedLeaveLogs()?.length, 2);
+  assert.equal(hrService.getCachedLeaveLogs({ year: 2026, month: 11 })?.length, 1);
+
+  // Concurrent deduplicated month leave fetch
+  const prevGen = getCacheGeneration('hr:leaves:2026-12');
+  const leaveFetchCountBefore = fetchedUrls.filter((u) =>
+    u.includes('/rest/v1/leave_logs?')
+  ).length;
+  const [decA, decB] = await Promise.all([
+    hrService.fetchLeaveLogsFromSupabase(bootstrap.employees, {
+      year: 2026,
+      month: 12,
+    }),
+    hrService.fetchLeaveLogsFromSupabase(bootstrap.employees, {
+      year: 2026,
+      month: 12,
+    }),
+  ]);
+  const leaveFetchCountAfter = fetchedUrls.filter((u) =>
+    u.includes('/rest/v1/leave_logs?')
+  ).length;
+  assert.equal(decA.length, 1);
+  assert.equal(decB.length, 1);
+  assert.equal(leaveFetchCountAfter - leaveFetchCountBefore, 1);
+  assert.equal(hrService.getCachedLeaveLogs({ year: 2026, month: 12 })?.length, 1);
+
+  // Overtime period-filtered fetch
+  const otRes = await hrService.fetchOvertimeForms({ year: 2026, month: 12 });
+  assert.equal(otRes.source, 'supabase');
+  assert.equal(otRes.forms.length, 1);
+  assert.equal(
+    hrService.getCachedOvertimeForms({ year: 2026, month: 12 })?.length,
+    1
+  );
+
+  // Zero select=* / select=%2A anywhere
+  for (const url of fetchedUrls) {
+    assert.equal(
+      url.includes('select=*') || url.includes('select=%2A'),
+      false,
+      `Forbidden wildcard select in ${url}`
+    );
+  }
+
+  // Scoped invalidation clears leave caches and bumps generation while keeping employees intact
+  hrService.invalidateHrCache('leaves');
+  assert.ok(getCacheGeneration('hr:leaves:2026-12') > prevGen);
+  assert.equal(hrService.getCachedLeaveLogs(), null);
+  assert.equal(hrService.getCachedLeaveLogs({ year: 2026, month: 12 }), null);
+  assert.equal(hrService.getCachedEmployees()?.length, 1);
+});
+
+test('Department KPI service uses selective columns, DB period filters, and caches thresholds & records', async (t) => {
+  const originalRequest = stWorkService.overtimeSupabase.request;
+  const requestPaths: string[] = [];
+
+  t.after(() => {
+    stWorkService.overtimeSupabase.request = originalRequest;
+    invalidateCache('hr:dept_kpi:');
+  });
+
+  invalidateCache('hr:dept_kpi:');
+
+  stWorkService.overtimeSupabase.request = (async <T>(
+    path: string
+  ): Promise<T> => {
+    requestPaths.push(path);
+    if (path.startsWith('department_group_kpi_thresholds')) {
+      return [
+        {
+          group_name: '__DEPARTMENT_OVERALL__',
+          admin_min_pct: 70,
+          ot150_max_pct: 20,
+          ot200_max_pct: 10,
+        },
+        {
+          group_name: 'ST',
+          admin_min_pct: 75,
+          ot150_max_pct: 18,
+          ot200_max_pct: 7,
+        },
+      ] as unknown as T;
+    }
+    if (path.startsWith('department_kpi_records')) {
+      return [
+        {
+          id: 'kpi-rec-1',
+          kpi_item_id: 'item-1',
+          period_type: 'month',
+          year: 2026,
+          period_value: 12,
+          actual_value: 98.5,
+          note: 'Good',
+          updated_at: '2026-12-05T00:00:00Z',
+        },
+      ] as unknown as T;
+    }
+    return [] as unknown as T;
+  }) as typeof originalRequest;
+
+  const [thresholdsRes, recordsRes] = await Promise.all([
+    departmentKpiSupabase.fetchDepartmentGroupThresholds(),
+    departmentKpiSupabase.fetchDepartmentKpiRecords(2026, {
+      periodType: 'month',
+      periodValue: 12,
+    }),
+  ]);
+
+  assert.equal(thresholdsRes.source, 'supabase');
+  assert.equal(thresholdsRes.overallThresholds.adminMinPct, 70);
+  assert.equal(thresholdsRes.groupThresholds.ST.adminMinPct, 75);
+  assert.equal(recordsRes.source, 'supabase');
+  assert.equal(recordsRes.records.length, 1);
+
+  for (const p of requestPaths) {
+    assert.equal(p.includes('select=*'), false, `Unexpected select=* in ${p}`);
+  }
+  const recPath = requestPaths.find((p) => p.startsWith('department_kpi_records'));
+  assert.ok(recPath?.includes('year=eq.2026'));
+  assert.ok(recPath?.includes('period_type=eq.month'));
+  assert.ok(recPath?.includes('period_value=eq.12'));
+
+  assert.equal(
+    departmentKpiSupabase.getCachedDepartmentGroupThresholds()?.overallThresholds
+      .adminMinPct,
+    70
+  );
+  assert.equal(
+    departmentKpiSupabase.getCachedDepartmentKpiRecords(2026, {
+      periodType: 'month',
+      periodValue: 12,
+    })?.length,
+    1
+  );
 });
 
 

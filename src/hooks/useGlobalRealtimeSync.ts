@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { getSupabaseClient } from '../services/supabaseClient';
+import { invalidateCache } from '../services/appCache';
 import {
   ALL_SYNC_DOMAINS,
   createDomainDebounceScheduler,
+  getCachePrefixesForSyncDomain,
   GLOBAL_REALTIME_CHANNEL_NAME,
   GLOBAL_SYNC_TABLES,
   REALTIME_DEBOUNCE_MS,
@@ -115,6 +117,10 @@ export function useGlobalRealtimeSync({
       if (!active) return;
       lastSyncedAtRef.current = Date.now();
 
+      for (const prefix of getCachePrefixesForSyncDomain(flushEvent.domain)) {
+        invalidateCache(prefix);
+      }
+
       if (flushEvent.domain === 'hr_org') {
         void Promise.resolve(handlersRef.current.onSyncHrOrg()).catch(() => {});
       } else if (flushEvent.domain === 'leave_logs') {
@@ -175,6 +181,11 @@ export function useGlobalRealtimeSync({
 
       void (async () => {
         try {
+          for (const domain of ALL_SYNC_DOMAINS) {
+            for (const prefix of getCachePrefixesForSyncDomain(domain)) {
+              invalidateCache(prefix);
+            }
+          }
           await handlersRef.current.onVisibilityRevalidate();
           if (!active) return;
           for (const domain of ALL_SYNC_DOMAINS) {
