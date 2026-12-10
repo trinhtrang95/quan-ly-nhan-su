@@ -8,6 +8,7 @@ import {
   Clock,
   Home,
   LogOut,
+  Menu,
   PackageCheck,
   Plus,
   UserPlus,
@@ -43,6 +44,7 @@ export interface AppTopBarProps {
     employeesViewMode?: 'list' | 'org_chart',
     settingsSubTab?: SettingsSubTabId
   ) => void;
+  onOpenMobileMenu?: () => void;
   onLogoutClick: () => void;
 }
 
@@ -69,6 +71,7 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   employees = [],
   onQuickCreate,
   onNavigate,
+  onOpenMobileMenu,
   onLogoutClick,
 }) => {
   const isAdmin = currentUser.role === 'admin';
@@ -179,12 +182,27 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
       data-testid="app-top-bar"
       className="no-print relative z-50 h-12 w-full bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-3 shrink-0"
     >
-      {/* Left: Breadcrumb */}
-      <nav
-        aria-label="Đường dẫn trang hiện tại"
-        data-testid="topbar-breadcrumb"
-        className="flex items-center gap-1.5 min-w-0 text-xs"
-      >
+      {/* Left: Mobile Drawer Button + Breadcrumb */}
+      <div className="flex items-center gap-2 min-w-0">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            data-testid="topbar-mobile-menu-btn"
+            aria-label="Mở menu điều hướng"
+            onClick={() => {
+              setOpenMenu(null);
+              onOpenMobileMenu();
+            }}
+            className="md:hidden w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+        )}
+        <nav
+          aria-label="Đường dẫn trang hiện tại"
+          data-testid="topbar-breadcrumb"
+          className="flex items-center gap-1.5 min-w-0 text-xs"
+        >
         {breadcrumb.current ? (
           <>
             <button
@@ -244,7 +262,8 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
             <span>{breadcrumb.parent}</span>
           </button>
         )}
-      </nav>
+        </nav>
+      </div>
 
       {/* Right: + Tạo nhanh Dropdown, Live Date+Clock Pill, Notification Bell, 2-line Account Dropdown */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">

@@ -226,7 +226,7 @@ function AppContent() {
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTabId>(
     initialRoute.settingsSubTab
   );
-  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
   const [isCloudConnected, setIsCloudConnected] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isProcessingData, setIsProcessingData] = useState<boolean>(false);
@@ -2207,8 +2207,8 @@ function AppContent() {
         onSelectStWorkSubTab={(subTab) => setStWorkSubTab(subTab)}
         settingsSubTab={settingsSubTab}
         onSelectSettingsSubTab={(subTab) => setSettingsSubTab(subTab)}
-        collapsed={sidebarCollapsed}
-        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileDrawerOpen}
+        onCloseMobile={() => setMobileDrawerOpen(false)}
         employeeCount={companyEmployees.length}
         recordCount={companyRecords.length}
         currentUser={currentUser}
@@ -2262,6 +2262,7 @@ function AppContent() {
             }
             setActiveModule(mod === 'org_chart' ? 'employees' : mod);
           }}
+          onOpenMobileMenu={() => setMobileDrawerOpen(true)}
           onLogoutClick={() => {
             setCurrentUser(null);
             setActiveModule('dashboard');
@@ -2269,9 +2270,9 @@ function AppContent() {
           }}
         />
 
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden pb-16 md:pb-0">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           <div
-            className={`w-full max-w-[1600px] mx-auto flex-1 min-h-0 flex flex-col overflow-hidden ${
+            className={`w-full flex-1 min-h-0 flex flex-col overflow-hidden ${
               activeModule === 'employees' ||
               activeModule === 'org_chart' ||
               activeModule === 'leave_logs'
