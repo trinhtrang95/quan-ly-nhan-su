@@ -680,6 +680,78 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
+  const mainNavItems = useMemo(
+    () => visibleNavItems.filter((item) => item.id !== 'settings'),
+    [visibleNavItems]
+  );
+
+  const settingsNavItem = useMemo(
+    () => visibleNavItems.find((item) => item.id === 'settings') || null,
+    [visibleNavItems]
+  );
+
+  const renderRailItemButton = (item: NavParentItem) => {
+    const Icon = item.icon;
+    const hasMultipleChildren = Boolean(
+      item.children && item.children.length > 1
+    );
+    const active = isParentActive(item.id);
+    const isPopoverOpen = openParentId === item.id;
+    const isHighlighted = active || isPopoverOpen;
+
+    return (
+      <button
+        key={item.id}
+        ref={(el) => {
+          railButtonRefs.current[item.id] = el;
+        }}
+        type="button"
+        data-sidebar-rail-btn="true"
+        data-testid={PARENT_TEST_ID_MAP[item.id]}
+        aria-haspopup={hasMultipleChildren ? 'menu' : undefined}
+        aria-expanded={hasMultipleChildren ? isPopoverOpen : undefined}
+        title={item.label}
+        onClick={() => handleParentRailClick(item)}
+        className={`relative w-full flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl transition-all duration-150 cursor-pointer group ${
+          active
+            ? 'bg-blue-50 text-blue-600 font-semibold'
+            : isPopoverOpen
+              ? 'bg-blue-50/70 text-blue-600 font-semibold'
+              : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 font-medium'
+        }`}
+      >
+        {hasMultipleChildren && (
+          <ChevronRight
+            aria-hidden="true"
+            className={`w-2.5 h-2.5 absolute top-1.5 right-1 transition-transform duration-150 ${
+              isPopoverOpen
+                ? 'text-blue-600 translate-x-0.5'
+                : active
+                  ? 'text-blue-500'
+                  : 'text-slate-300 group-hover:text-slate-400'
+            }`}
+          />
+        )}
+        <Icon
+          className={`w-[21px] h-[21px] shrink-0 transition-colors ${
+            isHighlighted
+              ? 'text-blue-600'
+              : 'text-slate-500 group-hover:text-slate-800'
+          }`}
+        />
+        <span
+          className={`text-[10.5px] leading-[1.2] text-center break-words w-full ${
+            isHighlighted
+              ? 'text-blue-600 font-semibold'
+              : 'text-slate-600 group-hover:text-slate-900'
+          }`}
+        >
+          {item.shortLabel}
+        </span>
+      </button>
+    );
+  };
+
   return (
     <>
       {/* PC Narrow Fixed Icon Sidebar (74px) */}
@@ -708,95 +780,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Vertical Icon Rail Navigation */}
+        {/* Vertical Icon Rail Navigation (Main Modules) */}
         <nav className="flex-1 px-1.5 py-2.5 space-y-1.5 overflow-y-auto overflow-x-hidden">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const hasMultipleChildren = Boolean(
-              item.children && item.children.length > 1
-            );
-            const active = isParentActive(item.id);
-            const isPopoverOpen = openParentId === item.id;
-            const isHighlighted = active || isPopoverOpen;
-
-            return (
-              <button
-                key={item.id}
-                ref={(el) => {
-                  railButtonRefs.current[item.id] = el;
-                }}
-                type="button"
-                data-sidebar-rail-btn="true"
-                data-testid={PARENT_TEST_ID_MAP[item.id]}
-                aria-haspopup={hasMultipleChildren ? 'menu' : undefined}
-                aria-expanded={hasMultipleChildren ? isPopoverOpen : undefined}
-                title={item.label}
-                onClick={() => handleParentRailClick(item)}
-                className={`relative w-full flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl transition-all duration-150 cursor-pointer group ${
-                  active
-                    ? 'bg-blue-50 text-blue-600 font-semibold'
-                    : isPopoverOpen
-                      ? 'bg-blue-50/70 text-blue-600 font-semibold'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800 font-medium'
-                }`}
-              >
-                {hasMultipleChildren && (
-                  <ChevronRight
-                    aria-hidden="true"
-                    className={`w-2.5 h-2.5 absolute top-1.5 right-1 transition-transform duration-150 ${
-                      isPopoverOpen
-                        ? 'text-blue-600 translate-x-0.5'
-                        : active
-                          ? 'text-blue-500'
-                          : 'text-slate-300 group-hover:text-slate-400'
-                    }`}
-                  />
-                )}
-                <Icon
-                  className={`w-[21px] h-[21px] shrink-0 transition-colors ${
-                    isHighlighted
-                      ? 'text-blue-600'
-                      : 'text-slate-500 group-hover:text-slate-800'
-                  }`}
-                />
-                <span
-                  className={`text-[10.5px] leading-[1.2] text-center break-words w-full ${
-                    isHighlighted
-                      ? 'text-blue-600 font-semibold'
-                      : 'text-slate-600 group-hover:text-slate-900'
-                  }`}
-                >
-                  {item.shortLabel}
-                </span>
-              </button>
-            );
-          })}
+          {mainNavItems.map((item) => renderRailItemButton(item))}
         </nav>
 
-        {/* Bottom Cloud Status Indicator */}
-        <div className="p-2 border-t border-slate-100 flex items-center justify-center">
-          <div
-            title={
-              isCloudConnected
-                ? 'Cloud: Đã kết nối'
-                : 'Cloud: Đang kết nối lại'
-            }
-            aria-label={
-              isCloudConnected
-                ? 'Trạng thái Cloud: Đã kết nối'
-                : 'Trạng thái Cloud: Đang kết nối lại'
-            }
-            className="w-8 h-8 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center"
-          >
-            <span
-              className={`w-2.5 h-2.5 rounded-full ${
-                isCloudConnected
-                  ? 'bg-emerald-500 ring-2 ring-emerald-100'
-                  : 'bg-amber-500 ring-2 ring-amber-100 animate-pulse'
-              }`}
-            />
+        {/* Bottom Pinned Settings Module */}
+        {settingsNavItem && (
+          <div className="mt-auto px-1.5 pb-3 pt-2 border-t border-slate-100 shrink-0">
+            {renderRailItemButton(settingsNavItem)}
           </div>
-        </div>
+        )}
       </aside>
 
       {/* Desktop Flyout Popover Menu */}
