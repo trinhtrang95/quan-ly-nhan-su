@@ -32,19 +32,19 @@ export interface ExcelChartBoxLayout {
 const CHART_MARGIN_PX = 4;
 const EMU_PER_PIXEL_AT_96_DPI = 9525;
 const CHART_RETINA_SCALE = 2;
-const CHART_COLOR_ADMIN = '#14539E';
+const CHART_COLOR_ADMIN = '#1D4ED8';
 const CHART_COLOR_OT150 = '#F59E0B';
 const CHART_COLOR_OT200 = '#E11D48';
 
-const BRAND_NAVY_ARGB = 'FF0B4F9F';
-const TOTAL_ROW_FILL_ARGB = 'FFE8F1FA';
+const BRAND_NAVY_ARGB = 'FF004494';
+const TOTAL_ROW_FILL_ARGB = 'FFE8EEF5';
 const ALERT_RED_ARGB = 'FFDC2626';
 const TEXT_DARK_ARGB = 'FF0F172A';
 const TEXT_MUTED_ARGB = 'FF475569';
 const ZEBRA_FILL_ARGB = 'FFF8FAFC';
 
 const INT_NUM_FMT = '#,##0';
-const HOURS_NUM_FMT = '#,##0.##';
+const HOURS_NUM_FMT = '#,##0.0';
 const PCT_NUM_FMT = '0.0%';
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -89,6 +89,13 @@ function formatIsoToDDMMYYYY(isoDate?: string | null): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+function formatIsoToDDMM(isoDate?: string | null): string {
+  if (!isoDate) return '';
+  const parts = isoDate.slice(0, 10).split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}`;
+}
+
 function resolvePeriodParts(params: DepartmentKpiExportParams): {
   year: number;
   month: number;
@@ -129,6 +136,23 @@ function resolvePeriodParts(params: DepartmentKpiExportParams): {
   return { year, month, week };
 }
 
+function buildPeriodTitle(params: DepartmentKpiExportParams): string {
+  const { periodMode, periodLabel, allocation } = params;
+  const trimmed = periodLabel.trim();
+  if (periodMode === 'week') {
+    const { week } = resolvePeriodParts(params);
+    if (trimmed.includes('(') && trimmed.includes(')')) {
+      return trimmed.toUpperCase();
+    }
+    const startDDMM = formatIsoToDDMM(allocation.startDate);
+    const endDDMM = formatIsoToDDMM(allocation.endDate);
+    if (startDDMM && endDDMM) {
+      return `TUẦN ${week} (${startDDMM} – ${endDDMM})`;
+    }
+  }
+  return trimmed.toUpperCase();
+}
+
 export function buildDepartmentKpiExportFileName(params: DepartmentKpiExportParams): string {
   const { periodMode } = params;
   const { year, month, week } = resolvePeriodParts(params);
@@ -151,7 +175,7 @@ function buildSubtitleText(params: DepartmentKpiExportParams): string {
   const cutoffText = allocation.effectiveAdminEndDate
     ? formatIsoToDDMMYYYY(allocation.effectiveAdminEndDate)
     : 'Chưa có ngày hoàn tất';
-  return `Nhóm: ${groupText}  •  Kỳ: ${rangeText}  •  Tính đến hết: ${cutoffText}  •  Tổng nhân sự: ${allocation.overall.employeeCount}`;
+  return `Nhóm: ${groupText} • Kỳ: ${rangeText} • Tính đến hết: ${cutoffText} • Tổng nhân sự: ${allocation.overall.employeeCount}`;
 }
 
 export function excelColWidthToPixels(charWidth?: number): number {
@@ -174,7 +198,7 @@ export function computeSummaryChartBox(
   }
 
   let rowTotalPt = 0;
-  for (let r = 4; r <= 9; r += 1) {
+  for (let r = 4; r <= 10; r += 1) {
     const h = worksheet.getRow(r).height;
     rowTotalPt += Number.isFinite(h) && (h ?? 0) > 0 ? (h as number) : 15;
   }
@@ -282,10 +306,10 @@ export function renderDepartmentKpiChartPngBase64(
 
   // Title (top-left)
   ctx.font = `700 10px ${fontFamily}`;
-  ctx.fillStyle = '#0B4F9F';
+  ctx.fillStyle = '#004494';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('PHÂN BỔ TỶ LỆ QUỸ GIỜ THEO NHÓM', padX, padTop + 9);
+  ctx.fillText('PHÂN BỐ TỶ LỆ QUỸ GIỜ THEO NHÓM', padX, padTop + 9);
 
   // Legend (top-right)
   const legendItems = [
@@ -417,7 +441,7 @@ export function renderDepartmentKpiChartPngBase64(
           ctx.font = `700 ${fontSize}px ${fontFamily}`;
           let textToDraw: string | null = primaryLabel;
 
-          // If full "59,2% (384h)" is wider than narrow ~75px segment, safely fall back to short "59,2%"
+          // If full "59,4% (384h)" is wider than narrow ~75px segment, safely fall back to short "59,4%"
           if (ctx.measureText(textToDraw).width > seg.w - 6) {
             const shortLabel = `${formatKpiNumberVN(seg.pct, 1)}%`;
             textToDraw =
@@ -458,10 +482,10 @@ export function renderDepartmentKpiChartPngBase64(
 export async function buildDepartmentKpiWorkbook(
   params: DepartmentKpiExportParams
 ): Promise<ExcelJS.Workbook> {
-  const { periodLabel, thresholds, allocation } = params;
+  const { thresholds, allocation } = params;
   const { overall, byDepartment } = allocation;
   const activeThresholds = allocation.activeThresholds || thresholds;
-  const periodTitle = periodLabel.trim().toUpperCase();
+  const periodTitle = buildPeriodTitle(params);
   const subtitleText = buildSubtitleText(params);
 
   const workbook = new ExcelJS.Workbook();
@@ -478,9 +502,9 @@ export async function buildDepartmentKpiWorkbook(
   };
 
   // =========================================================================
-  // SHEET 1: Tong_Hop_KPI (Bố cục chuẩn 9 cột A..I)
+  // SHEET 1: KPI 종합 (Bố cục chuẩn 9 cột A..I, song ngữ Hàn – Việt)
   // =========================================================================
-  const summarySheet = workbook.addWorksheet('Tong_Hop_KPI', {
+  const summarySheet = workbook.addWorksheet('KPI 종합', {
     views: [{ showGridLines: true }],
     pageSetup: landscapeA4PageSetup,
   });
@@ -488,25 +512,25 @@ export async function buildDepartmentKpiWorkbook(
   const summaryColCount = 9;
   summarySheet.mergeCells(1, 1, 1, summaryColCount);
   const s1Title = summarySheet.getCell(1, 1);
-  s1Title.value = `BÁO CÁO GIỜ CÔNG PHÒNG KỸ THUẬT (${periodTitle})`;
+  s1Title.value = `기술부서 근무시간 보고서 / BÁO CÁO GIỜ CÔNG PHÒNG KỸ THUẬT (${periodTitle})`;
   s1Title.font = { name: 'Arial', size: 14, bold: true, color: { argb: BRAND_NAVY_ARGB } };
   s1Title.alignment = { horizontal: 'center', vertical: 'middle' };
-  summarySheet.getRow(1).height = 28;
+  summarySheet.getRow(1).height = 30;
 
   summarySheet.mergeCells(2, 1, 2, summaryColCount);
   const s1Subtitle = summarySheet.getCell(2, 1);
   s1Subtitle.value = subtitleText;
   s1Subtitle.font = { name: 'Arial', size: 10, italic: true, color: { argb: TEXT_MUTED_ARGB } };
   s1Subtitle.alignment = { horizontal: 'center', vertical: 'middle' };
-  summarySheet.getRow(2).height = 20;
+  summarySheet.getRow(2).height = 22;
 
   summarySheet.getRow(3).height = 8;
 
-  // --- Phần A: A. TỔNG HỢP QUỸ GIỜ CÔNG TOÀN BỘ PHẬN (4 cột A..D) ---
+  // --- Bảng A: Tổng hợp quỹ giờ công toàn bộ phận (Vùng A4:D9) ---
   let rowIdx = 4;
   summarySheet.mergeCells(rowIdx, 1, rowIdx, 4);
   const secATitle = summarySheet.getCell(rowIdx, 1);
-  secATitle.value = 'A. TỔNG HỢP QUỸ GIỜ CÔNG TOÀN BỘ PHẬN';
+  secATitle.value = 'A. T전 부서 총 근무시간 집계 / Tổng hợp quỹ giờ công toàn bộ phận';
   secATitle.font = { name: 'Arial', size: 11, bold: true, color: { argb: BRAND_NAVY_ARGB } };
   secATitle.alignment = { horizontal: 'left', vertical: 'middle' };
   summarySheet.getRow(rowIdx).height = 22;
@@ -519,14 +543,14 @@ export async function buildDepartmentKpiWorkbook(
     '실제 (%)\nThực tế %',
   ];
   const secAHeaderRow = summarySheet.getRow(rowIdx);
-  secAHeaderRow.height = 34;
+  secAHeaderRow.height = 36;
   secAHeaders.forEach((header, idx) => {
     const cell = secAHeaderRow.getCell(idx + 1);
     cell.value = header;
     cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
     cell.fill = HEADER_FILL;
     cell.alignment = {
-      horizontal: idx === 0 ? 'left' : 'center',
+      horizontal: 'center',
       vertical: 'middle',
       wrapText: true,
     };
@@ -576,7 +600,7 @@ export async function buildDepartmentKpiWorkbook(
       label: '총 근무 시간\nTổng số giờ làm việc',
       target: '100%',
       hoursValue: { formula: 'SUM(C6:C8)', result: totalHoursNum },
-      pctValue: { formula: 'IF(C9>0,SUM(D6:D8),0)', result: totalHoursNum > 0 ? 1 : 0 },
+      pctValue: { formula: 'SUM(D6:D8)', result: totalHoursNum > 0 ? 1 : 0 },
       isAlert: false,
       isTotal: true,
     },
@@ -623,38 +647,38 @@ export async function buildDepartmentKpiWorkbook(
     rowIdx += 1;
   });
 
-  summarySheet.getRow(rowIdx).height = 10;
-  rowIdx += 1;
+  summarySheet.getRow(rowIdx).height = 12;
+  rowIdx += 1; // rowIdx = 11
 
-  // --- Phần B: B. CHI TIẾT QUỸ GIỜ THEO TỪNG NHÓM (9 cột A..I) ---
+  // --- Bảng B: Chi tiết quỹ giờ theo từng nhóm (9 cột A..I) ---
   summarySheet.mergeCells(rowIdx, 1, rowIdx, summaryColCount);
   const secBTitle = summarySheet.getCell(rowIdx, 1);
-  secBTitle.value = 'B. CHI TIẾT QUỸ GIỜ THEO TỪNG NHÓM';
+  secBTitle.value = 'B. 그룹별 근무시간 상세 내역 / Chi tiết quỹ giờ theo từng nhóm';
   secBTitle.font = { name: 'Arial', size: 11, bold: true, color: { argb: BRAND_NAVY_ARGB } };
   secBTitle.alignment = { horizontal: 'left', vertical: 'middle' };
   summarySheet.getRow(rowIdx).height = 22;
   rowIdx += 1;
 
   const deptHeaders = [
-    'Nhóm',
-    'Nhân sự',
-    'Hành chính',
-    'Tỷ lệ HC (%)',
+    '그룹\nNhóm',
+    '인원\nNhân sự',
+    '행정\nHành chính',
+    '행정 비율(%)\nTỷ lệ HC (%)',
     'TC 150% (h)',
     'Tỷ lệ 150% (%)',
     'TC 200% (h)',
     'Tỷ lệ 200% (%)',
-    'Tổng quy đổi (h)',
+    '환산 총 시간(h)\nTổng quy đổi (h)',
   ];
   const deptHeaderRow = summarySheet.getRow(rowIdx);
-  deptHeaderRow.height = 26;
+  deptHeaderRow.height = 36;
   deptHeaders.forEach((header, idx) => {
     const cell = deptHeaderRow.getCell(idx + 1);
     cell.value = header;
     cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
     cell.fill = HEADER_FILL;
     cell.alignment = {
-      horizontal: idx === 0 ? 'left' : 'center',
+      horizontal: 'center',
       vertical: 'middle',
       wrapText: true,
     };
@@ -827,12 +851,12 @@ export async function buildDepartmentKpiWorkbook(
     };
   }
 
-  const summaryColWidths = [34, 14, 16, 15, 15, 14, 15, 14, 18];
+  const summaryColWidths = [36, 15, 17, 17, 15, 15, 15, 15, 20];
   summaryColWidths.forEach((w, idx) => {
     summarySheet.getColumn(idx + 1).width = w;
   });
 
-  // Nhúng biểu đồ thanh chồng ngang 100% (2x Retina) vào vùng trống E4:I9 bên phải Bảng A
+  // Nhúng biểu đồ thanh chồng ngang 100% (2x Retina) vào vùng E4:I10 bên phải Bảng A
   const chartBox = computeSummaryChartBox(summarySheet);
   const chartBase64 =
     params.chartPngBase64 ?? renderDepartmentKpiChartPngBase64(byDepartment, chartBox);
@@ -852,51 +876,51 @@ export async function buildDepartmentKpiWorkbook(
   }
 
   // =========================================================================
-  // SHEET 2: Chi_Tiet_Nhan_Su (Bố cục chuẩn 9 cột chi tiết từng nhân sự)
+  // SHEET 2: 인원별 상세 내역 (Bố cục chuẩn 9 cột chi tiết từng nhân sự)
   // =========================================================================
   const empColCount = 9;
   const empHeaderRowNumber = 4;
-  const empSheet = workbook.addWorksheet('Chi_Tiet_Nhan_Su', {
+  const empSheet = workbook.addWorksheet('인원별 상세 내역', {
     views: [{ state: 'frozen', ySplit: empHeaderRowNumber, showGridLines: true }],
     pageSetup: landscapeA4PageSetup,
   });
 
   empSheet.mergeCells(1, 1, 1, empColCount);
   const empTitle = empSheet.getCell(1, 1);
-  empTitle.value = `CHI TIẾT GIỜ CÔNG TỪNG NHÂN SỰ (${periodTitle})`;
+  empTitle.value = `인원별 근무시간 상세 내역 / CHI TIẾT GIỜ CÔNG TỪNG NHÂN SỰ (${periodTitle})`;
   empTitle.font = { name: 'Arial', size: 14, bold: true, color: { argb: BRAND_NAVY_ARGB } };
   empTitle.alignment = { horizontal: 'center', vertical: 'middle' };
-  empSheet.getRow(1).height = 26;
+  empSheet.getRow(1).height = 30;
 
   empSheet.mergeCells(2, 1, 2, empColCount);
   const empSub = empSheet.getCell(2, 1);
   empSub.value = subtitleText;
   empSub.font = { name: 'Arial', size: 10, italic: true, color: { argb: TEXT_MUTED_ARGB } };
   empSub.alignment = { horizontal: 'center', vertical: 'middle' };
-  empSheet.getRow(2).height = 20;
+  empSheet.getRow(2).height = 22;
 
   empSheet.getRow(3).height = 8;
 
   const empHeaders = [
-    'Mã NV',
-    'Họ tên',
-    'Nhóm',
-    'Chức vụ',
-    'Hành chính',
+    '사원번호\nMã NV',
+    '성명\nHọ tên',
+    '그룹 / Nhóm',
+    '직위\nChức vụ',
+    '행정\nHành chính',
     'TC 150% (h)',
     'TC 200% (h)',
-    'Tổng quy đổi (h)',
-    'Ghi chú',
+    '환산 총 시간(h)\nTổng quy đổi (h)',
+    '비고\nGhi chú',
   ];
   const empHeaderRow = empSheet.getRow(empHeaderRowNumber);
-  empHeaderRow.height = 26;
+  empHeaderRow.height = 36;
   empHeaders.forEach((header, idx) => {
     const cell = empHeaderRow.getCell(idx + 1);
     cell.value = header;
     cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
     cell.fill = HEADER_FILL;
     cell.alignment = {
-      horizontal: idx === 0 ? 'center' : idx <= 3 || idx === 8 ? 'left' : 'center',
+      horizontal: 'center',
       vertical: 'middle',
       wrapText: true,
     };
@@ -919,7 +943,7 @@ export async function buildDepartmentKpiWorkbook(
     sortedEmployees.forEach((emp) => {
       const r = empRowIdx;
       const row = empSheet.getRow(r);
-      row.height = 21;
+      row.height = 22;
       const isZebra = empCount % 2 === 1;
       empCount += 1;
 
@@ -1041,7 +1065,7 @@ export async function buildDepartmentKpiWorkbook(
     };
   }
 
-  [12, 24, 16, 20, 15, 15, 15, 18, 34].forEach((w, idx) => {
+  [14, 26, 18, 22, 16, 15, 15, 20, 36].forEach((w, idx) => {
     empSheet.getColumn(idx + 1).width = w;
   });
 

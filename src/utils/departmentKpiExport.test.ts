@@ -236,7 +236,7 @@ test('buildDepartmentKpiExportFileName formats week, month, and year filenames a
   );
 });
 
-test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt codes, solid black borders, and 9-column layout', async () => {
+test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genuine numbers, Excel formulas, numFmt codes, solid black borders, and colors', async () => {
   const allocation = makeSampleAllocation();
   const workbook = await buildDepartmentKpiWorkbook({
     periodMode: 'week',
@@ -248,8 +248,14 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
     allocation,
   });
 
-  // --- Sheet 1: Tong_Hop_KPI ---
-  const s1 = workbook.getWorksheet('Tong_Hop_KPI')!;
+  // Exactly 2 worksheets with exact Korean names
+  assert.deepEqual(
+    workbook.worksheets.map((ws) => ws.name),
+    ['KPI 종합', '인원별 상세 내역']
+  );
+
+  // --- Sheet 1: KPI 종합 ---
+  const s1 = workbook.getWorksheet('KPI 종합')!;
   assert.equal(s1.pageSetup.orientation, 'landscape');
   assert.equal(s1.pageSetup.fitToPage, true);
   assert.equal(s1.pageSetup.fitToWidth, 1);
@@ -257,17 +263,43 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
 
   assert.equal(
     s1.getCell(1, 1).value,
-    'BÁO CÁO GIỜ CÔNG PHÒNG KỸ THUẬT (TUẦN 48 (28/11 – 04/12))'
+    '기술부서 근무시간 보고서 / BÁO CÁO GIỜ CÔNG PHÒNG KỸ THUẬT (TUẦN 48 (28/11 – 04/12))'
   );
+  assert.equal(s1.getCell(1, 1).font?.color?.argb, 'FF004494');
+  assert.equal(s1.getCell(1, 1).font?.size, 14);
   assert.equal(
     s1.getCell(2, 1).value,
-    'Nhóm: Tất cả nhóm  •  Kỳ: 28/11/2026 → 04/12/2026  •  Tính đến hết: 04/12/2026  •  Tổng nhân sự: 4'
+    'Nhóm: Tất cả nhóm • Kỳ: 28/11/2026 → 04/12/2026 • Tính đến hết: 04/12/2026 • Tổng nhân sự: 4'
   );
+  assert.equal(s1.getCell(2, 1).font?.color?.argb, 'FF475569');
+
+  // Section A bilingual title & headers
+  assert.equal(
+    s1.getCell(4, 1).value,
+    'A. T전 부서 총 근무시간 집계 / Tổng hợp quỹ giờ công toàn bộ phận'
+  );
+  assert.equal(s1.getCell(4, 1).font?.color?.argb, 'FF004494');
+  assert.deepEqual(
+    [1, 2, 3, 4].map((c) => s1.getRow(5).getCell(c).value),
+    [
+      '항목\nHạng mục',
+      '목표\nMục tiêu',
+      '실제 (시간/h)\nThực tế (h)',
+      '실제 (%)\nThực tế %',
+    ]
+  );
+  for (let c = 1; c <= 4; c += 1) {
+    const cell = s1.getRow(5).getCell(c);
+    assert.equal((cell.fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FF004494');
+    assert.equal(cell.alignment?.horizontal, 'center');
+    assert.equal(cell.alignment?.vertical, 'middle');
+    assert.equal(cell.alignment?.wrapText, true);
+  }
 
   // Section A numeric values, formulas, and numFmt
   assert.equal(typeof s1.getRow(6).getCell(3).value, 'number');
   assert.equal(s1.getRow(6).getCell(3).value, 1564.5);
-  assert.equal(s1.getRow(6).getCell(3).numFmt, '#,##0.##');
+  assert.equal(s1.getRow(6).getCell(3).numFmt, '#,##0.0');
   assert.equal(s1.getRow(6).getCell(4).formula, 'IF($C$9>0,C6/$C$9,0)');
   assert.equal(s1.getRow(6).getCell(4).result, 0.706);
   assert.equal(s1.getRow(6).getCell(4).numFmt, '0.0%');
@@ -282,15 +314,45 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
   assert.equal(s1.getRow(8).getCell(3).value, 300);
   assert.equal(s1.getRow(8).getCell(4).formula, 'IF($C$9>0,C8/$C$9,0)');
   assert.equal(s1.getRow(8).getCell(4).result, 0.135);
+  assert.equal(s1.getRow(8).getCell(2).font?.color?.argb, 'FFDC2626');
   assert.equal(s1.getRow(8).getCell(3).font?.color?.argb, 'FFDC2626');
   assert.equal(s1.getRow(8).getCell(4).font?.color?.argb, 'FFDC2626');
 
   assert.equal(s1.getRow(9).getCell(3).formula, 'SUM(C6:C8)');
   assert.equal(s1.getRow(9).getCell(3).result, 2217);
-  assert.equal(s1.getRow(9).getCell(3).numFmt, '#,##0.##');
-  assert.equal(s1.getRow(9).getCell(4).formula, 'IF(C9>0,SUM(D6:D8),0)');
+  assert.equal(s1.getRow(9).getCell(3).numFmt, '#,##0.0');
+  assert.equal(s1.getRow(9).getCell(4).formula, 'SUM(D6:D8)');
   assert.equal(s1.getRow(9).getCell(4).result, 1);
   assert.equal(s1.getRow(9).getCell(4).numFmt, '0.0%');
+  assert.equal((s1.getRow(9).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FFE8EEF5');
+
+  // Section B bilingual title & headers
+  assert.equal(
+    s1.getCell(11, 1).value,
+    'B. 그룹별 근무시간 상세 내역 / Chi tiết quỹ giờ theo từng nhóm'
+  );
+  assert.equal(s1.getCell(11, 1).font?.color?.argb, 'FF004494');
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => s1.getRow(12).getCell(c).value),
+    [
+      '그룹\nNhóm',
+      '인원\nNhân sự',
+      '행정\nHành chính',
+      '행정 비율(%)\nTỷ lệ HC (%)',
+      'TC 150% (h)',
+      'Tỷ lệ 150% (%)',
+      'TC 200% (h)',
+      'Tỷ lệ 200% (%)',
+      '환산 총 시간(h)\nTổng quy đổi (h)',
+    ]
+  );
+  for (let c = 1; c <= 9; c += 1) {
+    const cell = s1.getRow(12).getCell(c);
+    assert.equal((cell.fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FF004494');
+    assert.equal(cell.alignment?.horizontal, 'center');
+    assert.equal(cell.alignment?.vertical, 'middle');
+    assert.equal(cell.alignment?.wrapText, true);
+  }
 
   // Section B row 13 (Bảo trì)
   assert.equal(typeof s1.getRow(13).getCell(2).value, 'number');
@@ -298,7 +360,7 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
   assert.equal(s1.getRow(13).getCell(2).numFmt, '#,##0');
   assert.equal(typeof s1.getRow(13).getCell(3).value, 'number');
   assert.equal(s1.getRow(13).getCell(3).value, 320);
-  assert.equal(s1.getRow(13).getCell(3).numFmt, '#,##0.##');
+  assert.equal(s1.getRow(13).getCell(3).numFmt, '#,##0.0');
   assert.equal(s1.getRow(13).getCell(4).formula, 'IF(I13>0,C13/I13,0)');
   assert.equal(s1.getRow(13).getCell(4).result, 0.603);
   assert.equal(s1.getRow(13).getCell(4).numFmt, '0.0%');
@@ -312,9 +374,12 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
   assert.equal(s1.getRow(13).getCell(8).result, 0.226);
   assert.equal(s1.getRow(13).getCell(9).formula, 'C13+E13+G13');
   assert.equal(s1.getRow(13).getCell(9).result, 530.8);
-  assert.equal(s1.getRow(13).getCell(9).numFmt, '#,##0.##');
+  assert.equal(s1.getRow(13).getCell(9).numFmt, '#,##0.0');
+  assert.equal(s1.getRow(13).getCell(9).font?.color?.argb, 'FF004494');
   assert.equal(s1.getRow(13).getCell(3).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(13).getCell(4).font?.color?.argb, 'FFDC2626');
   assert.equal(s1.getRow(13).getCell(7).font?.color?.argb, 'FFDC2626');
+  assert.equal(s1.getRow(13).getCell(8).font?.color?.argb, 'FFDC2626');
 
   // Section B Row 15 (TOTAL)
   assert.equal(s1.getRow(15).getCell(1).value, 'TOTAL');
@@ -335,27 +400,47 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
   assert.equal(s1.getRow(15).getCell(8).result, 0.135);
   assert.equal(s1.getRow(15).getCell(9).formula, 'SUM(I13:I14)');
   assert.equal(s1.getRow(15).getCell(9).result, 2217);
-  assert.equal((s1.getRow(15).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FFE8F1FA');
-  assert.equal(s1.getRow(15).getCell(1).font?.color?.argb, 'FF0B4F9F');
+  assert.equal((s1.getRow(15).getCell(1).fill as ExcelJS.FillPattern)?.fgColor?.argb, 'FFE8EEF5');
+  assert.equal(s1.getRow(15).getCell(1).font?.color?.argb, 'FF004494');
 
-  // --- Sheet 2: Chi_Tiet_Nhan_Su ---
-  const s2 = workbook.getWorksheet('Chi_Tiet_Nhan_Su')!;
+  // --- Sheet 2: 인원별 상세 내역 ---
+  const s2 = workbook.getWorksheet('인원별 상세 내역')!;
   assert.equal(s2.views[0]?.state, 'frozen');
   assert.equal(s2.views[0]?.ySplit, 4);
-  assert.ok(s2.autoFilter, 'AutoFilter must be enabled on Chi_Tiet_Nhan_Su');
+  assert.ok(s2.autoFilter, 'AutoFilter must be enabled on 인원별 상세 내역');
+  assert.equal(
+    s2.getCell(1, 1).value,
+    '인원별 근무시간 상세 내역 / CHI TIẾT GIỜ CÔNG TỪNG NHÂN SỰ (TUẦN 48 (28/11 – 04/12))'
+  );
+  assert.equal(s2.getCell(1, 1).font?.color?.argb, 'FF004494');
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => s2.getRow(4).getCell(c).value),
+    [
+      '사원번호\nMã NV',
+      '성명\nHọ tên',
+      '그룹 / Nhóm',
+      '직위\nChức vụ',
+      '행정\nHành chính',
+      'TC 150% (h)',
+      'TC 200% (h)',
+      '환산 총 시간(h)\nTổng quy đổi (h)',
+      '비고\nGhi chú',
+    ]
+  );
 
   // Sorted descending by Tổng quy đổi (h) within each group
   assert.equal(s2.getRow(5).getCell(1).value, 'NV002');
   assert.equal(typeof s2.getRow(5).getCell(5).value, 'number');
   assert.equal(s2.getRow(5).getCell(5).value, 160);
-  assert.equal(s2.getRow(5).getCell(5).numFmt, '#,##0.##');
+  assert.equal(s2.getRow(5).getCell(5).numFmt, '#,##0.0');
   assert.equal(typeof s2.getRow(5).getCell(6).value, 'number');
   assert.equal(s2.getRow(5).getCell(6).value, 60.8);
   assert.equal(typeof s2.getRow(5).getCell(7).value, 'number');
   assert.equal(s2.getRow(5).getCell(7).value, 100);
   assert.equal(s2.getRow(5).getCell(8).formula, 'E5+F5+G5');
   assert.equal(s2.getRow(5).getCell(8).result, 320.8);
-  assert.equal(s2.getRow(5).getCell(8).numFmt, '#,##0.##');
+  assert.equal(s2.getRow(5).getCell(8).numFmt, '#,##0.0');
+  assert.equal(s2.getRow(5).getCell(8).font?.color?.argb, 'FF004494');
   assert.equal(s2.getRow(5).getCell(9).value, 'Bù muộn–OT: 4h');
 
   // Sheet 2 TOTAL row (row 9) uses =SUM(...) formulas & cached numeric results
@@ -399,14 +484,14 @@ test('buildDepartmentKpiWorkbook stores genuine numbers, Excel formulas, numFmt 
   const buffer = await workbook.xlsx.writeBuffer();
   const parsed = new ExcelJS.Workbook();
   await parsed.xlsx.load(buffer);
-  const ps1 = parsed.getWorksheet('Tong_Hop_KPI')!;
+  const ps1 = parsed.getWorksheet('KPI 종합')!;
   assert.equal(typeof ps1.getRow(6).getCell(3).value, 'number');
   assert.equal(ps1.getRow(9).getCell(3).formula, 'SUM(C6:C8)');
-  assert.equal(ps1.getRow(15).getCell(9).numFmt, '#,##0.##');
+  assert.equal(ps1.getRow(15).getCell(9).numFmt, '#,##0.0');
 });
 
 test('resolveChartSegmentLabel applies >=75px full text, 32-74px pct-only, and <32px/0% hidden rules', () => {
-  assert.equal(resolveChartSegmentLabel(75, 59.2, 384), '59,2% (384h)');
+  assert.equal(resolveChartSegmentLabel(75, 59.4, 384), '59,4% (384h)');
   assert.equal(resolveChartSegmentLabel(140, 70.6, 1564.5), '70,6% (1.564,5h)');
   assert.equal(resolveChartSegmentLabel(74.9, 22.3, 120), '22,3%');
   assert.equal(resolveChartSegmentLabel(32, 22.3, 120), '22,3%');
@@ -414,7 +499,7 @@ test('resolveChartSegmentLabel applies >=75px full text, 32-74px pct-only, and <
   assert.equal(resolveChartSegmentLabel(120, 0, 0), null);
 });
 
-test('buildDepartmentKpiWorkbook embeds chart PNG inside E4:I9 with 4px margin and preserves round-trip', async () => {
+test('buildDepartmentKpiWorkbook embeds chart PNG inside E4:I10 with 4px margin and preserves round-trip', async () => {
   const allocation = makeSampleAllocation();
   const sample1x1PngBase64 =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -430,14 +515,14 @@ test('buildDepartmentKpiWorkbook embeds chart PNG inside E4:I9 with 4px margin a
     chartPngBase64: sample1x1PngBase64,
   });
 
-  const s1 = workbook.getWorksheet('Tong_Hop_KPI')!;
+  const s1 = workbook.getWorksheet('KPI 종합')!;
   const box = computeSummaryChartBox(s1);
-  // Columns E..I widths [15, 14, 15, 14, 18] => 110+103+110+103+131 = 557px; minus 8px = 549px
-  assert.equal(box.colTotalPx, 557);
-  assert.equal(box.width, 549);
-  // Rows 4..9 heights [22, 34, 32, 32, 32, 32] = 184pt => 245px; minus 8px = 237px
-  assert.equal(box.rowTotalPx, 245);
-  assert.equal(box.height, 237);
+  // Columns E..I widths [15, 15, 15, 15, 20] => 110+110+110+110+145 = 585px; minus 8px = 577px
+  assert.equal(box.colTotalPx, 585);
+  assert.equal(box.width, 577);
+  // Rows 4..10 heights [22, 36, 32, 32, 32, 32, 12] = 198pt => 264px; minus 8px = 256px
+  assert.equal(box.rowTotalPx, 264);
+  assert.equal(box.height, 256);
 
   const images = s1.getImages();
   assert.equal(images.length, 1);
@@ -446,13 +531,13 @@ test('buildDepartmentKpiWorkbook embeds chart PNG inside E4:I9 with 4px margin a
   assert.equal(img.range.tl.nativeRow, 3); // Row 4 (0-based)
   assert.equal(img.range.tl.nativeColOff, 4 * 9525);
   assert.equal(img.range.tl.nativeRowOff, 4 * 9525);
-  assert.equal((img.range as unknown as { ext: { width: number; height: number } }).ext.width, 549);
-  assert.equal((img.range as unknown as { ext: { width: number; height: number } }).ext.height, 237);
+  assert.equal((img.range as unknown as { ext: { width: number; height: number } }).ext.width, 577);
+  assert.equal((img.range as unknown as { ext: { width: number; height: number } }).ext.height, 256);
 
   const buffer = await workbook.xlsx.writeBuffer();
   const parsed = new ExcelJS.Workbook();
   await parsed.xlsx.load(buffer);
-  const ps1 = parsed.getWorksheet('Tong_Hop_KPI')!;
+  const ps1 = parsed.getWorksheet('KPI 종합')!;
   assert.equal(ps1.getImages().length, 1);
   assert.equal(ps1.getRow(6).getCell(3).value, 1564.5);
 });
