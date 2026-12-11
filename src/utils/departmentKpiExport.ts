@@ -530,7 +530,7 @@ export async function buildDepartmentKpiWorkbook(
   let rowIdx = 4;
   summarySheet.mergeCells(rowIdx, 1, rowIdx, 4);
   const secATitle = summarySheet.getCell(rowIdx, 1);
-  secATitle.value = 'A. T전 부서 총 근무시간 집계 / Tổng hợp quỹ giờ công toàn bộ phận';
+  secATitle.value = 'A. 전 부서 총 근무시간 집계 / Tổng hợp quỹ giờ công toàn bộ phận';
   secATitle.font = { name: 'Arial', size: 11, bold: true, color: { argb: BRAND_NAVY_ARGB } };
   secATitle.alignment = { horizontal: 'left', vertical: 'middle' };
   summarySheet.getRow(rowIdx).height = 22;

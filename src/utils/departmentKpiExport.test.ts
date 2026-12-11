@@ -276,7 +276,7 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
   // Section A bilingual title & headers
   assert.equal(
     s1.getCell(4, 1).value,
-    'A. T전 부서 총 근무시간 집계 / Tổng hợp quỹ giờ công toàn bộ phận'
+    'A. 전 부서 총 근무시간 집계 / Tổng hợp quỹ giờ công toàn bộ phận'
   );
   assert.equal(s1.getCell(4, 1).font?.color?.argb, 'FF004494');
   assert.deepEqual(
