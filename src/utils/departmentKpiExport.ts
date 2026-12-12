@@ -191,6 +191,41 @@ export function mapDepartmentExportDisplayName(rawName: string): string {
   return rawName;
 }
 
+export function mapDepartmentShortBilingualName(rawName: string): string {
+  const key = normalizeGroupKey(rawName);
+  if (key === 'bao tri') {
+    return '유지보수 Bảo trì (ME)';
+  }
+  if (key === 'van phong') {
+    return '사무실 Văn phòng';
+  }
+  if (key === 'quan ly chung') {
+    return '종합 관리 Quản lý chung';
+  }
+  return rawName;
+}
+
+export function mapPositionExportDisplayName(rawPosition?: string | null): string {
+  const clean = (rawPosition || '').trim();
+  const key = normalizeGroupKey(clean);
+  if (key === 'nhan vien') {
+    return '사원 / Nhân viên';
+  }
+  if (key === 'pho nhom') {
+    return '부조장 / Phó nhóm';
+  }
+  if (key === 'truong nhom') {
+    return '조장 / Trưởng nhóm';
+  }
+  if (key === 'pho phong') {
+    return '부팀장 / Phó phòng';
+  }
+  if (key === 'truong phong') {
+    return '팀장 / Trưởng phòng';
+  }
+  return clean;
+}
+
 const EXPORT_GROUP_PRIORITY: Record<string, number> = {
   'bao tri': 0,
   'jig/auto 2': 1,
@@ -223,7 +258,7 @@ function buildSubtitleText(params: DepartmentKpiExportParams): string {
   const cutoffText = allocation.effectiveAdminEndDate
     ? formatIsoToDDMMYYYY(allocation.effectiveAdminEndDate)
     : 'Chưa có ngày hoàn tất';
-  return `Nhóm: ${groupText} • Kỳ: ${rangeText} • Tính đến hết: ${cutoffText} • Tổng nhân sự: ${allocation.overall.employeeCount}`;
+  return `그룹 / Nhóm: ${groupText}  •  기간 / Kỳ: ${rangeText}  •  기준일 / Tính đến hết: ${cutoffText}  •  총 인원 / Tổng nhân sự: ${allocation.overall.employeeCount}`;
 }
 
 export function excelColWidthToPixels(charWidth?: number): number {
@@ -349,35 +384,37 @@ export function renderDepartmentKpiChartPngBase64(
   ctx.stroke();
 
   const padX = 12;
-  const padTop = 9;
-  const headerBottomY = padTop + 20;
+  const padTop = 8;
+  const headerBottomY = padTop + 33;
 
-  // Title (top-left)
+  // Title (top line)
   ctx.font = `700 10px ${fontFamily}`;
   ctx.fillStyle = '#004494';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('PHÂN BỐ TỶ LỆ QUỸ GIỜ THEO NHÓM', padX, padTop + 9);
+  ctx.fillText(
+    '그룹별 근무시간 비율 분포 / PHÂN BỐ TỶ LỆ QUỸ GIỜ THEO NHÓM',
+    padX,
+    padTop + 8
+  );
 
-  // Legend (top-right)
+  // Legend (second header line so bilingual title & bilingual legend never collide)
   const legendItems = [
-    { label: 'Hành chính', color: CHART_COLOR_ADMIN },
-    { label: 'TC 150%', color: CHART_COLOR_OT150 },
-    { label: 'TC 200%', color: CHART_COLOR_OT200 },
+    { label: '행정 / Hành chính', color: CHART_COLOR_ADMIN },
+    { label: '연장 150% / TC 150%', color: CHART_COLOR_OT150 },
+    { label: '연장 200% / TC 200%', color: CHART_COLOR_OT200 },
   ];
   ctx.font = `600 9.5px ${fontFamily}`;
   const squareSize = 8;
   const squareLabelGap = 4;
-  const itemGap = 11;
+  const itemGap = 14;
 
   const itemWidths = legendItems.map(
     (item) => squareSize + squareLabelGap + ctx.measureText(item.label).width
   );
-  const totalLegendWidth =
-    itemWidths.reduce((sum, w) => sum + w, 0) + itemGap * (legendItems.length - 1);
 
-  let legendX = width - padX - totalLegendWidth;
-  const legendCenterY = padTop + 9;
+  let legendX = padX;
+  const legendCenterY = padTop + 23;
 
   legendItems.forEach((item, idx) => {
     ctx.fillStyle = item.color;
@@ -413,27 +450,37 @@ export function renderDepartmentKpiChartPngBase64(
     return canvas.toDataURL('image/png');
   }
 
-  const count = byDepartment.length;
+  const orderedDepartments = sortDepartmentsForExport(byDepartment);
+  const chartLabels = orderedDepartments.map((dept) =>
+    mapDepartmentShortBilingualName(dept.label)
+  );
+
+  const count = orderedDepartments.length;
   const rowPitch = Math.min(28, availH / count);
   const barH = Math.max(12, Math.min(20, Math.floor(rowPitch * 0.74)));
   const blockH = rowPitch * count;
   const startY = rowsTop + (availH - blockH) / 2;
 
-  const labelColW = 104;
+  ctx.font = `700 10.5px ${fontFamily}`;
+  const measuredMaxLabelW = chartLabels.reduce(
+    (maxW, label) => Math.max(maxW, ctx.measureText(label).width),
+    0
+  );
+  const labelColW = Math.min(185, Math.max(145, Math.ceil(measuredMaxLabelW) + 4));
   const labelBarGap = 10;
   const barX = padX + labelColW + labelBarGap;
   const barW = Math.max(120, width - padX - barX);
 
-  byDepartment.forEach((dept, idx) => {
+  orderedDepartments.forEach((dept, idx) => {
     const rowCenterY = startY + idx * rowPitch + rowPitch / 2;
     const barY = Math.round(rowCenterY - barH / 2);
 
     // Group label (right-aligned for clean axis alignment against bar)
-    ctx.font = `700 11px ${fontFamily}`;
+    ctx.font = `700 10.5px ${fontFamily}`;
     ctx.fillStyle = '#1E293B';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    const labelText = truncateCanvasText(ctx, dept.label, labelColW);
+    const labelText = truncateCanvasText(ctx, chartLabels[idx], labelColW);
     ctx.fillText(labelText, padX + labelColW, rowCenterY);
 
     // Bar track
@@ -1013,8 +1060,8 @@ export async function buildDepartmentKpiWorkbook(
 
       row.getCell(1).value = emp.employeeCode;
       row.getCell(2).value = emp.fullName;
-      row.getCell(3).value = emp.department || dept.label;
-      row.getCell(4).value = emp.position;
+      row.getCell(3).value = mapDepartmentShortBilingualName(emp.department || dept.label);
+      row.getCell(4).value = mapPositionExportDisplayName(emp.position);
       row.getCell(5).value = adminVal;
       row.getCell(6).value = ot150Val;
       row.getCell(7).value = ot200Val;
@@ -1117,7 +1164,7 @@ export async function buildDepartmentKpiWorkbook(
     };
   }
 
-  [14, 26, 18, 22, 16, 15, 15, 20, 36].forEach((w, idx) => {
+  [14, 26, 26, 24, 16, 15, 15, 20, 36].forEach((w, idx) => {
     empSheet.getColumn(idx + 1).width = w;
   });
 

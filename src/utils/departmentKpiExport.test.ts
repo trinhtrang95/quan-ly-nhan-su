@@ -6,6 +6,8 @@ import {
   buildDepartmentKpiWorkbook,
   computeSummaryChartBox,
   mapDepartmentExportDisplayName,
+  mapDepartmentShortBilingualName,
+  mapPositionExportDisplayName,
   resolveChartSegmentLabel,
   sortDepartmentsForExport,
 } from './departmentKpiExport';
@@ -271,7 +273,7 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
   assert.equal(s1.getCell(1, 1).font?.size, 14);
   assert.equal(
     s1.getCell(2, 1).value,
-    'Nhóm: Tất cả nhóm • Kỳ: 28/11/2026 → 04/12/2026 • Tính đến hết: 04/12/2026 • Tổng nhân sự: 4'
+    '그룹 / Nhóm: Tất cả nhóm  •  기간 / Kỳ: 28/11/2026 → 04/12/2026  •  기준일 / Tính đến hết: 04/12/2026  •  총 인원 / Tổng nhân sự: 4'
   );
   assert.equal(s1.getCell(2, 1).font?.color?.argb, 'FF475569');
 
@@ -416,6 +418,10 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
     '인원별 근무시간 상세 내역 / CHI TIẾT GIỜ CÔNG TỪNG NHÂN SỰ (TUẦN 48 (28/11 – 04/12))'
   );
   assert.equal(s2.getCell(1, 1).font?.color?.argb, 'FF004494');
+  assert.equal(
+    s2.getCell(2, 1).value,
+    '그룹 / Nhóm: Tất cả nhóm  •  기간 / Kỳ: 28/11/2026 → 04/12/2026  •  기준일 / Tính đến hết: 04/12/2026  •  총 인원 / Tổng nhân sự: 4'
+  );
   assert.deepEqual(
     [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => s2.getRow(4).getCell(c).value),
     [
@@ -433,6 +439,10 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
 
   // Sorted descending by Tổng quy đổi (h) within each group
   assert.equal(s2.getRow(5).getCell(1).value, 'NV002');
+  assert.equal(s2.getRow(5).getCell(3).value, '유지보수 Bảo trì (ME)');
+  assert.equal(s2.getRow(5).getCell(4).value, '조장 / Trưởng nhóm');
+  assert.equal(s2.getRow(6).getCell(4).value, '사원 / Nhân viên');
+  assert.equal(s2.getRow(6).getCell(9).value, 'Đủ công chuẩn');
   assert.equal(typeof s2.getRow(5).getCell(5).value, 'number');
   assert.equal(s2.getRow(5).getCell(5).value, 160);
   assert.equal(s2.getRow(5).getCell(5).numFmt, '#,##0.0');
@@ -652,10 +662,39 @@ test('mapDepartmentExportDisplayName and sortDepartmentsForExport map bilingual 
   assert.equal(s1.getRow(13).height, 22);
   assert.equal(s1.getColumn(1).width, 48);
 
-  // Sheet 2 keeps original system group names for AutoFilter
+  // Sheet 2 maps short bilingual group names & standard positions while keeping Vietnamese Ghi chú
   const s2 = workbook.getWorksheet('인원별 상세 내역')!;
   const s2Groups = [5, 6, 7, 8, 9, 10, 11, 12].map((r) => s2.getRow(r).getCell(3).value);
-  assert.ok(s2Groups.includes('Bảo trì'));
-  assert.ok(s2Groups.includes('Văn Phòng'));
-  assert.ok(s2Groups.includes('Quản lý chung'));
+  assert.deepEqual(s2Groups, [
+    '유지보수 Bảo trì (ME)',
+    'JIG/AUTO 2',
+    'PE',
+    'AUTO 1',
+    'ST',
+    '사무실 Văn phòng',
+    'Nhóm Mới',
+    '종합 관리 Quản lý chung',
+  ]);
+  assert.equal(s2.getColumn(3).width, 26);
+  assert.equal(s2.getColumn(4).width, 24);
+});
+
+test('mapDepartmentShortBilingualName and mapPositionExportDisplayName map all standard labels cleanly', () => {
+  assert.equal(mapDepartmentShortBilingualName('Bảo trì'), '유지보수 Bảo trì (ME)');
+  assert.equal(mapDepartmentShortBilingualName('Văn Phòng'), '사무실 Văn phòng');
+  assert.equal(mapDepartmentShortBilingualName('văn phòng'), '사무실 Văn phòng');
+  assert.equal(mapDepartmentShortBilingualName('Quản lý chung'), '종합 관리 Quản lý chung');
+  assert.equal(mapDepartmentShortBilingualName('JIG/AUTO 2'), 'JIG/AUTO 2');
+  assert.equal(mapDepartmentShortBilingualName('PE'), 'PE');
+  assert.equal(mapDepartmentShortBilingualName('AUTO 1'), 'AUTO 1');
+  assert.equal(mapDepartmentShortBilingualName('ST'), 'ST');
+  assert.equal(mapDepartmentShortBilingualName('Nhóm Mới'), 'Nhóm Mới');
+
+  assert.equal(mapPositionExportDisplayName('Nhân viên'), '사원 / Nhân viên');
+  assert.equal(mapPositionExportDisplayName('  nhân  viên '), '사원 / Nhân viên');
+  assert.equal(mapPositionExportDisplayName('Phó nhóm'), '부조장 / Phó nhóm');
+  assert.equal(mapPositionExportDisplayName('Trưởng nhóm'), '조장 / Trưởng nhóm');
+  assert.equal(mapPositionExportDisplayName('Phó phòng'), '부팀장 / Phó phòng');
+  assert.equal(mapPositionExportDisplayName('Trưởng phòng'), '팀장 / Trưởng phòng');
+  assert.equal(mapPositionExportDisplayName('Kỹ thuật viên'), 'Kỹ thuật viên');
 });
