@@ -5,7 +5,9 @@ import {
   buildDepartmentKpiExportFileName,
   buildDepartmentKpiWorkbook,
   computeSummaryChartBox,
+  mapDepartmentExportDisplayName,
   resolveChartSegmentLabel,
+  sortDepartmentsForExport,
 } from './departmentKpiExport';
 import {
   DEFAULT_WORK_HOURS_THRESHOLDS,
@@ -354,7 +356,8 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
     assert.equal(cell.alignment?.wrapText, true);
   }
 
-  // Section B row 13 (Bảo trì)
+  // Section B row 13 (Bảo trì -> 유지보수Bảo trì (ME))
+  assert.equal(s1.getRow(13).getCell(1).value, '유지보수Bảo trì (ME)');
   assert.equal(typeof s1.getRow(13).getCell(2).value, 'number');
   assert.equal(s1.getRow(13).getCell(2).value, 2);
   assert.equal(s1.getRow(13).getCell(2).numFmt, '#,##0');
@@ -540,4 +543,119 @@ test('buildDepartmentKpiWorkbook embeds chart PNG inside E4:I10 with 4px margin 
   const ps1 = parsed.getWorksheet('KPI 종합')!;
   assert.equal(ps1.getImages().length, 1);
   assert.equal(ps1.getRow(6).getCell(3).value, 1564.5);
+});
+
+test('mapDepartmentExportDisplayName and sortDepartmentsForExport map bilingual names and order groups cleanly', async () => {
+  assert.equal(mapDepartmentExportDisplayName('Bảo trì'), '유지보수Bảo trì (ME)');
+  assert.equal(mapDepartmentExportDisplayName('  bảo  TRÌ '), '유지보수Bảo trì (ME)');
+  assert.equal(
+    mapDepartmentExportDisplayName('Văn Phòng'),
+    '사무실 Văn phòng\n(IOT, 16949, ISO, QMS, U1, Motorfan, v.v.)'
+  );
+  assert.equal(
+    mapDepartmentExportDisplayName('văn phòng'),
+    '사무실 Văn phòng\n(IOT, 16949, ISO, QMS, U1, Motorfan, v.v.)'
+  );
+  assert.equal(mapDepartmentExportDisplayName('Quản lý chung'), '종합 관리 quản lý chung');
+  assert.equal(mapDepartmentExportDisplayName('JIG/AUTO 2'), 'JIG/AUTO 2');
+  assert.equal(mapDepartmentExportDisplayName('PE'), 'PE');
+  assert.equal(mapDepartmentExportDisplayName('AUTO 1'), 'AUTO 1');
+  assert.equal(mapDepartmentExportDisplayName('ST'), 'ST');
+  assert.equal(mapDepartmentExportDisplayName('Nhóm Mới'), 'Nhóm Mới');
+
+  const baseAlloc = makeSampleAllocation();
+  const templateRow = baseAlloc.byDepartment[0];
+  const makeGroup = (label: string, total = 100) => ({
+    ...templateRow,
+    key: label.toLowerCase(),
+    label,
+    adminHours: total,
+    ot150Hours: 0,
+    ot200Hours: 0,
+    totalHours: total,
+    adminPct: 100,
+    ot150Pct: 0,
+    ot200Pct: 0,
+    adminAlert: false,
+    ot150Alert: false,
+    ot200Alert: false,
+    employees: [
+      {
+        ...templateRow.employees[0],
+        department: label,
+        employeeCode: `CODE-${label}`,
+      },
+    ],
+  });
+
+  // Intentionally scrambled order including Văn Phòng before ST and a custom group
+  const scrambled = [
+    makeGroup('Quản lý chung'),
+    makeGroup('Văn Phòng'),
+    makeGroup('AUTO 1'),
+    makeGroup('Nhóm Mới'),
+    makeGroup('ST'),
+    makeGroup('PE'),
+    makeGroup('JIG/AUTO 2'),
+    makeGroup('Bảo trì'),
+  ];
+
+  const sorted = sortDepartmentsForExport(scrambled);
+  assert.deepEqual(
+    sorted.map((d) => d.label),
+    [
+      'Bảo trì',
+      'JIG/AUTO 2',
+      'PE',
+      'AUTO 1',
+      'ST',
+      'Văn Phòng',
+      'Nhóm Mới',
+      'Quản lý chung',
+    ]
+  );
+
+  // Ensure original input array was not mutated
+  assert.equal(scrambled[0].label, 'Quản lý chung');
+
+  const workbook = await buildDepartmentKpiWorkbook({
+    periodMode: 'week',
+    periodLabel: 'Tuần 49 (05/12 – 11/12)',
+    selectedYear: 2026,
+    selectedWeek: 49,
+    departmentFilter: 'ALL',
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    allocation: {
+      ...baseAlloc,
+      byDepartment: scrambled,
+    },
+  });
+
+  const s1 = workbook.getWorksheet('KPI 종합')!;
+  assert.deepEqual(
+    [13, 14, 15, 16, 17, 18, 19, 20].map((r) => s1.getRow(r).getCell(1).value),
+    [
+      '유지보수Bảo trì (ME)',
+      'JIG/AUTO 2',
+      'PE',
+      'AUTO 1',
+      'ST',
+      '사무실 Văn phòng\n(IOT, 16949, ISO, QMS, U1, Motorfan, v.v.)',
+      'Nhóm Mới',
+      '종합 관리 quản lý chung',
+    ]
+  );
+
+  // Văn Phòng multiline row height & wrapText
+  assert.equal(s1.getRow(18).height, 38);
+  assert.equal(s1.getRow(18).getCell(1).alignment?.wrapText, true);
+  assert.equal(s1.getRow(13).height, 22);
+  assert.equal(s1.getColumn(1).width, 48);
+
+  // Sheet 2 keeps original system group names for AutoFilter
+  const s2 = workbook.getWorksheet('인원별 상세 내역')!;
+  const s2Groups = [5, 6, 7, 8, 9, 10, 11, 12].map((r) => s2.getRow(r).getCell(3).value);
+  assert.ok(s2Groups.includes('Bảo trì'));
+  assert.ok(s2Groups.includes('Văn Phòng'));
+  assert.ok(s2Groups.includes('Quản lý chung'));
 });

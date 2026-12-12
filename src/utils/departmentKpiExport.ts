@@ -166,6 +166,54 @@ export function buildDepartmentKpiExportFileName(params: DepartmentKpiExportPara
   return `Bao_Cao_KPI_Bo_Phan_Nam_${year}.xlsx`;
 }
 
+function normalizeGroupKey(name?: string | null): string {
+  return (name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export function mapDepartmentExportDisplayName(rawName: string): string {
+  const key = normalizeGroupKey(rawName);
+  if (key === 'bao tri') {
+    return '유지보수Bảo trì (ME)';
+  }
+  if (key === 'van phong') {
+    return '사무실 Văn phòng\n(IOT, 16949, ISO, QMS, U1, Motorfan, v.v.)';
+  }
+  if (key === 'quan ly chung') {
+    return '종합 관리 quản lý chung';
+  }
+  return rawName;
+}
+
+const EXPORT_GROUP_PRIORITY: Record<string, number> = {
+  'bao tri': 0,
+  'jig/auto 2': 1,
+  pe: 2,
+  'auto 1': 3,
+  st: 4,
+  'van phong': 5,
+  'quan ly chung': 7,
+};
+
+export function sortDepartmentsForExport(
+  byDepartment: WorkHoursBreakdownRow[]
+): WorkHoursBreakdownRow[] {
+  return byDepartment
+    .map((dept, index) => ({
+      dept,
+      index,
+      priority: EXPORT_GROUP_PRIORITY[normalizeGroupKey(dept.label)] ?? 6,
+    }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .map((entry) => entry.dept);
+}
+
 function buildSubtitleText(params: DepartmentKpiExportParams): string {
   const { departmentFilter, allocation } = params;
   const groupText = departmentFilter === 'ALL' ? 'Tất cả nhóm' : departmentFilter;
@@ -686,6 +734,7 @@ export async function buildDepartmentKpiWorkbook(
   });
   rowIdx += 1;
 
+  const sortedDepartments = sortDepartmentsForExport(byDepartment);
   const deptStartRow = rowIdx;
   let deptCountSum = 0;
   let deptAdminSum = 0;
@@ -693,10 +742,12 @@ export async function buildDepartmentKpiWorkbook(
   let deptOt200Sum = 0;
   let deptTotalSum = 0;
 
-  byDepartment.forEach((dept, dIdx) => {
+  sortedDepartments.forEach((dept, dIdx) => {
     const r = rowIdx;
     const row = summarySheet.getRow(r);
-    row.height = 22;
+    const displayLabel = mapDepartmentExportDisplayName(dept.label);
+    const hasMultilineLabel = displayLabel.includes('\n');
+    row.height = hasMultilineLabel ? 38 : 22;
     const isZebra = dIdx % 2 === 1;
     const deptHasHours = dept.totalHours > 0;
     const adminLow = deptHasHours && dept.adminAlert;
@@ -714,7 +765,7 @@ export async function buildDepartmentKpiWorkbook(
     deptOt200Sum += ot200Val;
     deptTotalSum += rowTotalVal;
 
-    row.getCell(1).value = dept.label;
+    row.getCell(1).value = displayLabel;
     row.getCell(2).value = dept.employeeCount;
     row.getCell(3).value = adminVal;
     row.getCell(4).value = {
@@ -753,6 +804,7 @@ export async function buildDepartmentKpiWorkbook(
       cell.alignment = {
         horizontal: col === 1 ? 'left' : col === 2 ? 'center' : 'right',
         vertical: 'middle',
+        wrapText: col === 1,
       };
 
       const isCellRed =
@@ -783,7 +835,7 @@ export async function buildDepartmentKpiWorkbook(
   totalRow.height = 24;
 
   totalRow.getCell(1).value = 'TOTAL';
-  if (byDepartment.length > 0) {
+  if (sortedDepartments.length > 0) {
     totalRow.getCell(2).value = {
       formula: `SUM(B${deptStartRow}:B${deptEndRow})`,
       result: deptCountSum,
@@ -851,7 +903,7 @@ export async function buildDepartmentKpiWorkbook(
     };
   }
 
-  const summaryColWidths = [36, 15, 17, 17, 15, 15, 15, 15, 20];
+  const summaryColWidths = [48, 15, 17, 17, 15, 15, 15, 15, 20];
   summaryColWidths.forEach((w, idx) => {
     summarySheet.getColumn(idx + 1).width = w;
   });
@@ -859,7 +911,7 @@ export async function buildDepartmentKpiWorkbook(
   // Nhúng biểu đồ thanh chồng ngang 100% (2x Retina) vào vùng E4:I10 bên phải Bảng A
   const chartBox = computeSummaryChartBox(summarySheet);
   const chartBase64 =
-    params.chartPngBase64 ?? renderDepartmentKpiChartPngBase64(byDepartment, chartBox);
+    params.chartPngBase64 ?? renderDepartmentKpiChartPngBase64(sortedDepartments, chartBox);
   if (chartBase64) {
     const cleanBase64 = chartBase64.includes(',')
       ? chartBase64.slice(chartBase64.indexOf(',') + 1)
@@ -935,7 +987,7 @@ export async function buildDepartmentKpiWorkbook(
   let empOt200Sum = 0;
   let empTotalSum = 0;
 
-  byDepartment.forEach((dept) => {
+  sortedDepartments.forEach((dept) => {
     const sortedEmployees = [...dept.employees].sort(
       (a, b) => b.totalHours - a.totalHours || a.employeeCode.localeCompare(b.employeeCode)
     );
