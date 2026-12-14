@@ -698,7 +698,7 @@ test('mapDepartmentShortBilingualName and mapPositionExportDisplayName map all s
   assert.equal(mapPositionExportDisplayName('Kỹ thuật viên'), 'Kỹ thuật viên');
 });
 
-test('Sheet 3 (Chi tiết giờ tăng ca) matches Báo cáo giờ tăng ca monthly matrix, formulas, and filtering', async () => {
+test('Sheet 3 (연장근무 시간 상세 내역) syncs accurately with week (including cross-month), month, and year KPI periods', async () => {
   const allocation = makeSampleAllocation();
   const sampleEmployees: Employee[] = [
     {
@@ -753,6 +753,39 @@ test('Sheet 3 (Chi tiết giờ tăng ca) matches Báo cáo giờ tăng ca month
 
   const sampleForms: OvertimeFormWithItems[] = [
     {
+      id: 'f-nov-30',
+      form_code: 'TC-20261130',
+      department: 'Bộ phận Kỹ thuật',
+      overtime_date: '2026-11-30',
+      overtime_dates: ['2026-11-30'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 2,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-11-30T10:00:00Z',
+      updated_at: '2026-11-30T11:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'i-nov-1',
+          form_id: 'f-nov-30',
+          overtime_date: '2026-11-30',
+          block_order: 1,
+          item_order: 1,
+          employee_id: 'emp-1',
+          employee_code: '13091801',
+          employee_name: 'Nguyễn Đức Hướng',
+          reason_vi: 'Bảo trì cuối tháng',
+          reason_kr: '설비 유지보수',
+          start_time: '17:00',
+          end_time: '19:00',
+          total_hours: 2,
+          deleted_at: null,
+        },
+      ],
+    },
+    {
       id: 'f-dec-01',
       form_code: 'TC-20261201',
       department: 'Bộ phận Kỹ thuật',
@@ -802,6 +835,7 @@ test('Sheet 3 (Chi tiết giờ tăng ca) matches Báo cáo giờ tăng ca month
       ],
     },
     {
+      // Outside Week 48 (28/11 - 04/12), inside Month 12/2026
       id: 'f-dec-06',
       form_code: 'TC-20261206',
       department: 'Bộ phận Kỹ thuật',
@@ -837,23 +871,23 @@ test('Sheet 3 (Chi tiết giờ tăng ca) matches Báo cáo giờ tăng ca month
     // Unlocked form must be excluded just like Báo cáo giờ tăng ca
     {
       id: 'f-unlocked',
-      form_code: 'TC-20261207',
+      form_code: 'TC-20261203',
       department: 'Bộ phận Kỹ thuật',
-      overtime_date: '2026-12-07',
-      overtime_dates: ['2026-12-07'],
+      overtime_date: '2026-12-03',
+      overtime_dates: ['2026-12-03'],
       total_blocks: 1,
       total_participants: 1,
       total_hours: 4,
       status: 'Đã lưu',
       is_locked: false,
-      created_at: '2026-12-07T08:00:00Z',
-      updated_at: '2026-12-07T08:00:00Z',
+      created_at: '2026-12-03T08:00:00Z',
+      updated_at: '2026-12-03T08:00:00Z',
       deleted_at: null,
       items: [
         {
           id: 'i-4',
           form_id: 'f-unlocked',
-          overtime_date: '2026-12-07',
+          overtime_date: '2026-12-03',
           block_order: 1,
           item_order: 1,
           employee_id: 'emp-3',
@@ -870,90 +904,114 @@ test('Sheet 3 (Chi tiết giờ tăng ca) matches Báo cáo giờ tăng ca month
     },
   ];
 
-  // 1) Week mode ending in Dec 2026 -> resolves Month 12/2026 with 31 day columns (cols F..AJ = 36 cols total)
+  // 1) Week 48 (28/11 – 04/12): spans Nov & Dec, must show exact 7 day columns & exclude Dec 06
   const wbWeek = await buildDepartmentKpiWorkbook({
     periodMode: 'week',
-    periodLabel: 'Tuần 49 (05/12 – 11/12)',
+    periodLabel: 'Tuần 48 (28/11 – 04/12)',
     selectedYear: 2026,
-    selectedWeek: 49,
+    selectedWeek: 48,
     departmentFilter: 'ALL',
     thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
     allocation: {
       ...allocation,
-      startDate: '2026-12-05',
-      endDate: '2026-12-11',
-      effectiveAdminEndDate: '2026-12-11',
+      startDate: '2026-11-28',
+      endDate: '2026-12-04',
+      effectiveAdminEndDate: '2026-12-04',
     },
     employees: sampleEmployees,
     overtimeForms: sampleForms,
   });
 
-  const s3 = wbWeek.getWorksheet('연장근무 시간 상세 내역')!;
-  assert.ok(s3, 'Sheet 3 연장근무 시간 상세 내역 must exist');
-  assert.equal(s3.views[0]?.state, 'frozen');
-  assert.equal((s3.views[0] as ExcelJS.WorksheetViewFrozen).xSplit, 5);
-  assert.equal((s3.views[0] as ExcelJS.WorksheetViewFrozen).ySplit, 4);
-  assert.ok(s3.autoFilter, 'AutoFilter must be enabled on 연장근무 시간 상세 내역');
-  assert.equal(s3.getColumn(4).width, 26);
+  const s3Week = wbWeek.getWorksheet('연장근무 시간 상세 내역')!;
+  assert.ok(s3Week, 'Sheet 3 연장근무 시간 상세 내역 must exist');
+  assert.equal(s3Week.views[0]?.state, 'frozen');
+  assert.equal((s3Week.views[0] as ExcelJS.WorksheetViewFrozen).xSplit, 5);
+  assert.equal((s3Week.views[0] as ExcelJS.WorksheetViewFrozen).ySplit, 4);
+  assert.ok(s3Week.autoFilter, 'AutoFilter must be enabled on 연장근무 시간 상세 내역');
+  assert.equal(s3Week.getColumn(4).width, 26);
+  assert.equal(s3Week.getColumn(6).width, 9.5);
 
   assert.equal(
-    s3.getCell(1, 1).value,
-    '연장근무 시간 상세 내역 / CHI TIẾT GIỜ TĂNG CA (THÁNG 12/2026)'
+    s3Week.getCell(1, 1).value,
+    '연장근무 시간 상세 내역 / CHI TIẾT GIỜ TĂNG CA (TUẦN 48 (28/11 – 04/12))'
   );
-  assert.equal(s3.getRow(4).getCell(1).value, 'STT');
-  assert.equal(s3.getRow(4).getCell(5).value, '합계\nTổng');
-  assert.equal(s3.getRow(4).getCell(6).value, 1); // Day 1
-  assert.equal(s3.getRow(4).getCell(36).value, 31); // Day 31 (AJ)
+  assert.match(
+    String(s3Week.getCell(2, 1).value),
+    /기간 \/ Kỳ: 28\/11\/2026 → 04\/12\/2026/
+  );
+  assert.deepEqual(
+    [6, 7, 8, 9, 10, 11, 12].map((c) => s3Week.getRow(4).getCell(c).value),
+    ['T7\n28/11', 'CN\n29/11', 'T2\n30/11', 'T3\n01/12', 'T4\n02/12', 'T5\n03/12', 'T6\n04/12']
+  );
+  assert.equal(s3Week.getRow(4).getCell(13).value, null);
+  assert.equal(
+    (s3Week.getRow(4).getCell(7).fill as ExcelJS.FillPattern)?.fgColor?.argb,
+    'FF1D63B8'
+  );
 
-  // Employee order follows compareEmployeesByDefaultPriority and Nhóm uses bilingual Korean-Vietnamese names
-  assert.equal(s3.getRow(5).getCell(2).value, '15051101');
-  assert.equal(s3.getRow(5).getCell(4).value, '종합 관리 Quản lý chung');
-  assert.equal(s3.getRow(5).getCell(5).formula, 'SUM(F5:AJ5)');
-  assert.equal(s3.getRow(5).getCell(5).result, 0); // Unlocked form excluded
-  assert.equal(s3.getRow(5).getCell(5).numFmt, '[=0]"—";General');
+  // Employee order follows compareEmployeesByDefaultPriority and sums only F..L
+  assert.equal(s3Week.getRow(5).getCell(2).value, '15051101');
+  assert.equal(s3Week.getRow(5).getCell(4).value, '종합 관리 Quản lý chung');
+  assert.equal(s3Week.getRow(5).getCell(5).formula, 'SUM(F5:L5)');
+  assert.equal(s3Week.getRow(5).getCell(5).result, 0); // Unlocked form excluded
+  assert.equal(s3Week.getRow(5).getCell(5).numFmt, '[=0]"—";General');
 
-  assert.equal(s3.getRow(6).getCell(2).value, '16053001');
-  assert.equal(s3.getRow(6).getCell(4).value, 'JIG/AUTO 2');
-  assert.equal(s3.getRow(6).getCell(5).formula, 'SUM(F6:AJ6)');
-  assert.equal(s3.getRow(6).getCell(5).result, 3.5);
-  assert.equal(s3.getRow(6).getCell(6).value, 3.5); // Day 1
-  assert.equal(s3.getRow(6).getCell(6).numFmt, 'General');
+  assert.equal(s3Week.getRow(6).getCell(2).value, '16053001');
+  assert.equal(s3Week.getRow(6).getCell(4).value, 'JIG/AUTO 2');
+  assert.equal(s3Week.getRow(6).getCell(5).formula, 'SUM(F6:L6)');
+  assert.equal(s3Week.getRow(6).getCell(5).result, 3.5);
+  assert.equal(s3Week.getRow(6).getCell(9).value, 3.5); // Tue 01/12
+  assert.equal(s3Week.getRow(6).getCell(9).numFmt, 'General');
 
-  assert.equal(s3.getRow(7).getCell(2).value, '13091801');
-  assert.equal(s3.getRow(7).getCell(4).value, '유지보수 Bảo trì (ME)');
-  assert.equal(s3.getRow(7).getCell(5).formula, 'SUM(F7:AJ7)');
-  assert.equal(s3.getRow(7).getCell(5).result, 12.5);
-  assert.equal(s3.getRow(7).getCell(6).value, 2.5); // Day 1
-  assert.equal(s3.getRow(7).getCell(11).value, 10); // Day 6
+  assert.equal(s3Week.getRow(7).getCell(2).value, '13091801');
+  assert.equal(s3Week.getRow(7).getCell(4).value, '유지보수 Bảo trì (ME)');
+  assert.equal(s3Week.getRow(7).getCell(5).formula, 'SUM(F7:L7)');
+  assert.equal(s3Week.getRow(7).getCell(5).result, 4.5); // 2h (30/11) + 2.5h (01/12); 10h on 06/12 excluded
+  assert.equal(s3Week.getRow(7).getCell(8).value, 2); // Mon 30/11
+  assert.equal(s3Week.getRow(7).getCell(9).value, 2.5); // Tue 01/12
 
   // Footer TỔNG CỘNG (GIỜ) at row 8
-  assert.equal(s3.getRow(8).getCell(1).value, '합계 (시간) / TỔNG CỘNG (GIỜ)');
-  assert.equal(s3.getRow(8).getCell(5).formula, 'SUM(E5:E7)');
-  assert.equal(s3.getRow(8).getCell(5).result, 16);
-  assert.equal(s3.getRow(8).getCell(6).formula, 'SUM(F5:F7)');
-  assert.equal(s3.getRow(8).getCell(6).result, 6); // Day 1 total = 2.5 + 3.5
-  assert.equal(s3.getRow(8).getCell(11).formula, 'SUM(K5:K7)');
-  assert.equal(s3.getRow(8).getCell(11).result, 10); // Day 6 total = 10
+  assert.equal(s3Week.getRow(8).getCell(1).value, '합계 (시간) / TỔNG CỘNG (GIỜ)');
+  assert.equal(s3Week.getRow(8).getCell(5).formula, 'SUM(E5:E7)');
+  assert.equal(s3Week.getRow(8).getCell(5).result, 8);
+  assert.equal(s3Week.getRow(8).getCell(8).formula, 'SUM(H5:H7)');
+  assert.equal(s3Week.getRow(8).getCell(8).result, 2); // 30/11 total
+  assert.equal(s3Week.getRow(8).getCell(9).formula, 'SUM(I5:I7)');
+  assert.equal(s3Week.getRow(8).getCell(9).result, 6); // 01/12 total = 2.5 + 3.5
 
-  // 2) Department filter applies to Sheet 3 as well
-  const wbFiltered = await buildDepartmentKpiWorkbook({
+  // 2) Month mode (Tháng 12/2026) with department filter -> 31 day columns 1..31, excludes Nov 30, includes Dec 06
+  const wbMonth = await buildDepartmentKpiWorkbook({
     periodMode: 'month',
     periodLabel: 'Tháng 12/2026',
     selectedYear: 2026,
     selectedMonth: 12,
     departmentFilter: 'Bảo trì',
     thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
-    allocation,
+    allocation: {
+      ...allocation,
+      startDate: '2026-12-01',
+      endDate: '2026-12-31',
+      effectiveAdminEndDate: '2026-12-31',
+    },
     employees: sampleEmployees,
     overtimeForms: sampleForms,
   });
-  const s3Filtered = wbFiltered.getWorksheet('연장근무 시간 상세 내역')!;
-  assert.equal(s3Filtered.getRow(5).getCell(2).value, '13091801');
-  assert.equal(s3Filtered.getRow(5).getCell(4).value, '유지보수 Bảo trì (ME)');
-  assert.equal(s3Filtered.getRow(6).getCell(1).value, '합계 (시간) / TỔNG CỘNG (GIỜ)');
-  assert.equal(s3Filtered.getRow(6).getCell(5).result, 12.5);
+  const s3Month = wbMonth.getWorksheet('연장근무 시간 상세 내역')!;
+  assert.equal(
+    s3Month.getCell(1, 1).value,
+    '연장근무 시간 상세 내역 / CHI TIẾT GIỜ TĂNG CA (THÁNG 12/2026)'
+  );
+  assert.equal(s3Month.getRow(4).getCell(6).value, 1);
+  assert.equal(s3Month.getRow(4).getCell(36).value, 31);
+  assert.equal(s3Month.getColumn(6).width, 6.2);
+  assert.equal(s3Month.getRow(5).getCell(2).value, '13091801');
+  assert.equal(s3Month.getRow(5).getCell(4).value, '유지보수 Bảo trì (ME)');
+  assert.equal(s3Month.getRow(5).getCell(5).formula, 'SUM(F5:AJ5)');
+  assert.equal(s3Month.getRow(5).getCell(5).result, 12.5); // 2.5h (Dec 1) + 10h (Dec 6)
+  assert.equal(s3Month.getRow(6).getCell(1).value, '합계 (시간) / TỔNG CỘNG (GIỜ)');
+  assert.equal(s3Month.getRow(6).getCell(5).result, 12.5);
 
-  // 3) Year mode renders 12 monthly columns T1..T12
+  // 3) Year mode renders 12 monthly columns T1..T12 aggregating both Nov 30 and Dec 01/06
   const wbYear = await buildDepartmentKpiWorkbook({
     periodMode: 'year',
     periodLabel: 'Năm 2026',
@@ -972,7 +1030,9 @@ test('Sheet 3 (Chi tiết giờ tăng ca) matches Báo cáo giờ tăng ca month
   assert.equal(s3Year.getRow(4).getCell(6).value, 'T1');
   assert.equal(s3Year.getRow(4).getCell(17).value, 'T12');
   assert.equal(s3Year.getRow(8).getCell(5).formula, 'SUM(E5:E7)');
-  assert.equal(s3Year.getRow(8).getCell(5).result, 16);
+  assert.equal(s3Year.getRow(8).getCell(5).result, 18); // 2 (Nov 30) + 6 (Dec 1) + 10 (Dec 6)
+  assert.equal(s3Year.getRow(8).getCell(16).formula, 'SUM(P5:P7)');
+  assert.equal(s3Year.getRow(8).getCell(16).result, 2); // T11
   assert.equal(s3Year.getRow(8).getCell(17).formula, 'SUM(Q5:Q7)');
-  assert.equal(s3Year.getRow(8).getCell(17).result, 16);
+  assert.equal(s3Year.getRow(8).getCell(17).result, 16); // T12
 });

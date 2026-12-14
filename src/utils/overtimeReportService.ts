@@ -101,25 +101,76 @@ export function getFormEffectiveTimestamp(form: OvertimeFormWithItems): number {
   return Math.max(validUpdated, validCreated);
 }
 
+export interface OvertimeDateRangeMemberRow {
+  stt: number;
+  employeeId: string;
+  employeeCode: string;
+  fullName: string;
+  department: string;
+  totalHours: number;
+  dailyHours: Record<string, number>; // keyed by YYYY-MM-DD
+}
+
+export interface OvertimeDateRangeReportResult {
+  startDate: string;
+  endDate: string;
+  dates: string[];
+  rows: OvertimeDateRangeMemberRow[];
+  dailyTotals: Record<string, number>; // keyed by YYYY-MM-DD
+  grandTotalHours: number;
+  activeMemberCount: number;
+}
+
+export interface CalculateDateRangeOvertimeParams {
+  employees: Employee[];
+  forms: OvertimeFormWithItems[];
+  startDate: string;
+  endDate: string;
+  departmentFilter?: string; // 'ALL' or department name
+  searchQuery?: string;
+}
+
 /**
- * Pure aggregation engine for the Monthly Overtime Hours Report ("Giờ Tăng ca").
- * - Aggregates ONLY locked (`is_locked === true || status === 'Đã chốt'`) `overtime_forms` + `overtime_form_items`
- * - Strictly excludes unlocked (`Mới tạo` / `Đã lưu`) and soft-deleted forms/items (`deleted_at != null`)
- * - Sums multiple shifts/turns for the same employee on the same day within the same form
- * - When an employee appears on the same day in multiple locked forms (e.g. an earlier form and
- *   a later multi-day adjustment form), prioritizes the latest form by `updated_at` / `created_at`
- *   to avoid double-counting revised hours.
- * - Computes per-member totals, per-day totals, and grand total
+ * Enumerates all ISO dates (YYYY-MM-DD) from startDate to endDate inclusive using UTC arithmetic.
  */
-export function calculateMonthlyOvertimeReport({
+export function enumerateOvertimeIsoDates(
+  startDate?: string | null,
+  endDate?: string | null
+): string[] {
+  const start = parseIsoDateParts(startDate);
+  const end = parseIsoDateParts(endDate);
+  if (!start || !end) return [];
+  const startMs = Date.UTC(start.year, start.month - 1, start.day);
+  const endMs = Date.UTC(end.year, end.month - 1, end.day);
+  if (startMs > endMs) return [];
+
+  const dates: string[] = [];
+  for (
+    let ms = startMs, guard = 0;
+    ms <= endMs && guard < 400;
+    ms += 86_400_000, guard += 1
+  ) {
+    const d = new Date(ms);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    dates.push(`${y}-${m}-${day}`);
+  }
+  return dates;
+}
+
+function aggregateOvertimeByDateRange({
   employees,
   forms,
-  year,
-  month,
+  startDate,
+  endDate,
   departmentFilter = 'ALL',
   searchQuery = '',
-}: CalculateMonthlyOvertimeParams): OvertimeMonthlyReportResult {
-  const daysInMonth = getDaysInMonth(year, month);
+}: CalculateDateRangeOvertimeParams): OvertimeDateRangeReportResult {
+  const dates = enumerateOvertimeIsoDates(startDate, endDate);
+  const dateSet = new Set(dates);
+  const rangeStartStr = dates[0] || startDate;
+  const rangeEndStr = dates[dates.length - 1] || endDate;
 
   const employeeById = new Map<string, Employee>();
   const employeeByCode = new Map<string, Employee>();
@@ -130,13 +181,12 @@ export function calculateMonthlyOvertimeReport({
     }
   }
 
-  // Accumulator keyed by resolved member key (employee.id or synthetic code/name key)
   interface MemberBucket {
     employeeId: string;
     employeeCode: string;
     fullName: string;
     department: string;
-    dailyHours: Record<number, number>;
+    dailyHours: Record<string, number>;
     totalHours: number;
   }
 
@@ -148,23 +198,19 @@ export function calculateMonthlyOvertimeReport({
   }
 
   const buckets = new Map<string, MemberBucket>();
-  // Tracks the winning (latest) form record per (bucketKey -> day)
-  const winningFormByMemberDay = new Map<string, Map<number, FormDayCandidate>>();
+  // Tracks the winning (latest) form record per (bucketKey -> isoDate)
+  const winningFormByMemberDate = new Map<string, Map<string, FormDayCandidate>>();
 
-  const monthPadded = String(month).padStart(2, '0');
-  const monthStartStr = `${year}-${monthPadded}-01`;
-  const monthEndStr = `${year}-${monthPadded}-${String(daysInMonth).padStart(2, '0')}`;
-
-  // Seed buckets with employees active during at least 1 day of the selected month (historical OT items still materialize below)
+  // Seed buckets with employees active during at least 1 day of the selected range
   const sortedEmployees = [...employees].sort(compareEmployeesByDefaultPriority);
   for (const emp of sortedEmployees) {
     const joinIso = normalizeComparableIsoDate(emp.joinDate || emp.join_date);
-    if (joinIso && joinIso > monthEndStr) {
+    if (joinIso && rangeEndStr && joinIso > rangeEndStr) {
       continue;
     }
     if (emp.status === 'Đã nghỉ việc') {
       const resignIso = normalizeComparableIsoDate(emp.resignDate);
-      if (!resignIso || resignIso <= monthStartStr) {
+      if (!resignIso || (rangeStartStr && resignIso <= rangeStartStr)) {
         continue;
       }
     }
@@ -193,16 +239,18 @@ export function calculateMonthlyOvertimeReport({
       (Array.isArray(form.overtime_dates) && form.overtime_dates.length >= 2);
     const formTimestamp = getFormEffectiveTimestamp(form);
 
-    // Step 1: Sum turns within THIS form per (bucketKey, day)
-    const perFormMemberDay = new Map<string, Map<number, number>>();
+    // Step 1: Sum turns within THIS form per (bucketKey, isoDate)
+    const perFormMemberDate = new Map<string, Map<string, number>>();
 
     for (const item of formItems) {
       if (!item || item.deleted_at) continue;
 
       const parsedDate = parseIsoDateParts(item.overtime_date || form.overtime_date);
       if (!parsedDate) continue;
-      if (parsedDate.year !== year || parsedDate.month !== month) continue;
-      if (parsedDate.day < 1 || parsedDate.day > daysInMonth) continue;
+      const isoDate = `${parsedDate.year}-${String(parsedDate.month).padStart(2, '0')}-${String(
+        parsedDate.day
+      ).padStart(2, '0')}`;
+      if (!dateSet.has(isoDate)) continue;
 
       const itemHours =
         typeof item.total_hours === 'number' &&
@@ -238,25 +286,22 @@ export function calculateMonthlyOvertimeReport({
         buckets.set(bucketKey, bucket);
       }
 
-      if (!perFormMemberDay.has(bucketKey)) {
-        perFormMemberDay.set(bucketKey, new Map());
+      if (!perFormMemberDate.has(bucketKey)) {
+        perFormMemberDate.set(bucketKey, new Map());
       }
-      const dayMap = perFormMemberDay.get(bucketKey)!;
-      dayMap.set(
-        parsedDate.day,
-        roundHours((dayMap.get(parsedDate.day) || 0) + itemHours)
-      );
+      const dayMap = perFormMemberDate.get(bucketKey)!;
+      dayMap.set(isoDate, roundHours((dayMap.get(isoDate) || 0) + itemHours));
     }
 
-    // Step 2: Reconcile against previously seen forms — latest updated_at/created_at wins per (member, day)
-    perFormMemberDay.forEach((dayMap, bucketKey) => {
-      if (!winningFormByMemberDay.has(bucketKey)) {
-        winningFormByMemberDay.set(bucketKey, new Map());
+    // Step 2: Reconcile against previously seen forms — latest updated_at/created_at wins per (member, isoDate)
+    perFormMemberDate.forEach((dayMap, bucketKey) => {
+      if (!winningFormByMemberDate.has(bucketKey)) {
+        winningFormByMemberDate.set(bucketKey, new Map());
       }
-      const memberWinners = winningFormByMemberDay.get(bucketKey)!;
+      const memberWinners = winningFormByMemberDate.get(bucketKey)!;
 
-      dayMap.forEach((hoursForDay, day) => {
-        const existing = memberWinners.get(day);
+      dayMap.forEach((hoursForDay, isoDate) => {
+        const existing = memberWinners.get(isoDate);
         const shouldReplace =
           !existing ||
           formTimestamp > existing.timestamp ||
@@ -265,7 +310,7 @@ export function calculateMonthlyOvertimeReport({
               (isMultiDay === existing.isMultiDay && formIndex > existing.order)));
 
         if (shouldReplace) {
-          memberWinners.set(day, {
+          memberWinners.set(isoDate, {
             hours: hoursForDay,
             timestamp: formTimestamp,
             isMultiDay,
@@ -277,12 +322,12 @@ export function calculateMonthlyOvertimeReport({
   });
 
   // Step 3: Materialize winning daily hours and per-member totals into buckets
-  winningFormByMemberDay.forEach((memberWinners, bucketKey) => {
+  winningFormByMemberDate.forEach((memberWinners, bucketKey) => {
     const bucket = buckets.get(bucketKey);
     if (!bucket) return;
     let memberTotal = 0;
-    memberWinners.forEach((winner, day) => {
-      bucket.dailyHours[day] = roundHours(winner.hours);
+    memberWinners.forEach((winner, isoDate) => {
+      bucket.dailyHours[isoDate] = roundHours(winner.hours);
       memberTotal = roundHours(memberTotal + winner.hours);
     });
     bucket.totalHours = memberTotal;
@@ -306,21 +351,21 @@ export function calculateMonthlyOvertimeReport({
     return true;
   });
 
-  const dailyTotals: Record<number, number> = {};
-  for (let d = 1; d <= daysInMonth; d += 1) {
-    dailyTotals[d] = 0;
+  const dailyTotals: Record<string, number> = {};
+  for (const isoDate of dates) {
+    dailyTotals[isoDate] = 0;
   }
 
   let grandTotalHours = 0;
   let activeMemberCount = 0;
 
-  const rows: OvertimeMonthlyMemberRow[] = filteredBuckets.map((bucket, idx) => {
+  const rows: OvertimeDateRangeMemberRow[] = filteredBuckets.map((bucket, idx) => {
     if (bucket.totalHours > 0) activeMemberCount += 1;
     grandTotalHours = roundHours(grandTotalHours + bucket.totalHours);
-    for (let d = 1; d <= daysInMonth; d += 1) {
-      const h = bucket.dailyHours[d] || 0;
+    for (const isoDate of dates) {
+      const h = bucket.dailyHours[isoDate] || 0;
       if (h > 0) {
-        dailyTotals[d] = roundHours(dailyTotals[d] + h);
+        dailyTotals[isoDate] = roundHours(dailyTotals[isoDate] + h);
       }
     }
     return {
@@ -335,12 +380,90 @@ export function calculateMonthlyOvertimeReport({
   });
 
   return {
+    startDate: rangeStartStr,
+    endDate: rangeEndStr,
+    dates,
+    rows,
+    dailyTotals,
+    grandTotalHours,
+    activeMemberCount,
+  };
+}
+
+/**
+ * Pure aggregation engine for arbitrary ISO date ranges (e.g., weekly periods spanning across months).
+ */
+export function calculateDateRangeOvertimeReport(
+  params: CalculateDateRangeOvertimeParams
+): OvertimeDateRangeReportResult {
+  return aggregateOvertimeByDateRange(params);
+}
+
+/**
+ * Pure aggregation engine for the Monthly Overtime Hours Report ("Giờ Tăng ca").
+ * - Aggregates ONLY locked (`is_locked === true || status === 'Đã chốt'`) `overtime_forms` + `overtime_form_items`
+ * - Strictly excludes unlocked (`Mới tạo` / `Đã lưu`) and soft-deleted forms/items (`deleted_at != null`)
+ * - Sums multiple shifts/turns for the same employee on the same day within the same form
+ * - When an employee appears on the same day in multiple locked forms (e.g. an earlier form and
+ *   a later multi-day adjustment form), prioritizes the latest form by `updated_at` / `created_at`
+ *   to avoid double-counting revised hours.
+ * - Computes per-member totals, per-day totals, and grand total
+ */
+export function calculateMonthlyOvertimeReport({
+  employees,
+  forms,
+  year,
+  month,
+  departmentFilter = 'ALL',
+  searchQuery = '',
+}: CalculateMonthlyOvertimeParams): OvertimeMonthlyReportResult {
+  const daysInMonth = getDaysInMonth(year, month);
+  const monthPadded = String(month).padStart(2, '0');
+  const monthStartStr = `${year}-${monthPadded}-01`;
+  const monthEndStr = `${year}-${monthPadded}-${String(daysInMonth).padStart(2, '0')}`;
+
+  const rangeReport = aggregateOvertimeByDateRange({
+    employees,
+    forms,
+    startDate: monthStartStr,
+    endDate: monthEndStr,
+    departmentFilter,
+    searchQuery,
+  });
+
+  const dailyTotals: Record<number, number> = {};
+  for (let d = 1; d <= daysInMonth; d += 1) {
+    const isoDate = `${year}-${monthPadded}-${String(d).padStart(2, '0')}`;
+    dailyTotals[d] = rangeReport.dailyTotals[isoDate] || 0;
+  }
+
+  const rows: OvertimeMonthlyMemberRow[] = rangeReport.rows.map((r) => {
+    const dailyHours: Record<number, number> = {};
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const isoDate = `${year}-${monthPadded}-${String(d).padStart(2, '0')}`;
+      const val = r.dailyHours[isoDate];
+      if (typeof val === 'number' && val > 0) {
+        dailyHours[d] = val;
+      }
+    }
+    return {
+      stt: r.stt,
+      employeeId: r.employeeId,
+      employeeCode: r.employeeCode,
+      fullName: r.fullName,
+      department: r.department,
+      totalHours: r.totalHours,
+      dailyHours,
+    };
+  });
+
+  return {
     year,
     month,
     daysInMonth,
     rows,
     dailyTotals,
-    grandTotalHours,
-    activeMemberCount,
+    grandTotalHours: rangeReport.grandTotalHours,
+    activeMemberCount: rangeReport.activeMemberCount,
   };
 }

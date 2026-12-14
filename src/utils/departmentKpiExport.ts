@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { Employee } from '../types/hr';
 import {
   formatKpiNumberVN,
+  getPeriodDateRange,
   KpiPeriodMode,
   WorkHoursAllocationResult,
   WorkHoursBreakdownRow,
@@ -9,6 +10,7 @@ import {
 } from './departmentKpiLogic';
 import { OvertimeFormWithItems } from './overtimeFormsService';
 import {
+  calculateDateRangeOvertimeReport,
   calculateMonthlyOvertimeReport,
   formatOvertimeHoursVN,
   OvertimeMonthlyReportResult,
@@ -1177,9 +1179,9 @@ export async function buildDepartmentKpiWorkbook(
   });
 
   // =========================================================================
-  // SHEET 3: Chi tiết giờ tăng ca (Lấy từ Báo cáo giờ tăng ca)
+  // SHEET 3: 연장근무 시간 상세 내역 (Đồng bộ theo đúng kỳ báo cáo đang chọn)
   // =========================================================================
-  appendOvertimeDetailSheet(workbook, params, landscapeA4PageSetup);
+  appendOvertimeDetailSheet(workbook, params, landscapeA4PageSetup, periodTitle);
 
   return workbook;
 }
@@ -1259,10 +1261,28 @@ function isWeekendDayInMonth(year: number, month: number, day: number): boolean 
   return dow === 0 || dow === 6;
 }
 
+function isWeekendIsoDate(isoDate: string): boolean {
+  const parsed = parseIsoDateParts(isoDate);
+  if (!parsed) return false;
+  const dow = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day)).getUTCDay();
+  return dow === 0 || dow === 6;
+}
+
+const WEEKDAY_VN_LABELS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'] as const;
+
+function formatWeeklyColumnHeader(isoDate: string): string {
+  const parsed = parseIsoDateParts(isoDate);
+  if (!parsed) return isoDate;
+  const dow = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day)).getUTCDay();
+  const weekday = WEEKDAY_VN_LABELS[dow] ?? '';
+  return `${weekday}\n${formatIsoToDDMM(isoDate)}`;
+}
+
 function appendOvertimeDetailSheet(
   workbook: ExcelJS.Workbook,
   params: DepartmentKpiExportParams,
-  landscapeA4PageSetup: Partial<ExcelJS.PageSetup>
+  landscapeA4PageSetup: Partial<ExcelJS.PageSetup>,
+  periodTitle?: string
 ): void {
   const { periodMode, departmentFilter, allocation } = params;
   const resolvedEmployees =
@@ -1272,12 +1292,13 @@ function appendOvertimeDetailSheet(
   const forms = params.overtimeForms ?? [];
 
   const isAnnualSummary = periodMode === 'year' && !params.overtimeReport;
+  const isWeeklyPeriod = periodMode === 'week' && !params.overtimeReport;
   const { year: targetYear, month: targetMonth } =
     resolveOvertimeSheetTargetMonth(params);
 
   interface OvertimeMatrixColumn {
     header: string | number;
-    key: number;
+    key: string | number;
     isWeekend: boolean;
   }
 
@@ -1287,12 +1308,12 @@ function appendOvertimeDetailSheet(
     fullName: string;
     department: string;
     totalHours: number;
-    values: Record<number, number>;
+    values: Record<string | number, number>;
   }
 
   let columns: OvertimeMatrixColumn[] = [];
   let matrixRows: OvertimeMatrixRow[] = [];
-  let colTotals: Record<number, number> = {};
+  let colTotals: Record<string | number, number> = {};
   let grandTotalHours = 0;
   let activeMemberCount = 0;
   let periodBadgeText = '';
@@ -1300,7 +1321,7 @@ function appendOvertimeDetailSheet(
 
   if (isAnnualSummary) {
     const year = resolvePeriodParts(params).year;
-    titleSuffix = `NĂM ${year}`;
+    titleSuffix = periodTitle || `NĂM ${year}`;
     periodBadgeText = `Năm ${year}`;
     columns = Array.from({ length: 12 }, (_, idx) => ({
       header: `T${idx + 1}`,
@@ -1349,6 +1370,40 @@ function appendOvertimeDetailSheet(
       if (row.totalHours > 0) activeMemberCount += 1;
       return { ...row, stt: idx + 1 };
     });
+  } else if (isWeeklyPeriod) {
+    const { year, week } = resolvePeriodParts(params);
+    const fallbackRange = getPeriodDateRange('week', year, week);
+    const startDate = allocation.startDate || fallbackRange.startDate;
+    const endDate = allocation.endDate || fallbackRange.endDate;
+
+    const rangeReport = calculateDateRangeOvertimeReport({
+      employees: resolvedEmployees,
+      forms,
+      startDate,
+      endDate,
+      departmentFilter,
+    });
+
+    titleSuffix = periodTitle || buildPeriodTitle(params);
+    periodBadgeText = `${formatIsoToDDMMYYYY(rangeReport.startDate)} → ${formatIsoToDDMMYYYY(
+      rangeReport.endDate
+    )}`;
+    columns = rangeReport.dates.map((isoDate) => ({
+      header: formatWeeklyColumnHeader(isoDate),
+      key: isoDate,
+      isWeekend: isWeekendIsoDate(isoDate),
+    }));
+    matrixRows = rangeReport.rows.map((r) => ({
+      stt: r.stt,
+      employeeCode: r.employeeCode,
+      fullName: r.fullName,
+      department: r.department,
+      totalHours: roundTo(r.totalHours, 2),
+      values: r.dailyHours,
+    }));
+    colTotals = rangeReport.dailyTotals;
+    grandTotalHours = roundTo(rangeReport.grandTotalHours, 2);
+    activeMemberCount = rangeReport.activeMemberCount;
   } else {
     const report: OvertimeMonthlyReportResult =
       params.overtimeReport ??
@@ -1361,7 +1416,10 @@ function appendOvertimeDetailSheet(
       });
 
     const monthStr = String(report.month).padStart(2, '0');
-    titleSuffix = `THÁNG ${monthStr}/${report.year}`;
+    titleSuffix =
+      !params.overtimeReport && periodMode === 'month' && periodTitle
+        ? periodTitle
+        : `THÁNG ${monthStr}/${report.year}`;
     periodBadgeText = `Tháng ${monthStr}/${report.year}`;
     columns = Array.from({ length: report.daysInMonth }, (_, idx) => {
       const day = idx + 1;
@@ -1480,6 +1538,7 @@ function appendOvertimeDetailSheet(
     cell.alignment = {
       horizontal: 'center',
       vertical: 'middle',
+      wrapText: true,
     };
     cell.border = THIN_BORDER;
   });
@@ -1655,8 +1714,9 @@ function appendOvertimeDetailSheet(
   otSheet.getColumn(3).width = 25;
   otSheet.getColumn(4).width = 26;
   otSheet.getColumn(5).width = 10;
+  const periodColWidth = isAnnualSummary ? 7.5 : isWeeklyPeriod ? 9.5 : 6.2;
   for (let i = 0; i < columns.length; i += 1) {
-    otSheet.getColumn(6 + i).width = isAnnualSummary ? 7.5 : 6.2;
+    otSheet.getColumn(6 + i).width = periodColWidth;
   }
 }
 

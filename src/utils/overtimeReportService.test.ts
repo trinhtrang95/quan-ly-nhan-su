@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { Employee } from '../types/hr';
 import { OvertimeFormWithItems } from './overtimeFormsService';
 import {
+  calculateDateRangeOvertimeReport,
   calculateMonthlyOvertimeReport,
+  enumerateOvertimeIsoDates,
   formatOvertimeHoursVN,
   getDaysInMonth,
 } from './overtimeReportService';
@@ -538,5 +540,135 @@ test('overtimeReportService pure logic', async (t) => {
     assert.equal(formatOvertimeHoursVN(4), '4');
     assert.equal(formatOvertimeHoursVN(3.5), '3,5');
     assert.equal(formatOvertimeHoursVN(12.25), '12,25');
+  });
+
+  await t.test('aggregates cross-month date range cleanly via calculateDateRangeOvertimeReport', () => {
+    const dates = enumerateOvertimeIsoDates('2026-11-28', '2026-12-04');
+    assert.deepEqual(dates, [
+      '2026-11-28',
+      '2026-11-29',
+      '2026-11-30',
+      '2026-12-01',
+      '2026-12-02',
+      '2026-12-03',
+      '2026-12-04',
+    ]);
+
+    const crossMonthForms: OvertimeFormWithItems[] = [
+      {
+        id: 'f-nov-30',
+        form_code: 'TC-20261130',
+        department: 'ALL',
+        overtime_date: '2026-11-30',
+        overtime_dates: ['2026-11-30'],
+        total_blocks: 1,
+        total_participants: 1,
+        total_hours: 3,
+        status: 'Đã chốt',
+        is_locked: true,
+        created_at: '2026-11-30T10:00:00Z',
+        deleted_at: null,
+        items: [
+          {
+            id: 'cm-1',
+            form_id: 'f-nov-30',
+            overtime_date: '2026-11-30',
+            block_order: 1,
+            item_order: 1,
+            employee_id: 'emp-1',
+            employee_code: '13010601',
+            employee_name: 'Đoàn Văn Chiến',
+            reason_vi: 'OT Nov',
+            reason_kr: '',
+            start_time: '17:00',
+            end_time: '20:00',
+            total_hours: 3,
+            deleted_at: null,
+          },
+        ],
+      },
+      {
+        id: 'f-dec-02',
+        form_code: 'TC-20261202',
+        department: 'ALL',
+        overtime_date: '2026-12-02',
+        overtime_dates: ['2026-12-02'],
+        total_blocks: 1,
+        total_participants: 1,
+        total_hours: 4.5,
+        status: 'Đã chốt',
+        is_locked: true,
+        created_at: '2026-12-02T10:00:00Z',
+        deleted_at: null,
+        items: [
+          {
+            id: 'cm-2',
+            form_id: 'f-dec-02',
+            overtime_date: '2026-12-02',
+            block_order: 1,
+            item_order: 1,
+            employee_id: 'emp-1',
+            employee_code: '13010601',
+            employee_name: 'Đoàn Văn Chiến',
+            reason_vi: 'OT Dec',
+            reason_kr: '',
+            start_time: '17:00',
+            end_time: '21:30',
+            total_hours: 4.5,
+            deleted_at: null,
+          },
+        ],
+      },
+      {
+        id: 'f-out-of-range',
+        form_code: 'TC-20261205',
+        department: 'ALL',
+        overtime_date: '2026-12-05',
+        overtime_dates: ['2026-12-05'],
+        total_blocks: 1,
+        total_participants: 1,
+        total_hours: 8,
+        status: 'Đã chốt',
+        is_locked: true,
+        created_at: '2026-12-05T10:00:00Z',
+        deleted_at: null,
+        items: [
+          {
+            id: 'cm-3',
+            form_id: 'f-out-of-range',
+            overtime_date: '2026-12-05',
+            block_order: 1,
+            item_order: 1,
+            employee_id: 'emp-1',
+            employee_code: '13010601',
+            employee_name: 'Đoàn Văn Chiến',
+            reason_vi: 'Out of range',
+            reason_kr: '',
+            start_time: '08:00',
+            end_time: '16:00',
+            total_hours: 8,
+            deleted_at: null,
+          },
+        ],
+      },
+    ];
+
+    const report = calculateDateRangeOvertimeReport({
+      employees: SAMPLE_EMPLOYEES,
+      forms: crossMonthForms,
+      startDate: '2026-11-28',
+      endDate: '2026-12-04',
+    });
+
+    assert.equal(report.dates.length, 7);
+    const emp1 = report.rows.find((r) => r.employeeId === 'emp-1')!;
+    assert.equal(emp1.dailyHours['2026-11-30'], 3);
+    assert.equal(emp1.dailyHours['2026-12-02'], 4.5);
+    assert.equal(emp1.dailyHours['2026-12-05'], undefined);
+    assert.equal(emp1.totalHours, 7.5);
+    assert.equal(report.dailyTotals['2026-11-30'], 3);
+    assert.equal(report.dailyTotals['2026-12-02'], 4.5);
+    assert.equal(report.grandTotalHours, 7.5);
+    assert.equal(report.activeMemberCount, 1);
   });
 });
