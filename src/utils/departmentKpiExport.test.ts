@@ -15,6 +15,8 @@ import {
   DEFAULT_WORK_HOURS_THRESHOLDS,
   WorkHoursAllocationResult,
 } from './departmentKpiLogic';
+import { Employee } from '../types/hr';
+import { OvertimeFormWithItems } from './overtimeFormsService';
 
 function makeSampleAllocation(overrides?: Partial<WorkHoursAllocationResult>): WorkHoursAllocationResult {
   return {
@@ -252,10 +254,10 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
     allocation,
   });
 
-  // Exactly 2 worksheets with exact Korean names
+  // Exactly 3 worksheets including Sheet 3 '연장근무 시간 상세 내역'
   assert.deepEqual(
     workbook.worksheets.map((ws) => ws.name),
-    ['KPI 종합', '인원별 상세 내역']
+    ['KPI 종합', '인원별 상세 내역', '연장근무 시간 상세 내역']
   );
 
   // --- Sheet 1: KPI 종합 ---
@@ -423,12 +425,11 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
     '그룹 / Nhóm: Tất cả nhóm  •  기간 / Kỳ: 28/11/2026 → 04/12/2026  •  기준일 / Tính đến hết: 04/12/2026  •  총 인원 / Tổng nhân sự: 4'
   );
   assert.deepEqual(
-    [1, 2, 3, 4, 5, 6, 7, 8, 9].map((c) => s2.getRow(4).getCell(c).value),
+    [1, 2, 3, 4, 5, 6, 7, 8].map((c) => s2.getRow(4).getCell(c).value),
     [
       '사원번호\nMã NV',
       '성명\nHọ tên',
       '그룹 / Nhóm',
-      '직위\nChức vụ',
       '행정\nHành chính',
       'TC 150% (h)',
       'TC 200% (h)',
@@ -437,36 +438,34 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
     ]
   );
 
-  // Sorted descending by Tổng quy đổi (h) within each group
+  // Sorted descending by Tổng quy đổi (h) within each group (no Chức vụ column)
   assert.equal(s2.getRow(5).getCell(1).value, 'NV002');
   assert.equal(s2.getRow(5).getCell(3).value, '유지보수 Bảo trì (ME)');
-  assert.equal(s2.getRow(5).getCell(4).value, '조장 / Trưởng nhóm');
-  assert.equal(s2.getRow(6).getCell(4).value, '사원 / Nhân viên');
-  assert.equal(s2.getRow(6).getCell(9).value, 'Đủ công chuẩn');
+  assert.equal(s2.getRow(6).getCell(8).value, 'Đủ công chuẩn');
+  assert.equal(typeof s2.getRow(5).getCell(4).value, 'number');
+  assert.equal(s2.getRow(5).getCell(4).value, 160);
+  assert.equal(s2.getRow(5).getCell(4).numFmt, '#,##0.0');
   assert.equal(typeof s2.getRow(5).getCell(5).value, 'number');
-  assert.equal(s2.getRow(5).getCell(5).value, 160);
-  assert.equal(s2.getRow(5).getCell(5).numFmt, '#,##0.0');
+  assert.equal(s2.getRow(5).getCell(5).value, 60.8);
   assert.equal(typeof s2.getRow(5).getCell(6).value, 'number');
-  assert.equal(s2.getRow(5).getCell(6).value, 60.8);
-  assert.equal(typeof s2.getRow(5).getCell(7).value, 'number');
-  assert.equal(s2.getRow(5).getCell(7).value, 100);
-  assert.equal(s2.getRow(5).getCell(8).formula, 'E5+F5+G5');
-  assert.equal(s2.getRow(5).getCell(8).result, 320.8);
-  assert.equal(s2.getRow(5).getCell(8).numFmt, '#,##0.0');
-  assert.equal(s2.getRow(5).getCell(8).font?.color?.argb, 'FF004494');
-  assert.equal(s2.getRow(5).getCell(9).value, 'Bù muộn–OT: 4h');
+  assert.equal(s2.getRow(5).getCell(6).value, 100);
+  assert.equal(s2.getRow(5).getCell(7).formula, 'D5+E5+F5');
+  assert.equal(s2.getRow(5).getCell(7).result, 320.8);
+  assert.equal(s2.getRow(5).getCell(7).numFmt, '#,##0.0');
+  assert.equal(s2.getRow(5).getCell(7).font?.color?.argb, 'FF004494');
+  assert.equal(s2.getRow(5).getCell(8).value, 'Bù muộn–OT: 4h');
 
   // Sheet 2 TOTAL row (row 9) uses =SUM(...) formulas & cached numeric results
   assert.equal(s2.getRow(9).getCell(1).value, 'TOTAL');
   assert.equal(s2.getRow(9).getCell(2).value, '4 nhân sự');
+  assert.equal(s2.getRow(9).getCell(4).formula, 'SUM(D5:D8)');
+  assert.equal(s2.getRow(9).getCell(4).result, 1564.5);
   assert.equal(s2.getRow(9).getCell(5).formula, 'SUM(E5:E8)');
-  assert.equal(s2.getRow(9).getCell(5).result, 1564.5);
+  assert.equal(s2.getRow(9).getCell(5).result, 352.5);
   assert.equal(s2.getRow(9).getCell(6).formula, 'SUM(F5:F8)');
-  assert.equal(s2.getRow(9).getCell(6).result, 352.5);
+  assert.equal(s2.getRow(9).getCell(6).result, 300);
   assert.equal(s2.getRow(9).getCell(7).formula, 'SUM(G5:G8)');
-  assert.equal(s2.getRow(9).getCell(7).result, 300);
-  assert.equal(s2.getRow(9).getCell(8).formula, 'SUM(H5:H8)');
-  assert.equal(s2.getRow(9).getCell(8).result, 2217);
+  assert.equal(s2.getRow(9).getCell(7).result, 2217);
 
   // Verify solid black 4-side borders on every cell of Part A, Part B, and Sheet 2
   const assertSolidBlackBorders = (
@@ -491,7 +490,7 @@ test('buildDepartmentKpiWorkbook stores bilingual Korean-Vietnamese layout, genu
   };
   assertSolidBlackBorders(s1, 5, 9, 4);
   assertSolidBlackBorders(s1, 12, 15, 9);
-  assertSolidBlackBorders(s2, 4, 9, 9);
+  assertSolidBlackBorders(s2, 4, 9, 8);
 
   // Round-trip XLSX buffer
   const buffer = await workbook.xlsx.writeBuffer();
@@ -676,7 +675,7 @@ test('mapDepartmentExportDisplayName and sortDepartmentsForExport map bilingual 
     '종합 관리 Quản lý chung',
   ]);
   assert.equal(s2.getColumn(3).width, 26);
-  assert.equal(s2.getColumn(4).width, 24);
+  assert.equal(s2.getColumn(8).width, 36);
 });
 
 test('mapDepartmentShortBilingualName and mapPositionExportDisplayName map all standard labels cleanly', () => {
@@ -697,4 +696,283 @@ test('mapDepartmentShortBilingualName and mapPositionExportDisplayName map all s
   assert.equal(mapPositionExportDisplayName('Phó phòng'), '부팀장 / Phó phòng');
   assert.equal(mapPositionExportDisplayName('Trưởng phòng'), '팀장 / Trưởng phòng');
   assert.equal(mapPositionExportDisplayName('Kỹ thuật viên'), 'Kỹ thuật viên');
+});
+
+test('Sheet 3 (Chi tiết giờ tăng ca) matches Báo cáo giờ tăng ca monthly matrix, formulas, and filtering', async () => {
+  const allocation = makeSampleAllocation();
+  const sampleEmployees: Employee[] = [
+    {
+      id: 'emp-1',
+      employeeCode: '13091801',
+      fullName: 'Nguyễn Đức Hướng',
+      dob: '1990-01-01',
+      gender: 'Nam',
+      cccd: '001',
+      phone: '0900000001',
+      address: 'HN',
+      department: 'Bảo trì',
+      position: 'Trưởng nhóm',
+      joinDate: '2020-01-01',
+      standardAnnualLeave: 12,
+      status: 'Đang làm việc',
+      avatarUrl: '',
+    },
+    {
+      id: 'emp-2',
+      employeeCode: '16053001',
+      fullName: 'Nguyễn Quốc Cường',
+      dob: '1992-01-01',
+      gender: 'Nam',
+      cccd: '002',
+      phone: '0900000002',
+      address: 'HN',
+      department: 'JIG/AUTO 2',
+      position: 'Trưởng nhóm',
+      joinDate: '2020-01-01',
+      standardAnnualLeave: 12,
+      status: 'Đang làm việc',
+      avatarUrl: '',
+    },
+    {
+      id: 'emp-3',
+      employeeCode: '15051101',
+      fullName: 'Nguyễn Viết Trường',
+      dob: '1988-01-01',
+      gender: 'Nam',
+      cccd: '003',
+      phone: '0900000003',
+      address: 'HN',
+      department: 'Quản lý chung',
+      position: 'Trưởng phòng',
+      joinDate: '2020-01-01',
+      standardAnnualLeave: 12,
+      status: 'Đang làm việc',
+      avatarUrl: '',
+    },
+  ];
+
+  const sampleForms: OvertimeFormWithItems[] = [
+    {
+      id: 'f-dec-01',
+      form_code: 'TC-20261201',
+      department: 'Bộ phận Kỹ thuật',
+      overtime_date: '2026-12-01',
+      overtime_dates: ['2026-12-01'],
+      total_blocks: 1,
+      total_participants: 2,
+      total_hours: 6,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-12-01T10:00:00Z',
+      updated_at: '2026-12-01T11:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'i-1',
+          form_id: 'f-dec-01',
+          overtime_date: '2026-12-01',
+          block_order: 1,
+          item_order: 1,
+          employee_id: 'emp-1',
+          employee_code: '13091801',
+          employee_name: 'Nguyễn Đức Hướng',
+          reason_vi: 'Bảo trì máy',
+          reason_kr: '설비 유지보수',
+          start_time: '17:00',
+          end_time: '19:30',
+          total_hours: 2.5,
+          deleted_at: null,
+        },
+        {
+          id: 'i-2',
+          form_id: 'f-dec-01',
+          overtime_date: '2026-12-01',
+          block_order: 1,
+          item_order: 2,
+          employee_id: 'emp-2',
+          employee_code: '16053001',
+          employee_name: 'Nguyễn Quốc Cường',
+          reason_vi: 'Hỗ trợ JIG',
+          reason_kr: 'JIG 지원',
+          start_time: '17:00',
+          end_time: '20:30',
+          total_hours: 3.5,
+          deleted_at: null,
+        },
+      ],
+    },
+    {
+      id: 'f-dec-06',
+      form_code: 'TC-20261206',
+      department: 'Bộ phận Kỹ thuật',
+      overtime_date: '2026-12-06',
+      overtime_dates: ['2026-12-06'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 10,
+      status: 'Đã chốt',
+      is_locked: true,
+      created_at: '2026-12-06T08:00:00Z',
+      updated_at: '2026-12-06T09:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'i-3',
+          form_id: 'f-dec-06',
+          overtime_date: '2026-12-06',
+          block_order: 1,
+          item_order: 1,
+          employee_id: 'emp-1',
+          employee_code: '13091801',
+          employee_name: 'Nguyễn Đức Hướng',
+          reason_vi: 'Chủ nhật',
+          reason_kr: '특근',
+          start_time: '08:00',
+          end_time: '18:00',
+          total_hours: 10,
+          deleted_at: null,
+        },
+      ],
+    },
+    // Unlocked form must be excluded just like Báo cáo giờ tăng ca
+    {
+      id: 'f-unlocked',
+      form_code: 'TC-20261207',
+      department: 'Bộ phận Kỹ thuật',
+      overtime_date: '2026-12-07',
+      overtime_dates: ['2026-12-07'],
+      total_blocks: 1,
+      total_participants: 1,
+      total_hours: 4,
+      status: 'Đã lưu',
+      is_locked: false,
+      created_at: '2026-12-07T08:00:00Z',
+      updated_at: '2026-12-07T08:00:00Z',
+      deleted_at: null,
+      items: [
+        {
+          id: 'i-4',
+          form_id: 'f-unlocked',
+          overtime_date: '2026-12-07',
+          block_order: 1,
+          item_order: 1,
+          employee_id: 'emp-3',
+          employee_code: '15051101',
+          employee_name: 'Nguyễn Viết Trường',
+          reason_vi: 'Chưa chốt',
+          reason_kr: '',
+          start_time: '17:00',
+          end_time: '21:00',
+          total_hours: 4,
+          deleted_at: null,
+        },
+      ],
+    },
+  ];
+
+  // 1) Week mode ending in Dec 2026 -> resolves Month 12/2026 with 31 day columns (cols F..AJ = 36 cols total)
+  const wbWeek = await buildDepartmentKpiWorkbook({
+    periodMode: 'week',
+    periodLabel: 'Tuần 49 (05/12 – 11/12)',
+    selectedYear: 2026,
+    selectedWeek: 49,
+    departmentFilter: 'ALL',
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    allocation: {
+      ...allocation,
+      startDate: '2026-12-05',
+      endDate: '2026-12-11',
+      effectiveAdminEndDate: '2026-12-11',
+    },
+    employees: sampleEmployees,
+    overtimeForms: sampleForms,
+  });
+
+  const s3 = wbWeek.getWorksheet('연장근무 시간 상세 내역')!;
+  assert.ok(s3, 'Sheet 3 연장근무 시간 상세 내역 must exist');
+  assert.equal(s3.views[0]?.state, 'frozen');
+  assert.equal((s3.views[0] as ExcelJS.WorksheetViewFrozen).xSplit, 5);
+  assert.equal((s3.views[0] as ExcelJS.WorksheetViewFrozen).ySplit, 4);
+  assert.ok(s3.autoFilter, 'AutoFilter must be enabled on 연장근무 시간 상세 내역');
+  assert.equal(s3.getColumn(4).width, 26);
+
+  assert.equal(
+    s3.getCell(1, 1).value,
+    '연장근무 시간 상세 내역 / CHI TIẾT GIỜ TĂNG CA (THÁNG 12/2026)'
+  );
+  assert.equal(s3.getRow(4).getCell(1).value, 'STT');
+  assert.equal(s3.getRow(4).getCell(5).value, '합계\nTổng');
+  assert.equal(s3.getRow(4).getCell(6).value, 1); // Day 1
+  assert.equal(s3.getRow(4).getCell(36).value, 31); // Day 31 (AJ)
+
+  // Employee order follows compareEmployeesByDefaultPriority and Nhóm uses bilingual Korean-Vietnamese names
+  assert.equal(s3.getRow(5).getCell(2).value, '15051101');
+  assert.equal(s3.getRow(5).getCell(4).value, '종합 관리 Quản lý chung');
+  assert.equal(s3.getRow(5).getCell(5).formula, 'SUM(F5:AJ5)');
+  assert.equal(s3.getRow(5).getCell(5).result, 0); // Unlocked form excluded
+  assert.equal(s3.getRow(5).getCell(5).numFmt, '[=0]"—";General');
+
+  assert.equal(s3.getRow(6).getCell(2).value, '16053001');
+  assert.equal(s3.getRow(6).getCell(4).value, 'JIG/AUTO 2');
+  assert.equal(s3.getRow(6).getCell(5).formula, 'SUM(F6:AJ6)');
+  assert.equal(s3.getRow(6).getCell(5).result, 3.5);
+  assert.equal(s3.getRow(6).getCell(6).value, 3.5); // Day 1
+  assert.equal(s3.getRow(6).getCell(6).numFmt, 'General');
+
+  assert.equal(s3.getRow(7).getCell(2).value, '13091801');
+  assert.equal(s3.getRow(7).getCell(4).value, '유지보수 Bảo trì (ME)');
+  assert.equal(s3.getRow(7).getCell(5).formula, 'SUM(F7:AJ7)');
+  assert.equal(s3.getRow(7).getCell(5).result, 12.5);
+  assert.equal(s3.getRow(7).getCell(6).value, 2.5); // Day 1
+  assert.equal(s3.getRow(7).getCell(11).value, 10); // Day 6
+
+  // Footer TỔNG CỘNG (GIỜ) at row 8
+  assert.equal(s3.getRow(8).getCell(1).value, '합계 (시간) / TỔNG CỘNG (GIỜ)');
+  assert.equal(s3.getRow(8).getCell(5).formula, 'SUM(E5:E7)');
+  assert.equal(s3.getRow(8).getCell(5).result, 16);
+  assert.equal(s3.getRow(8).getCell(6).formula, 'SUM(F5:F7)');
+  assert.equal(s3.getRow(8).getCell(6).result, 6); // Day 1 total = 2.5 + 3.5
+  assert.equal(s3.getRow(8).getCell(11).formula, 'SUM(K5:K7)');
+  assert.equal(s3.getRow(8).getCell(11).result, 10); // Day 6 total = 10
+
+  // 2) Department filter applies to Sheet 3 as well
+  const wbFiltered = await buildDepartmentKpiWorkbook({
+    periodMode: 'month',
+    periodLabel: 'Tháng 12/2026',
+    selectedYear: 2026,
+    selectedMonth: 12,
+    departmentFilter: 'Bảo trì',
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    allocation,
+    employees: sampleEmployees,
+    overtimeForms: sampleForms,
+  });
+  const s3Filtered = wbFiltered.getWorksheet('연장근무 시간 상세 내역')!;
+  assert.equal(s3Filtered.getRow(5).getCell(2).value, '13091801');
+  assert.equal(s3Filtered.getRow(5).getCell(4).value, '유지보수 Bảo trì (ME)');
+  assert.equal(s3Filtered.getRow(6).getCell(1).value, '합계 (시간) / TỔNG CỘNG (GIỜ)');
+  assert.equal(s3Filtered.getRow(6).getCell(5).result, 12.5);
+
+  // 3) Year mode renders 12 monthly columns T1..T12
+  const wbYear = await buildDepartmentKpiWorkbook({
+    periodMode: 'year',
+    periodLabel: 'Năm 2026',
+    selectedYear: 2026,
+    departmentFilter: 'ALL',
+    thresholds: DEFAULT_WORK_HOURS_THRESHOLDS,
+    allocation,
+    employees: sampleEmployees,
+    overtimeForms: sampleForms,
+  });
+  const s3Year = wbYear.getWorksheet('연장근무 시간 상세 내역')!;
+  assert.equal(
+    s3Year.getCell(1, 1).value,
+    '연장근무 시간 상세 내역 / CHI TIẾT GIỜ TĂNG CA (NĂM 2026)'
+  );
+  assert.equal(s3Year.getRow(4).getCell(6).value, 'T1');
+  assert.equal(s3Year.getRow(4).getCell(17).value, 'T12');
+  assert.equal(s3Year.getRow(8).getCell(5).formula, 'SUM(E5:E7)');
+  assert.equal(s3Year.getRow(8).getCell(5).result, 16);
+  assert.equal(s3Year.getRow(8).getCell(17).formula, 'SUM(Q5:Q7)');
+  assert.equal(s3Year.getRow(8).getCell(17).result, 16);
 });

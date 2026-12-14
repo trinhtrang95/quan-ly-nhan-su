@@ -389,6 +389,8 @@ export const DepartmentKpiView: React.FC<DepartmentKpiViewProps> = ({
         departmentFilter,
         thresholds: allocation.activeThresholds,
         allocation,
+        employees,
+        overtimeForms,
       });
       onShowToast?.(`Đã xuất tệp Excel KPI Bộ phận (${periodLabel}).`);
     } catch (error) {

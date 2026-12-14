@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { Employee } from '../types/hr';
 import {
   formatKpiNumberVN,
   KpiPeriodMode,
@@ -6,6 +7,13 @@ import {
   WorkHoursBreakdownRow,
   WorkHoursThresholds,
 } from './departmentKpiLogic';
+import { OvertimeFormWithItems } from './overtimeFormsService';
+import {
+  calculateMonthlyOvertimeReport,
+  formatOvertimeHoursVN,
+  OvertimeMonthlyReportResult,
+  parseIsoDateParts,
+} from './overtimeReportService';
 
 export interface DepartmentKpiExportParams {
   periodMode: KpiPeriodMode;
@@ -16,6 +24,9 @@ export interface DepartmentKpiExportParams {
   departmentFilter: string;
   thresholds: WorkHoursThresholds;
   allocation: WorkHoursAllocationResult;
+  employees?: Employee[];
+  overtimeForms?: OvertimeFormWithItems[];
+  overtimeReport?: OvertimeMonthlyReportResult;
   chartPngBase64?: string;
 }
 
@@ -975,9 +986,9 @@ export async function buildDepartmentKpiWorkbook(
   }
 
   // =========================================================================
-  // SHEET 2: 인원별 상세 내역 (Bố cục chuẩn 9 cột chi tiết từng nhân sự)
+  // SHEET 2: 인원별 상세 내역 (Bố cục chuẩn 8 cột chi tiết từng nhân sự)
   // =========================================================================
-  const empColCount = 9;
+  const empColCount = 8;
   const empHeaderRowNumber = 4;
   const empSheet = workbook.addWorksheet('인원별 상세 내역', {
     views: [{ state: 'frozen', ySplit: empHeaderRowNumber, showGridLines: true }],
@@ -1004,7 +1015,6 @@ export async function buildDepartmentKpiWorkbook(
     '사원번호\nMã NV',
     '성명\nHọ tên',
     '그룹 / Nhóm',
-    '직위\nChức vụ',
     '행정\nHành chính',
     'TC 150% (h)',
     'TC 200% (h)',
@@ -1061,17 +1071,16 @@ export async function buildDepartmentKpiWorkbook(
       row.getCell(1).value = emp.employeeCode;
       row.getCell(2).value = emp.fullName;
       row.getCell(3).value = mapDepartmentShortBilingualName(emp.department || dept.label);
-      row.getCell(4).value = mapPositionExportDisplayName(emp.position);
-      row.getCell(5).value = adminVal;
-      row.getCell(6).value = ot150Val;
-      row.getCell(7).value = ot200Val;
-      row.getCell(8).value = {
-        formula: `E${r}+F${r}+G${r}`,
+      row.getCell(4).value = adminVal;
+      row.getCell(5).value = ot150Val;
+      row.getCell(6).value = ot200Val;
+      row.getCell(7).value = {
+        formula: `D${r}+E${r}+F${r}`,
         result: totalVal,
       };
-      row.getCell(9).value = noteText;
+      row.getCell(8).value = noteText;
 
-      [5, 6, 7, 8].forEach((c) => {
+      [4, 5, 6, 7].forEach((c) => {
         row.getCell(c).numFmt = HOURS_NUM_FMT;
       });
 
@@ -1082,18 +1091,18 @@ export async function buildDepartmentKpiWorkbook(
           cell.fill = ZEBRA_FILL;
         }
         cell.alignment = {
-          horizontal: col === 1 ? 'center' : col <= 4 || col === 9 ? 'left' : 'right',
+          horizontal: col === 1 ? 'center' : col <= 3 || col === 8 ? 'left' : 'right',
           vertical: 'middle',
         };
         cell.font = {
           name: 'Arial',
           size: 9.5,
-          bold: col === 8,
+          bold: col === 7,
           color: {
             argb:
-              col === 8
+              col === 7
                 ? BRAND_NAVY_ARGB
-                : col === 9 && !emp.detailSummary
+                : col === 8 && !emp.detailSummary
                   ? TEXT_MUTED_ARGB
                   : TEXT_DARK_ARGB,
           },
@@ -1118,33 +1127,32 @@ export async function buildDepartmentKpiWorkbook(
   empTotalRow.getCell(1).value = 'TOTAL';
   empTotalRow.getCell(2).value = `${empCount} nhân sự`;
   empTotalRow.getCell(3).value = '';
-  empTotalRow.getCell(4).value = '';
   if (empCount > 0) {
+    empTotalRow.getCell(4).value = {
+      formula: `SUM(D${empStartRow}:D${empEndRow})`,
+      result: roundTo(empAdminSum, 1),
+    };
     empTotalRow.getCell(5).value = {
       formula: `SUM(E${empStartRow}:E${empEndRow})`,
-      result: roundTo(empAdminSum, 1),
+      result: roundTo(empOt150Sum, 1),
     };
     empTotalRow.getCell(6).value = {
       formula: `SUM(F${empStartRow}:F${empEndRow})`,
-      result: roundTo(empOt150Sum, 1),
+      result: roundTo(empOt200Sum, 1),
     };
     empTotalRow.getCell(7).value = {
       formula: `SUM(G${empStartRow}:G${empEndRow})`,
-      result: roundTo(empOt200Sum, 1),
-    };
-    empTotalRow.getCell(8).value = {
-      formula: `SUM(H${empStartRow}:H${empEndRow})`,
       result: roundTo(empTotalSum, 1),
     };
   } else {
+    empTotalRow.getCell(4).value = 0;
     empTotalRow.getCell(5).value = 0;
     empTotalRow.getCell(6).value = 0;
     empTotalRow.getCell(7).value = 0;
-    empTotalRow.getCell(8).value = 0;
   }
-  empTotalRow.getCell(9).value = '';
+  empTotalRow.getCell(8).value = '';
 
-  [5, 6, 7, 8].forEach((c) => {
+  [4, 5, 6, 7].forEach((c) => {
     empTotalRow.getCell(c).numFmt = HOURS_NUM_FMT;
   });
 
@@ -1153,7 +1161,7 @@ export async function buildDepartmentKpiWorkbook(
     cell.fill = TOTAL_FILL;
     cell.border = THIN_BORDER;
     cell.alignment = {
-      horizontal: col === 1 ? 'center' : col <= 4 || col === 9 ? 'left' : 'right',
+      horizontal: col === 1 ? 'center' : col <= 3 || col === 8 ? 'left' : 'right',
       vertical: 'middle',
     };
     cell.font = {
@@ -1164,11 +1172,492 @@ export async function buildDepartmentKpiWorkbook(
     };
   }
 
-  [14, 26, 26, 24, 16, 15, 15, 20, 36].forEach((w, idx) => {
+  [14, 26, 26, 16, 15, 15, 20, 36].forEach((w, idx) => {
     empSheet.getColumn(idx + 1).width = w;
   });
 
+  // =========================================================================
+  // SHEET 3: Chi tiết giờ tăng ca (Lấy từ Báo cáo giờ tăng ca)
+  // =========================================================================
+  appendOvertimeDetailSheet(workbook, params, landscapeA4PageSetup);
+
   return workbook;
+}
+
+function colNumberToExcelLetter(colNumber: number): string {
+  let n = colNumber;
+  let result = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    result = String.fromCharCode(65 + rem) + result;
+    n = Math.floor((n - 1) / 26);
+  }
+  return result || 'A';
+}
+
+function resolveOvertimeSheetTargetMonth(params: DepartmentKpiExportParams): {
+  year: number;
+  month: number;
+} {
+  if (params.overtimeReport) {
+    return {
+      year: params.overtimeReport.year,
+      month: params.overtimeReport.month,
+    };
+  }
+  if (params.periodMode === 'month') {
+    const { year, month } = resolvePeriodParts(params);
+    return { year, month };
+  }
+  if (params.periodMode === 'week') {
+    const candidateIso =
+      params.allocation.effectiveAdminEndDate ||
+      params.allocation.endDate ||
+      params.allocation.startDate;
+    const parsed = parseIsoDateParts(candidateIso);
+    if (parsed) {
+      return { year: parsed.year, month: parsed.month };
+    }
+  }
+  const { year, month } = resolvePeriodParts(params);
+  return { year, month };
+}
+
+function buildFallbackEmployeesFromAllocation(
+  allocation: WorkHoursAllocationResult
+): Employee[] {
+  const seen = new Set<string>();
+  const out: Employee[] = [];
+  for (const dept of allocation.byDepartment || []) {
+    for (const emp of dept.employees || []) {
+      const key = emp.employeeId || emp.employeeCode;
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        id: emp.employeeId || key,
+        employeeCode: emp.employeeCode || '',
+        fullName: emp.fullName || '',
+        dob: '',
+        gender: 'Nam',
+        cccd: '',
+        phone: '',
+        address: '',
+        department: emp.department || dept.label,
+        position: emp.position || 'Nhân viên',
+        joinDate: '2020-01-01',
+        standardAnnualLeave: 12,
+        status: 'Đang làm việc',
+        avatarUrl: '',
+      });
+    }
+  }
+  return out;
+}
+
+function isWeekendDayInMonth(year: number, month: number, day: number): boolean {
+  const dow = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return dow === 0 || dow === 6;
+}
+
+function appendOvertimeDetailSheet(
+  workbook: ExcelJS.Workbook,
+  params: DepartmentKpiExportParams,
+  landscapeA4PageSetup: Partial<ExcelJS.PageSetup>
+): void {
+  const { periodMode, departmentFilter, allocation } = params;
+  const resolvedEmployees =
+    params.employees && params.employees.length > 0
+      ? params.employees
+      : buildFallbackEmployeesFromAllocation(allocation);
+  const forms = params.overtimeForms ?? [];
+
+  const isAnnualSummary = periodMode === 'year' && !params.overtimeReport;
+  const { year: targetYear, month: targetMonth } =
+    resolveOvertimeSheetTargetMonth(params);
+
+  interface OvertimeMatrixColumn {
+    header: string | number;
+    key: number;
+    isWeekend: boolean;
+  }
+
+  interface OvertimeMatrixRow {
+    stt: number;
+    employeeCode: string;
+    fullName: string;
+    department: string;
+    totalHours: number;
+    values: Record<number, number>;
+  }
+
+  let columns: OvertimeMatrixColumn[] = [];
+  let matrixRows: OvertimeMatrixRow[] = [];
+  let colTotals: Record<number, number> = {};
+  let grandTotalHours = 0;
+  let activeMemberCount = 0;
+  let periodBadgeText = '';
+  let titleSuffix = '';
+
+  if (isAnnualSummary) {
+    const year = resolvePeriodParts(params).year;
+    titleSuffix = `NĂM ${year}`;
+    periodBadgeText = `Năm ${year}`;
+    columns = Array.from({ length: 12 }, (_, idx) => ({
+      header: `T${idx + 1}`,
+      key: idx + 1,
+      isWeekend: false,
+    }));
+
+    const memberMap = new Map<string, OvertimeMatrixRow>();
+    const memberOrder: string[] = [];
+
+    for (let m = 1; m <= 12; m += 1) {
+      const monthly = calculateMonthlyOvertimeReport({
+        employees: resolvedEmployees,
+        forms,
+        year,
+        month: m,
+        departmentFilter,
+      });
+      colTotals[m] = roundTo(monthly.grandTotalHours, 2);
+      grandTotalHours = roundTo(grandTotalHours + monthly.grandTotalHours, 2);
+
+      for (const r of monthly.rows) {
+        const key = r.employeeId || r.employeeCode || r.fullName;
+        let bucket = memberMap.get(key);
+        if (!bucket) {
+          bucket = {
+            stt: memberOrder.length + 1,
+            employeeCode: r.employeeCode,
+            fullName: r.fullName,
+            department: r.department,
+            totalHours: 0,
+            values: {},
+          };
+          memberMap.set(key, bucket);
+          memberOrder.push(key);
+        }
+        if (r.totalHours > 0) {
+          bucket.values[m] = roundTo(r.totalHours, 2);
+          bucket.totalHours = roundTo(bucket.totalHours + r.totalHours, 2);
+        }
+      }
+    }
+
+    matrixRows = memberOrder.map((k, idx) => {
+      const row = memberMap.get(k)!;
+      if (row.totalHours > 0) activeMemberCount += 1;
+      return { ...row, stt: idx + 1 };
+    });
+  } else {
+    const report: OvertimeMonthlyReportResult =
+      params.overtimeReport ??
+      calculateMonthlyOvertimeReport({
+        employees: resolvedEmployees,
+        forms,
+        year: targetYear,
+        month: targetMonth,
+        departmentFilter,
+      });
+
+    const monthStr = String(report.month).padStart(2, '0');
+    titleSuffix = `THÁNG ${monthStr}/${report.year}`;
+    periodBadgeText = `Tháng ${monthStr}/${report.year}`;
+    columns = Array.from({ length: report.daysInMonth }, (_, idx) => {
+      const day = idx + 1;
+      return {
+        header: day,
+        key: day,
+        isWeekend: isWeekendDayInMonth(report.year, report.month, day),
+      };
+    });
+    matrixRows = report.rows.map((r) => ({
+      stt: r.stt,
+      employeeCode: r.employeeCode,
+      fullName: r.fullName,
+      department: r.department,
+      totalHours: roundTo(r.totalHours, 2),
+      values: r.dailyHours,
+    }));
+    colTotals = report.dailyTotals;
+    grandTotalHours = roundTo(report.grandTotalHours, 2);
+    activeMemberCount = report.activeMemberCount;
+  }
+
+  const totalCols = 5 + columns.length;
+  const lastColLetter = colNumberToExcelLetter(totalCols);
+  const otHeaderRowNumber = 4;
+
+  const otSheet = workbook.addWorksheet('연장근무 시간 상세 내역', {
+    views: [
+      {
+        state: 'frozen',
+        xSplit: 5,
+        ySplit: otHeaderRowNumber,
+        showGridLines: true,
+      },
+    ],
+    pageSetup: landscapeA4PageSetup,
+  });
+
+  // Row 1: Title
+  otSheet.mergeCells(1, 1, 1, totalCols);
+  const otTitle = otSheet.getCell(1, 1);
+  otTitle.value = `연장근무 시간 상세 내역 / CHI TIẾT GIỜ TĂNG CA (${titleSuffix})`;
+  otTitle.font = {
+    name: 'Arial',
+    size: 14,
+    bold: true,
+    color: { argb: BRAND_NAVY_ARGB },
+  };
+  otTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+  otSheet.getRow(1).height = 30;
+
+  // Row 2: Subtitle
+  const groupText =
+    departmentFilter === 'ALL' ? 'Tất cả nhóm' : departmentFilter;
+  otSheet.mergeCells(2, 1, 2, totalCols);
+  const otSub = otSheet.getCell(2, 1);
+  otSub.value = `그룹 / Nhóm: ${groupText}  •  기간 / Kỳ: ${periodBadgeText}  •  잔업 인원 / Có tăng ca: ${activeMemberCount}/${matrixRows.length} người  •  총 잔업 시간 / Tổng giờ tăng ca: ${formatOvertimeHoursVN(grandTotalHours, true)} giờ`;
+  otSub.font = {
+    name: 'Arial',
+    size: 10,
+    italic: true,
+    color: { argb: TEXT_MUTED_ARGB },
+  };
+  otSub.alignment = { horizontal: 'center', vertical: 'middle' };
+  otSheet.getRow(2).height = 22;
+
+  otSheet.getRow(3).height = 8;
+
+  // Row 4: Header
+  const baseHeaders = [
+    'STT',
+    '사원번호\nMã NV',
+    '성명\nHọ tên',
+    '그룹 / Nhóm',
+    '합계\nTổng',
+  ];
+  const otHeaderRow = otSheet.getRow(otHeaderRowNumber);
+  otHeaderRow.height = 34;
+
+  baseHeaders.forEach((headerText, idx) => {
+    const cell = otHeaderRow.getCell(idx + 1);
+    cell.value = headerText;
+    cell.font = {
+      name: 'Arial',
+      size: 9.5,
+      bold: true,
+      color: { argb: 'FFFFFFFF' },
+    };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: idx === 4 ? 'FF0F3D75' : BRAND_NAVY_ARGB },
+    };
+    cell.alignment = {
+      horizontal: 'center',
+      vertical: 'middle',
+      wrapText: true,
+    };
+    cell.border = THIN_BORDER;
+  });
+
+  columns.forEach((colDef, idx) => {
+    const cell = otHeaderRow.getCell(6 + idx);
+    cell.value = colDef.header;
+    cell.font = {
+      name: 'Arial',
+      size: 9.5,
+      bold: true,
+      color: { argb: 'FFFFFFFF' },
+    };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: colDef.isWeekend ? 'FF1D63B8' : BRAND_NAVY_ARGB },
+    };
+    cell.alignment = {
+      horizontal: 'center',
+      vertical: 'middle',
+    };
+    cell.border = THIN_BORDER;
+  });
+
+  // Data rows
+  const otStartRow = otHeaderRowNumber + 1;
+  const firstPeriodColLetter = colNumberToExcelLetter(6);
+
+  matrixRows.forEach((row, idx) => {
+    const r = otStartRow + idx;
+    const excelRow = otSheet.getRow(r);
+    excelRow.height = 20;
+    const isZebra = idx % 2 === 1;
+    const hasOtTotal = row.totalHours > 0;
+
+    excelRow.getCell(1).value = row.stt;
+    excelRow.getCell(2).value = row.employeeCode || '—';
+    excelRow.getCell(3).value = row.fullName;
+    excelRow.getCell(4).value = row.department
+      ? mapDepartmentShortBilingualName(row.department)
+      : '—';
+    excelRow.getCell(5).value =
+      columns.length > 0
+        ? {
+            formula: `SUM(${firstPeriodColLetter}${r}:${lastColLetter}${r})`,
+            result: roundTo(row.totalHours, 2),
+          }
+        : roundTo(row.totalHours, 2);
+
+    excelRow.getCell(1).numFmt = INT_NUM_FMT;
+    excelRow.getCell(5).numFmt = '[=0]"—";General';
+
+    for (let c = 1; c <= 5; c += 1) {
+      const cell = excelRow.getCell(c);
+      cell.border = THIN_BORDER;
+      cell.alignment = {
+        horizontal: c === 3 || c === 4 ? 'left' : 'center',
+        vertical: 'middle',
+      };
+      if (c === 5) {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: {
+            argb: hasOtTotal
+              ? 'FFEFF6FF'
+              : isZebra
+                ? ZEBRA_FILL_ARGB
+                : 'FFFFFFFF',
+          },
+        };
+        cell.font = {
+          name: 'Arial',
+          size: 9.5,
+          bold: hasOtTotal,
+          color: { argb: hasOtTotal ? BRAND_NAVY_ARGB : 'FF94A3B8' },
+        };
+      } else {
+        if (isZebra) {
+          cell.fill = ZEBRA_FILL;
+        }
+        cell.font = {
+          name: 'Arial',
+          size: 9.5,
+          bold: false,
+          color: { argb: c === 1 || c === 2 ? TEXT_MUTED_ARGB : TEXT_DARK_ARGB },
+        };
+      }
+    }
+
+    columns.forEach((colDef, cIdx) => {
+      const val = roundTo(row.values[colDef.key] || 0, 2);
+      const cell = excelRow.getCell(6 + cIdx);
+      cell.value = val > 0 ? val : '';
+      if (val > 0) {
+        cell.numFmt = 'General';
+      }
+      cell.border = THIN_BORDER;
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.font = {
+        name: 'Arial',
+        size: 9.5,
+        bold: val > 0,
+        color: { argb: val > 0 ? BRAND_NAVY_ARGB : 'FF94A3B8' },
+      };
+      if (val > 0) {
+        cell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFF0F7FF' },
+        };
+      } else if (colDef.isWeekend || isZebra) {
+        cell.fill = ZEBRA_FILL;
+      }
+    });
+  });
+
+  const otEndRow = otStartRow + matrixRows.length - 1;
+  const otLastDataRow = Math.max(otHeaderRowNumber, otEndRow);
+  otSheet.autoFilter = {
+    from: { row: otHeaderRowNumber, column: 1 },
+    to: { row: otLastDataRow, column: totalCols },
+  };
+
+  // Footer Summary Row
+  const footerRowIdx = otStartRow + matrixRows.length;
+  const footerRow = otSheet.getRow(footerRowIdx);
+  footerRow.height = 24;
+  otSheet.mergeCells(footerRowIdx, 1, footerRowIdx, 4);
+
+  const totalLabelCell = footerRow.getCell(1);
+  totalLabelCell.value = '합계 (시간) / TỔNG CỘNG (GIỜ)';
+  totalLabelCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+  for (let c = 1; c <= 4; c += 1) {
+    const cell = footerRow.getCell(c);
+    cell.fill = TOTAL_FILL;
+    cell.border = THIN_BORDER;
+    cell.font = {
+      name: 'Arial',
+      size: 10,
+      bold: true,
+      color: { argb: BRAND_NAVY_ARGB },
+    };
+  }
+
+  const grandCell = footerRow.getCell(5);
+  grandCell.value =
+    matrixRows.length > 0
+      ? {
+          formula: `SUM(E${otStartRow}:E${otEndRow})`,
+          result: grandTotalHours,
+        }
+      : 0;
+  grandCell.numFmt = 'General';
+  grandCell.fill = HEADER_FILL;
+  grandCell.border = THIN_BORDER;
+  grandCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  grandCell.font = {
+    name: 'Arial',
+    size: 10,
+    bold: true,
+    color: { argb: 'FFFFFFFF' },
+  };
+
+  columns.forEach((colDef, idx) => {
+    const colNum = 6 + idx;
+    const colLetter = colNumberToExcelLetter(colNum);
+    const colSum = roundTo(colTotals[colDef.key] || 0, 2);
+    const cell = footerRow.getCell(colNum);
+    cell.value =
+      matrixRows.length > 0
+        ? {
+            formula: `SUM(${colLetter}${otStartRow}:${colLetter}${otEndRow})`,
+            result: colSum,
+          }
+        : 0;
+    cell.numFmt = 'General';
+    cell.fill = TOTAL_FILL;
+    cell.border = THIN_BORDER;
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.font = {
+      name: 'Arial',
+      size: 9.5,
+      bold: true,
+      color: { argb: colSum > 0 ? BRAND_NAVY_ARGB : 'FF64748B' },
+    };
+  });
+
+  // Column widths
+  otSheet.getColumn(1).width = 6;
+  otSheet.getColumn(2).width = 13;
+  otSheet.getColumn(3).width = 25;
+  otSheet.getColumn(4).width = 26;
+  otSheet.getColumn(5).width = 10;
+  for (let i = 0; i < columns.length; i += 1) {
+    otSheet.getColumn(6 + i).width = isAnnualSummary ? 7.5 : 6.2;
+  }
 }
 
 export async function exportDepartmentKpiToExcel(
