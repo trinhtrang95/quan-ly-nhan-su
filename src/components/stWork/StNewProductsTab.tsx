@@ -1421,7 +1421,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                     <td
                       className={`sticky left-[188px] z-[5] px-2.5 py-2 border-r border-slate-200/80 transition-colors ${stickyCellBg}`}
                     >
-                      <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1 whitespace-nowrap group/code">
                         <button
                           type="button"
                           data-testid={`st-product-code-btn-${p.product_code}`}
@@ -1608,7 +1608,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               <div className="px-4 py-3 border-b border-slate-200 flex items-start justify-between gap-2 bg-slate-50/80 shrink-0">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1">
+                    <span className="inline-flex items-center gap-1 group/code">
                       <span className="font-mono text-sm font-bold text-[#14539E]">
                         {mp.product_code}
                       </span>
@@ -1832,7 +1832,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
             >
               <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
                 <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                  <span className="inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-1 group/code">
                     <span className="font-mono text-base font-bold text-[#14539E]">
                       {dp.product_code}
                     </span>
@@ -1982,7 +1982,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                         <div className="text-[11px] font-semibold text-slate-600 mb-1">
                           Mã hàng
                         </div>
-                        <div className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-100/80 font-mono font-bold text-[#14539E] flex items-center justify-between gap-2">
+                        <div className="h-8 px-2.5 rounded-lg border border-slate-200 bg-slate-100/80 font-mono font-bold text-[#14539E] flex items-center justify-between gap-2 group/code">
                           <span>{dp.product_code}</span>
                           <ProductCodeCopyButton
                             code={dp.product_code}
@@ -2091,7 +2091,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
                     <div className="md:col-span-8 grid grid-cols-2 gap-3 content-start">
                       <div>
                         <div className="text-[11px] text-slate-500">Mã hàng</div>
-                        <div className="font-mono font-bold text-[#14539E] text-sm mt-0.5 inline-flex items-center gap-1">
+                        <div className="font-mono font-bold text-[#14539E] text-sm mt-0.5 inline-flex items-center gap-1 group/code">
                           <span>{dp.product_code}</span>
                           <ProductCodeCopyButton
                             code={dp.product_code}

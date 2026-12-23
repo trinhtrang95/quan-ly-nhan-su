@@ -2057,7 +2057,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                     {/* 5. Mã hàng */}
                     <td className="px-1.5 py-2 border-r border-b border-slate-200/80 overflow-hidden align-middle">
                       <div className="flex flex-col items-start min-w-0">
-                        <div className="flex items-center gap-1 min-w-0 w-full">
+                        <div className="inline-flex items-center gap-1 min-w-0 max-w-full group/code">
                           <button
                             type="button"
                             onClick={() => handleOpenEditRecord(item.id)}
@@ -2330,7 +2330,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   </td>
                   <td className="px-1.5 py-2 border-r border-b border-slate-200/80 overflow-hidden">
                     <div className="flex flex-col items-start min-w-0">
-                      <div className="flex items-center gap-1 min-w-0 w-full">
+                      <div className="inline-flex items-center gap-1 min-w-0 max-w-full group/code">
                         <button
                           type="button"
                           onClick={() =>

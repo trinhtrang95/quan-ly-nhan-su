@@ -309,7 +309,7 @@ export const StNewProductsKanbanBoard: React.FC<StNewProductsKanbanBoardProps> =
                         >
                           {/* Dòng 1: Mã hàng (clickable mở chi tiết) + Quy cách / Tên hàng */}
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1 min-w-0 shrink-0">
+                            <div className="flex items-center gap-1 min-w-0 shrink-0 group/code">
                               <button
                                 type="button"
                                 data-testid={`st-kanban-code-btn-${p.product_code}`}

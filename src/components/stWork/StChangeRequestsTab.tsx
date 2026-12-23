@@ -649,7 +649,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                           ALL MODEL
                         </span>
                       ) : req.product_code ? (
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center gap-1 group/code">
                           <span className="text-[#14539E]">{req.product_code}</span>
                           <ProductCodeCopyButton
                             code={req.product_code}

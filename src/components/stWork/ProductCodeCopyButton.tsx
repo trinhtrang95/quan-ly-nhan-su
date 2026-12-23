@@ -12,6 +12,7 @@ export interface ProductCodeCopyButtonProps {
   iconSizeClass?: string;
   dataTestId?: string;
   title?: string;
+  showOnHover?: boolean;
 }
 
 export const ProductCodeCopyButton: React.FC<ProductCodeCopyButtonProps> = ({
@@ -21,6 +22,7 @@ export const ProductCodeCopyButton: React.FC<ProductCodeCopyButtonProps> = ({
   iconSizeClass = 'w-3.5 h-3.5',
   dataTestId,
   title,
+  showOnHover = true,
 }) => {
   const cleanCode = getCopyableProductCode(code);
   const [copied, setCopied] = useState(false);
@@ -59,6 +61,12 @@ export const ProductCodeCopyButton: React.FC<ProductCodeCopyButtonProps> = ({
     onCopied?.(cleanCode);
   };
 
+  const stateClasses = copied
+    ? 'opacity-100 pointer-events-auto text-emerald-600 bg-emerald-50'
+    : showOnHover
+      ? 'opacity-0 pointer-events-none group-hover/code:opacity-100 group-hover/code:pointer-events-auto group-focus-within/code:opacity-100 group-focus-within/code:pointer-events-auto focus-visible:opacity-100 focus-visible:pointer-events-auto text-blue-600 hover:text-[#14539E] hover:bg-blue-50/90'
+      : 'opacity-100 pointer-events-auto text-blue-600 hover:text-[#14539E] hover:bg-blue-50/90';
+
   return (
     <button
       type="button"
@@ -71,11 +79,7 @@ export const ProductCodeCopyButton: React.FC<ProductCodeCopyButtonProps> = ({
           : title || `Sao chép mã hàng ${cleanCode}`
       }
       aria-label={`Sao chép mã hàng ${cleanCode}`}
-      className={`inline-flex items-center justify-center w-5 h-5 rounded transition-colors cursor-pointer shrink-0 ${
-        copied
-          ? 'text-emerald-600 bg-emerald-50'
-          : 'text-blue-600 hover:text-[#14539E] hover:bg-blue-50/90'
-      } ${className}`}
+      className={`inline-flex items-center justify-center w-5 h-5 rounded transition-all duration-150 cursor-pointer shrink-0 ${stateClasses} ${className}`}
     >
       {copied ? (
         <Check className={iconSizeClass} aria-hidden="true" />

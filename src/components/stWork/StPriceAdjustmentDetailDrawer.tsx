@@ -469,16 +469,18 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                 ) : (
                   <span className="inline-flex items-center gap-1 flex-wrap">
                     <span>Chi tiết &amp; Sửa điều chỉnh đơn giá —</span>
-                    <span className="font-mono text-[#14539E]">
-                      {record?.productCode}
+                    <span className="inline-flex items-center gap-1 group/code">
+                      <span className="font-mono text-[#14539E]">
+                        {record?.productCode}
+                      </span>
+                      <ProductCodeCopyButton
+                        code={record?.productCode}
+                        dataTestId={`st-pa-drawer-header-copy-${record?.productCode || 'code'}`}
+                        onCopied={(code) =>
+                          onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                        }
+                      />
                     </span>
-                    <ProductCodeCopyButton
-                      code={record?.productCode}
-                      dataTestId={`st-pa-drawer-header-copy-${record?.productCode || 'code'}`}
-                      onCopied={(code) =>
-                        onShowToast?.(`Đã sao chép mã hàng: ${code}`)
-                      }
-                    />
                   </span>
                 )}
               </h2>
@@ -641,7 +643,7 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                   <span>Thông tin sản phẩm đồng bộ từ Danh mục (Chỉ đọc)</span>
                 </span>
                 {displayMaster.productCode !== '—' && (
-                  <div className="inline-flex items-center gap-1">
+                  <div className="inline-flex items-center gap-1 group/code">
                     <span className="font-mono text-xs font-bold text-[#14539E]">
                       {displayMaster.productCode}
                     </span>

@@ -697,7 +697,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
                       {p.customer_short_name || '—'}
                     </td>
                     <td className="px-2.5 py-2.5 border-r border-slate-100">
-                      <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1 whitespace-nowrap group/code">
                         <button
                           type="button"
                           data-testid={`st-catalog-code-btn-${p.product_code}`}
@@ -1244,7 +1244,7 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
           >
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="inline-flex items-center gap-1 min-w-0">
+                <div className="inline-flex items-center gap-1 min-w-0 group/code">
                   <span className="font-mono text-base font-bold text-[#14539E] truncate">
                     {editCode || editingProduct.product_code}
                   </span>

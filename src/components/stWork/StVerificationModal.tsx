@@ -321,17 +321,19 @@ export const StVerificationModal: React.FC<StVerificationModalProps> = ({
             <div className="text-xs font-medium text-slate-600 mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5">
               <span className="inline-flex items-center gap-1">
                 CODE / Mã hàng:{' '}
-                <strong className="font-mono font-bold text-[#14539E]">
-                  {item.productCode || '—'}
-                </strong>
-                <ProductCodeCopyButton
-                  code={item.productCode}
-                  iconSizeClass="w-3 h-3"
-                  dataTestId={`st-verification-copy-code-${item.productCode}`}
-                  onCopied={(code) =>
-                    onShowToast?.(`Đã sao chép mã hàng: ${code}`)
-                  }
-                />
+                <span className="inline-flex items-center gap-1 group/code">
+                  <strong className="font-mono font-bold text-[#14539E]">
+                    {item.productCode || '—'}
+                  </strong>
+                  <ProductCodeCopyButton
+                    code={item.productCode}
+                    iconSizeClass="w-3 h-3"
+                    dataTestId={`st-verification-copy-code-${item.productCode}`}
+                    onCopied={(code) =>
+                      onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                    }
+                  />
+                </span>
               </span>
               <span>
                 MODEL / Tên hàng:{' '}
