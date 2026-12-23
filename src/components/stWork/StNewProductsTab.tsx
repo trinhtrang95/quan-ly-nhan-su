@@ -402,7 +402,7 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
     [productsWithStatus, searchQuery, yearFilter, monthFilter, selectedWeekOption]
   );
 
-  const linePillCounts = useMemo(() => {
+  const lineCounts = useMemo(() => {
     const byLine = new Map<string, number>();
     for (const name of lineNames) {
       byLine.set(name, 0);
@@ -1025,48 +1025,29 @@ export const StNewProductsTab: React.FC<StNewProductsTabProps> = ({
               ))}
             </select>
 
-            {/* 5. Line (Segmented Pills) */}
-            <div
-              role="group"
+            {/* 5. Line (Dropdown) */}
+            <select
+              data-testid="st-new-products-line-filter"
+              value={lineFilter}
+              onChange={(e) => setLineFilter(e.target.value)}
               aria-label="Lọc theo Line"
-              data-testid="st-new-products-line-pills"
-              className="h-8 inline-flex items-center p-0.5 rounded-full bg-white border border-slate-200 max-w-full overflow-x-auto shrink-0"
+              className="h-8 px-1.5 text-xs font-medium bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#14539E] cursor-pointer shrink-0"
             >
-              <button
-                type="button"
-                data-testid="st-line-pill-ALL"
-                onClick={() => setLineFilter('ALL')}
-                className={`h-full px-2.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  lineFilter === 'ALL'
-                    ? 'bg-[#14539E] text-white'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                }`}
-              >
-                Tất cả ({formatNumberVN(linePillCounts.total)})
-              </button>
+              <option value="ALL">
+                Tất cả Line ({formatNumberVN(lineCounts.total)})
+              </option>
               {lineNames.map((name) => {
-                const active = lineFilter === name;
-                const count = linePillCounts.byLine.get(name) ?? 0;
+                const count = lineCounts.byLine.get(name) ?? 0;
                 const displayName = /\bline\b/i.test(name.trim())
                   ? name.trim()
                   : `Line ${name.trim()}`;
                 return (
-                  <button
-                    key={name}
-                    type="button"
-                    data-testid={`st-line-pill-${name}`}
-                    onClick={() => setLineFilter(name)}
-                    className={`h-full px-2.5 rounded-full text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-[#14539E] text-white'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-                    }`}
-                  >
+                  <option key={name} value={name}>
                     {displayName} ({formatNumberVN(count)})
-                  </button>
+                  </option>
                 );
               })}
-            </div>
+            </select>
 
             {/* 6. Hiện trạng (chỉ hiển thị ở chế độ Danh sách) */}
             {viewMode === 'list' && (
