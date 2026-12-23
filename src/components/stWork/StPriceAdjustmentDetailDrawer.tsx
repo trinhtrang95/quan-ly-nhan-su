@@ -40,6 +40,7 @@ import {
   ST_PRICE_ADJUSTMENT_CATEGORIES,
   StPriceAdjustmentCategory,
 } from '../../utils/stPriceAdjustmentsLogic';
+import { ProductCodeCopyButton } from './ProductCodeCopyButton';
 
 export interface StPriceAdjustmentDetailDrawerProps {
   isOpen: boolean;
@@ -53,6 +54,7 @@ export interface StPriceAdjustmentDetailDrawerProps {
   onSubmit: (payload: UpsertStPriceAdjustmentInput) => Promise<void>;
   onDelete: (record: EnrichedStPriceAdjustmentRecord) => Promise<void>;
   onClose: () => void;
+  onShowToast?: (message: string) => void;
 }
 
 export const StPriceAdjustmentDetailDrawer: React.FC<
@@ -69,6 +71,7 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
   onSubmit,
   onDelete,
   onClose,
+  onShowToast,
 }) => {
   // Product selection (for 'create' mode)
   const [productSearchQuery, setProductSearchQuery] = useState<string>('');
@@ -464,12 +467,19 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                 {mode === 'create' ? (
                   'Thêm điều chỉnh đơn giá thủ công (A2+)'
                 ) : (
-                  <>
-                    Chi tiết &amp; Sửa điều chỉnh đơn giá —{' '}
+                  <span className="inline-flex items-center gap-1 flex-wrap">
+                    <span>Chi tiết &amp; Sửa điều chỉnh đơn giá —</span>
                     <span className="font-mono text-[#14539E]">
                       {record?.productCode}
                     </span>
-                  </>
+                    <ProductCodeCopyButton
+                      code={record?.productCode}
+                      dataTestId={`st-pa-drawer-header-copy-${record?.productCode || 'code'}`}
+                      onCopied={(code) =>
+                        onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                      }
+                    />
+                  </span>
                 )}
               </h2>
               <p className="text-[11px] text-slate-500 truncate">
@@ -631,9 +641,19 @@ export const StPriceAdjustmentDetailDrawer: React.FC<
                   <span>Thông tin sản phẩm đồng bộ từ Danh mục (Chỉ đọc)</span>
                 </span>
                 {displayMaster.productCode !== '—' && (
-                  <span className="font-mono text-xs font-bold text-[#14539E]">
-                    {displayMaster.productCode}
-                  </span>
+                  <div className="inline-flex items-center gap-1">
+                    <span className="font-mono text-xs font-bold text-[#14539E]">
+                      {displayMaster.productCode}
+                    </span>
+                    <ProductCodeCopyButton
+                      code={displayMaster.productCode}
+                      iconSizeClass="w-3 h-3"
+                      dataTestId={`st-pa-drawer-master-copy-${displayMaster.productCode}`}
+                      onCopied={(code) =>
+                        onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                      }
+                    />
+                  </div>
                 )}
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-2 text-xs">

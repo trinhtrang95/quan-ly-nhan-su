@@ -15,6 +15,7 @@ import {
   StProductWithStatus,
   StVerification,
 } from '../../utils/stWorkLogic';
+import { ProductCodeCopyButton } from './ProductCodeCopyButton';
 
 export interface StNewProductsKanbanBoardProps {
   items: StProductWithStatus[];
@@ -27,6 +28,7 @@ export interface StNewProductsKanbanBoardProps {
     item: StProductWithStatus,
     targetColumn: StNewProductKanbanColumnKey
   ) => Promise<void> | void;
+  onShowToast?: (message: string) => void;
 }
 
 interface KanbanColumnConfig {
@@ -93,6 +95,7 @@ export const StNewProductsKanbanBoard: React.FC<StNewProductsKanbanBoardProps> =
   onOpenVerificationModal,
   onQuickAddForColumn,
   onMoveToColumn,
+  onShowToast,
 }) => {
   const [draggedState, setDraggedState] = useState<{
     productId: string;
@@ -306,19 +309,29 @@ export const StNewProductsKanbanBoard: React.FC<StNewProductsKanbanBoardProps> =
                         >
                           {/* Dòng 1: Mã hàng (clickable mở chi tiết) + Quy cách / Tên hàng */}
                           <div className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              data-testid={`st-kanban-code-btn-${p.product_code}`}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenDetailModal(item);
-                              }}
-                              title="Bấm để xem chi tiết thông tin mã hàng"
-                              className="font-mono font-bold text-xs text-[#14539E] shrink-0 hover:underline cursor-pointer text-left"
-                            >
-                              {p.product_code}
-                            </button>
+                            <div className="flex items-center gap-1 min-w-0 shrink-0">
+                              <button
+                                type="button"
+                                data-testid={`st-kanban-code-btn-${p.product_code}`}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onOpenDetailModal(item);
+                                }}
+                                title="Bấm để xem chi tiết thông tin mã hàng"
+                                className="font-mono font-bold text-xs text-[#14539E] shrink-0 hover:underline cursor-pointer text-left"
+                              >
+                                {p.product_code}
+                              </button>
+                              <ProductCodeCopyButton
+                                code={p.product_code}
+                                iconSizeClass="w-3 h-3"
+                                dataTestId={`st-kanban-copy-code-${p.product_code}`}
+                                onCopied={(code) =>
+                                  onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                                }
+                              />
+                            </div>
                             <span
                               title={line1Right}
                               className="text-xs text-slate-600 truncate text-right"

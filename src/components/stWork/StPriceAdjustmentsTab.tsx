@@ -88,6 +88,7 @@ import { ViewModeSwitcherBar } from '../common/ViewModeSwitcherBar';
 import { StPriceAdjustmentCategoryManagerModal } from './StPriceAdjustmentCategoryManagerModal';
 import { StPriceAdjustmentDetailDrawer } from './StPriceAdjustmentDetailDrawer';
 import { StPriceAdjustmentImportModal } from './StPriceAdjustmentImportModal';
+import { ProductCodeCopyButton } from './ProductCodeCopyButton';
 
 function parseYearFilterValue(yearFilter: string): number | undefined {
   if (!yearFilter || yearFilter === 'ALL') return undefined;
@@ -1899,7 +1900,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 {/* 5. Mã hàng (Cố định) */}
                 <th
                   data-testid="st-pa-detail-th-productCode"
-                  className="w-[114px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200"
+                  className="w-[152px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200"
                 >
                   Mã hàng
                 </th>
@@ -2056,14 +2057,24 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                     {/* 5. Mã hàng */}
                     <td className="px-1.5 py-2 border-r border-b border-slate-200/80 overflow-hidden align-middle">
                       <div className="flex flex-col items-start min-w-0">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditRecord(item.id)}
-                          title={`Mở chi tiết & sửa lịch sử của ${item.productCode}`}
-                          className="max-w-full truncate font-mono text-[10.5px] font-bold text-[#14539E] hover:text-[#0F3E77] hover:underline cursor-pointer text-left"
-                        >
-                          {item.productCode}
-                        </button>
+                        <div className="flex items-center gap-1 min-w-0 w-full">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditRecord(item.id)}
+                            title={`Mở chi tiết & sửa lịch sử của ${item.productCode}`}
+                            className="min-w-0 truncate font-mono text-[10.5px] font-bold text-[#14539E] hover:text-[#0F3E77] hover:underline cursor-pointer text-left"
+                          >
+                            {item.productCode}
+                          </button>
+                          <ProductCodeCopyButton
+                            code={item.productCode}
+                            iconSizeClass="w-3 h-3"
+                            dataTestId={`st-pa-detail-copy-code-${item.id}`}
+                            onCopied={(code) =>
+                              onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                            }
+                          />
+                        </div>
                         {!item.catalogMatched && (
                           <span
                             data-testid="st-pa-unmatched-badge"
@@ -2273,7 +2284,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                 <th className="w-[80px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200 leading-tight">
                   Khách hàng
                 </th>
-                <th className="w-[114px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200">
+                <th className="w-[152px] bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200">
                   Mã hàng
                 </th>
                 <th className="w-auto bg-slate-100 px-1.5 py-2 border-r border-b border-slate-200">
@@ -2319,16 +2330,26 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
                   </td>
                   <td className="px-1.5 py-2 border-r border-b border-slate-200/80 overflow-hidden">
                     <div className="flex flex-col items-start min-w-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleOpenEditByProductCode(row.productCode)
-                        }
-                        title={`Mở chi tiết & lịch sử phiên bản của ${row.productCode}`}
-                        className="max-w-full truncate font-mono text-[10.5px] font-bold text-[#14539E] hover:text-[#0F3E77] hover:underline cursor-pointer text-left"
-                      >
-                        {row.productCode}
-                      </button>
+                      <div className="flex items-center gap-1 min-w-0 w-full">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenEditByProductCode(row.productCode)
+                          }
+                          title={`Mở chi tiết & lịch sử phiên bản của ${row.productCode}`}
+                          className="min-w-0 truncate font-mono text-[10.5px] font-bold text-[#14539E] hover:text-[#0F3E77] hover:underline cursor-pointer text-left"
+                        >
+                          {row.productCode}
+                        </button>
+                        <ProductCodeCopyButton
+                          code={row.productCode}
+                          iconSizeClass="w-3 h-3"
+                          dataTestId={`st-pa-matrix-copy-code-${row.productCode}`}
+                          onCopied={(code) =>
+                            onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                          }
+                        />
+                      </div>
                       {!row.catalogMatched && (
                         <span
                           title="Chưa có trong Danh mục sản phẩm"
@@ -2431,6 +2452,7 @@ export const StPriceAdjustmentsTab: React.FC<StPriceAdjustmentsTabProps> = ({
         onSelectHistoryRecord={(rec) => handleOpenEditRecord(rec.id)}
         onSubmit={handleSubmitDrawer}
         onDelete={handleDeleteDrawerRecord}
+        onShowToast={onShowToast}
         onClose={() => {
           if (!isSubmittingDrawer) {
             setDrawerState({ isOpen: false, mode: 'create', recordId: null });

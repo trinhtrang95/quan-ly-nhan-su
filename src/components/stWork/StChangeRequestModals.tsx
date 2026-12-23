@@ -36,6 +36,7 @@ import {
   updateStChangeRequestAttachment,
 } from '../../services/stWorkService';
 import { ChangeRequestImageDropzone } from './ChangeRequestImageDropzone';
+import { ProductCodeCopyButton } from './ProductCodeCopyButton';
 
 export function formatStChangeRequestError(err: unknown): string {
   if (err instanceof Error && err.message.trim()) {
@@ -537,11 +538,22 @@ export const StChangeRequestStatusModal: React.FC<
           {/* Request Item Summary */}
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span>
+              <span className="inline-flex items-center gap-1">
                 <strong className="text-slate-600">Mã hàng:</strong>{' '}
                 <span className="font-mono font-bold text-[#14539E]">
                   {request.product_code || '—'}
                 </span>
+                {request.product_code &&
+                  request.product_code.trim().toUpperCase() !== 'ALL MODEL' && (
+                    <ProductCodeCopyButton
+                      code={request.product_code}
+                      iconSizeClass="w-3 h-3"
+                      dataTestId={`st-cr-modal-copy-code-${request.id}`}
+                      onCopied={(code) =>
+                        onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                      }
+                    />
+                  )}
               </span>
               <span>
                 <strong className="text-slate-600">Quy cách:</strong>{' '}

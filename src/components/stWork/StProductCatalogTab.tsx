@@ -51,6 +51,7 @@ import {
   PRIMARY_ADD_BTN_CLASS,
 } from '../common/DataTableCardShell';
 import { ViewModeSwitcherBar } from '../common/ViewModeSwitcherBar';
+import { ProductCodeCopyButton } from './ProductCodeCopyButton';
 
 type CatalogSubView = 'catalog' | 'lines' | 'customers' | 'change_categories';
 
@@ -696,14 +697,23 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
                       {p.customer_short_name || '—'}
                     </td>
                     <td className="px-2.5 py-2.5 border-r border-slate-100">
-                      <button
-                        type="button"
-                        data-testid={`st-catalog-code-btn-${p.product_code}`}
-                        onClick={() => handleOpenEditModal(p)}
-                        className="font-mono font-bold text-[#14539E] hover:underline cursor-pointer text-left whitespace-nowrap"
-                      >
-                        {p.product_code}
-                      </button>
+                      <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <button
+                          type="button"
+                          data-testid={`st-catalog-code-btn-${p.product_code}`}
+                          onClick={() => handleOpenEditModal(p)}
+                          className="font-mono font-bold text-[#14539E] hover:underline cursor-pointer text-left whitespace-nowrap"
+                        >
+                          {p.product_code}
+                        </button>
+                        <ProductCodeCopyButton
+                          code={p.product_code}
+                          dataTestId={`st-catalog-copy-code-${p.product_code}`}
+                          onCopied={(code) =>
+                            onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                          }
+                        />
+                      </div>
                     </td>
                     <td className="px-2.5 py-2.5 border-r border-slate-100 text-slate-900 font-medium">
                       {p.product_name}
@@ -1233,10 +1243,19 @@ export const StProductCatalogTab: React.FC<StProductCatalogTabProps> = ({
             className="w-full max-w-3xl bg-white rounded-xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
           >
             <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/80 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="font-mono text-base font-bold text-[#14539E] truncate">
-                  {editCode || editingProduct.product_code}
-                </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="inline-flex items-center gap-1 min-w-0">
+                  <span className="font-mono text-base font-bold text-[#14539E] truncate">
+                    {editCode || editingProduct.product_code}
+                  </span>
+                  <ProductCodeCopyButton
+                    code={editCode || editingProduct.product_code}
+                    dataTestId={`st-catalog-modal-copy-code-${editingProduct.product_code}`}
+                    onCopied={(code) =>
+                      onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                    }
+                  />
+                </div>
                 <span className="text-xs text-slate-500 font-mono tabular-nums">
                   Ngày ĐK: {formatStDateVN(editingProduct.created_at)}
                 </span>

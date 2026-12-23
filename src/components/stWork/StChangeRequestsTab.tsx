@@ -52,6 +52,7 @@ import {
   ICON_ACTION_BTN_CLASS,
   PRIMARY_ADD_BTN_CLASS,
 } from '../common/DataTableCardShell';
+import { ProductCodeCopyButton } from './ProductCodeCopyButton';
 
 export interface StChangeRequestsTabProps {
   changeRequests: StChangeRequest[];
@@ -573,7 +574,7 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                 <th className="px-1.5 py-2 w-[78px] border-r border-b border-slate-200 whitespace-nowrap">
                   BỘ PHẬN <br />YC
                 </th>
-                <th className="px-1.5 py-2 w-[96px] border-r border-b border-slate-200 whitespace-nowrap">
+                <th className="px-1.5 py-2 w-[118px] border-r border-b border-slate-200 whitespace-nowrap">
                   MÃ HÀNG
                 </th>
                 <th className="px-1.5 py-2 w-[88px] border-r border-b border-slate-200 whitespace-nowrap">
@@ -648,7 +649,17 @@ export const StChangeRequestsTab: React.FC<StChangeRequestsTabProps> = ({
                           ALL MODEL
                         </span>
                       ) : req.product_code ? (
-                        <span className="text-[#14539E]">{req.product_code}</span>
+                        <div className="inline-flex items-center gap-1">
+                          <span className="text-[#14539E]">{req.product_code}</span>
+                          <ProductCodeCopyButton
+                            code={req.product_code}
+                            iconSizeClass="w-3 h-3"
+                            dataTestId={`st-cr-copy-code-${req.id}`}
+                            onCopied={(code) =>
+                              onShowToast?.(`Đã sao chép mã hàng: ${code}`)
+                            }
+                          />
+                        </div>
                       ) : (
                         <span className="text-slate-400 font-normal">—</span>
                       )}
