@@ -227,6 +227,20 @@ function AppContent() {
     initialRoute.settingsSubTab
   );
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('hr_sidebar_collapsed') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('hr_sidebar_collapsed', String(sidebarCollapsed));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sidebarCollapsed]);
   const [isCloudConnected, setIsCloudConnected] = useState<boolean>(true);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isProcessingData, setIsProcessingData] = useState<boolean>(false);
@@ -2207,6 +2221,8 @@ function AppContent() {
         onSelectStWorkSubTab={(subTab) => setStWorkSubTab(subTab)}
         settingsSubTab={settingsSubTab}
         onSelectSettingsSubTab={(subTab) => setSettingsSubTab(subTab)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
         mobileOpen={mobileDrawerOpen}
         onCloseMobile={() => setMobileDrawerOpen(false)}
         employeeCount={companyEmployees.length}
@@ -2242,6 +2258,8 @@ function AppContent() {
           settingsSubTab={settingsSubTab}
           currentUser={currentUser}
           employees={employees}
+          sidebarCollapsed={sidebarCollapsed}
+          onToggleSidebar={() => setSidebarCollapsed((prev) => !prev)}
           onQuickCreate={handleQuickCreate}
           onNavigate={(mod, subTab, dashSubTab, empViewMode, nextSettingsSubTab) => {
             if (mod === 'settings' && !canAccessSettings) return;

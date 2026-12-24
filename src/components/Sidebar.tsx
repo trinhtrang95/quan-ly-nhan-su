@@ -11,6 +11,7 @@ import {
   Users,
   Settings,
   ChevronRight,
+  ChevronDown,
   CalendarRange,
   FileText,
   Clock,
@@ -343,12 +344,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectStWorkSubTab,
   settingsSubTab = 'company_info',
   onSelectSettingsSubTab,
+  collapsed = true,
   mobileOpen = false,
   onCloseMobile,
   currentUser,
   isCloudConnected = true,
 }) => {
   const { can, isAdmin } = usePermission(currentUser);
+  const isCollapsed = collapsed;
 
   const visibleNavItems = useMemo(() => {
     return NAVIGATION_DATA.map((item) => {
@@ -542,13 +545,44 @@ export const Sidebar: React.FC<SidebarProps> = ({
     ]
   );
 
-  // Flyout Popover Menu State
+  // Flyout Popover Menu State (used in collapsed rail mode)
   const [openParentId, setOpenParentId] = useState<NavParentItem['id'] | null>(
     null
   );
   const [popoverTop, setPopoverTop] = useState<number>(60);
   const railButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  // Expanded Accordion Group State (used in expanded sidebar mode)
+  const [expandedGroups, setExpandedGroups] = useState<
+    Record<NavParentItem['id'], boolean>
+  >(() => ({
+    dashboard: isInsideDashboardModule,
+    hr_module: isInsideHrModule,
+    st_work: isInsideStWorkModule,
+    settings: isInsideSettingsModule,
+  }));
+
+  // Keep active group expanded when switching modules or expanding sidebar
+  useEffect(() => {
+    if (!isCollapsed) {
+      setOpenParentId(null);
+      setExpandedGroups((prev) => {
+        const next = { ...prev };
+        if (isInsideDashboardModule) next.dashboard = true;
+        if (isInsideHrModule) next.hr_module = true;
+        if (isInsideStWorkModule) next.st_work = true;
+        if (isInsideSettingsModule) next.settings = true;
+        return next;
+      });
+    }
+  }, [
+    isCollapsed,
+    isInsideDashboardModule,
+    isInsideHrModule,
+    isInsideStWorkModule,
+    isInsideSettingsModule,
+  ]);
 
   const activePopoverItem = useMemo(
     () =>
@@ -752,49 +786,164 @@ export const Sidebar: React.FC<SidebarProps> = ({
     );
   };
 
+  const renderExpandedGroup = (item: NavParentItem) => {
+    const Icon = item.icon;
+    const children = item.children || [];
+    const hasMultipleChildren = children.length > 1;
+    const active = isParentActive(item.id);
+    const isGroupOpen = Boolean(expandedGroups[item.id]);
+
+    const handleExpandedParentClick = () => {
+      if (hasMultipleChildren) {
+        setExpandedGroups((prev) => ({
+          ...prev,
+          [item.id]: !prev[item.id],
+        }));
+        return;
+      }
+      if (children.length === 1) {
+        handleSelectNavChild(children[0].id);
+      } else if (item.id === 'dashboard') {
+        onSelectModule('dashboard');
+        onSelectDashboardSubTab?.('overview');
+      } else if (item.id === 'settings') {
+        onSelectModule('settings');
+      }
+    };
+
+    return (
+      <div key={item.id} className="space-y-1">
+        <button
+          type="button"
+          data-testid={PARENT_TEST_ID_MAP[item.id]}
+          aria-expanded={hasMultipleChildren ? isGroupOpen : undefined}
+          onClick={handleExpandedParentClick}
+          className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl text-[13px] transition-colors cursor-pointer text-left ${
+            active
+              ? 'bg-blue-50 text-blue-600 font-semibold'
+              : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 font-medium'
+          }`}
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Icon
+              className={`w-[18px] h-[18px] shrink-0 ${
+                active ? 'text-blue-600' : 'text-slate-500'
+              }`}
+            />
+            <span className="truncate">{item.label}</span>
+          </span>
+          {hasMultipleChildren && (
+            <ChevronDown
+              aria-hidden="true"
+              className={`w-4 h-4 shrink-0 transition-transform duration-150 ${
+                isGroupOpen ? 'rotate-180' : ''
+              } ${active ? 'text-blue-600' : 'text-slate-400'}`}
+            />
+          )}
+        </button>
+
+        {hasMultipleChildren && isGroupOpen && (
+          <div className="ml-3.5 pl-2.5 border-l border-slate-200/90 space-y-0.5">
+            {children.map((child) => {
+              const ChildIcon = child.icon;
+              const childActive = isChildActive(child.id);
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  data-testid={child.testId}
+                  onClick={() => handleSelectNavChild(child.id)}
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[12.5px] transition-colors cursor-pointer text-left ${
+                    childActive
+                      ? 'bg-blue-50 text-blue-600 font-semibold'
+                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900 font-normal'
+                  }`}
+                >
+                  <ChildIcon
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      childActive ? 'text-blue-600' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">{child.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
-      {/* PC Narrow Fixed Icon Sidebar (74px) */}
+      {/* PC Collapsible/Expandable Sidebar (74px collapsed <-> 244px expanded) */}
       <aside
         data-sidebar-rail="true"
+        data-sidebar-collapsed={String(isCollapsed)}
         aria-label="Thanh điều hướng chính"
-        className="no-print hidden md:flex flex-col w-[74px] shrink-0 bg-white border-r border-slate-200 select-none z-40"
+        className={`no-print hidden md:flex flex-col shrink-0 bg-white border-r border-slate-200 select-none z-40 transition-[width] duration-200 ease-out overflow-hidden ${
+          isCollapsed ? 'w-[74px]' : 'w-[244px]'
+        }`}
       >
         {/* Brand Logo Header (h-12 = 48px aligned with AppTopBar) */}
         <div
           data-testid="sidebar-brand-header"
-          className="h-12 shrink-0 border-b border-slate-200 flex items-center justify-center px-2"
+          className={`h-12 shrink-0 border-b border-slate-200 flex items-center ${
+            isCollapsed ? 'justify-center px-2' : 'justify-start px-3 gap-2'
+          }`}
         >
           <button
             type="button"
             onClick={handleBrandClick}
             title="Quản lý nhân sự"
             aria-label="Trang chủ Quản lý nhân sự"
-            className="w-8 h-8 rounded-xl overflow-hidden border border-slate-200 bg-blue-50 flex items-center justify-center shadow-2xs hover:border-blue-300 transition-colors cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 cursor-pointer group"
           >
-            <img
-              src="/app-icon.svg"
-              alt="Quản lý nhân sự"
-              className="w-full h-full object-cover"
-            />
+            <span className="w-8 h-8 rounded-xl overflow-hidden border border-slate-200 bg-blue-50 flex items-center justify-center shadow-2xs group-hover:border-blue-300 transition-colors shrink-0">
+              <img
+                src="/app-icon.svg"
+                alt="Quản lý nhân sự"
+                className="w-full h-full object-cover"
+              />
+            </span>
+            {!isCollapsed && (
+              <span className="text-sm font-bold text-slate-800 truncate">
+                Quản lý nhân sự
+              </span>
+            )}
           </button>
         </div>
 
-        {/* Vertical Icon Rail Navigation (Main Modules) */}
-        <nav className="flex-1 px-1.5 py-2.5 space-y-1.5 overflow-y-auto overflow-x-hidden">
-          {mainNavItems.map((item) => renderRailItemButton(item))}
+        {/* Navigation (Main Modules) */}
+        <nav
+          className={`flex-1 py-2.5 overflow-y-auto overflow-x-hidden ${
+            isCollapsed ? 'px-1.5 space-y-1.5' : 'px-2.5 space-y-1.5'
+          }`}
+        >
+          {mainNavItems.map((item) =>
+            isCollapsed
+              ? renderRailItemButton(item)
+              : renderExpandedGroup(item)
+          )}
         </nav>
 
         {/* Bottom Pinned Settings Module */}
         {settingsNavItem && (
-          <div className="mt-auto px-1.5 pb-3 pt-2 border-t border-slate-100 shrink-0">
-            {renderRailItemButton(settingsNavItem)}
+          <div
+            className={`mt-auto pt-2 pb-3 border-t border-slate-100 shrink-0 ${
+              isCollapsed ? 'px-1.5' : 'px-2.5'
+            }`}
+          >
+            {isCollapsed
+              ? renderRailItemButton(settingsNavItem)
+              : renderExpandedGroup(settingsNavItem)}
           </div>
         )}
       </aside>
 
-      {/* Desktop Flyout Popover Menu */}
-      {activePopoverItem &&
+      {/* Desktop Flyout Popover Menu (Collapsed Rail Only) */}
+      {isCollapsed &&
+        activePopoverItem &&
         activePopoverItem.children &&
         activePopoverItem.children.length > 1 && (
           <div

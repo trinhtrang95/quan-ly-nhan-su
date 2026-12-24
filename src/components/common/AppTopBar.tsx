@@ -10,6 +10,8 @@ import {
   LogOut,
   Menu,
   PackageCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   UserPlus,
 } from 'lucide-react';
@@ -45,6 +47,8 @@ export interface AppTopBarProps {
     settingsSubTab?: SettingsSubTabId
   ) => void;
   onOpenMobileMenu?: () => void;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
   onLogoutClick: () => void;
 }
 
@@ -72,6 +76,8 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
   onQuickCreate,
   onNavigate,
   onOpenMobileMenu,
+  sidebarCollapsed = true,
+  onToggleSidebar,
   onLogoutClick,
 }) => {
   const isAdmin = currentUser.role === 'admin';
@@ -182,8 +188,28 @@ export const AppTopBar: React.FC<AppTopBarProps> = ({
       data-testid="app-top-bar"
       className="no-print relative z-50 h-12 w-full bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-3 shrink-0"
     >
-      {/* Left: Mobile Drawer Button + Breadcrumb */}
+      {/* Left: Desktop Sidebar Toggle + Mobile Drawer Button + Breadcrumb */}
       <div className="flex items-center gap-2 min-w-0">
+        {onToggleSidebar && (
+          <button
+            type="button"
+            data-testid="topbar-sidebar-toggle-btn"
+            onClick={() => {
+              setOpenMenu(null);
+              onToggleSidebar();
+            }}
+            title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}
+            aria-label={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}
+            aria-expanded={!sidebarCollapsed}
+            className="hidden md:inline-flex w-8 h-8 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 text-slate-600 hover:text-[#14539E] items-center justify-center shrink-0 cursor-pointer transition-colors"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+        )}
         {onOpenMobileMenu && (
           <button
             type="button"
